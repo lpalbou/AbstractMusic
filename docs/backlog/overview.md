@@ -4,8 +4,9 @@
 
 AbstractMusic has a thin public manager, a minimal backend protocol, stdlib-only ACE Music and
 ElevenLabs Music remote backends, a generic Diffusers audio backend, a single public ACE-Step
-backend built on `AceStepPipeline`, an internal Stable Audio 3 Small Music spike, and an
-AbstractCore capability plugin. The ACE-Step path must not call a local ACE-Step source checkout or
+backend built on `AceStepPipeline`, an internal Stable Audio 3 Small Music spike, a
+MiniMax-Music3 song backend on package-owned MLX and torch runtimes (`abstractmusic.runtimes`), and
+an AbstractCore capability plugin. The ACE-Step path must not call a local ACE-Step source checkout or
 external ACE-Step package, and the Stable Audio 3 path must not import or wrap the upstream Stable
 Audio runtime package.
 
@@ -16,8 +17,8 @@ supported provider paths; accepted reference WAVs remain comparison artifacts on
 ## Status counts
 
 - Planned: 2
-- Proposed: 7
-- Completed: 13
+- Proposed: 9
+- Completed: 14
 - Deprecated: 5
 - Recurrent: 2
 
@@ -57,6 +58,7 @@ supported provider paths; accepted reference WAVs remain comparison artifacts on
 | 2026-05-21 | `completed/0085_truthful_stable_audio_capability_registration_and_music_routing.md` | Registered Stable Audio Open Small as a real capability backend and aligned discovery/catalog routing truth. |
 | 2026-05-21 | `completed/0086_repl_ux_and_default_model_routing_hardening.md` | Made the REPL discoverable and robust (engine/model routing, aligned model listing, downloads toggle, and data-driven defaults). |
 | 2026-08-04 | `completed/0089_checkpoint_aware_caption_enhancement.md` | Added registry-driven caption sensitivity so structure/auto-lyrics render compact captions on guided XL checkpoints; 60s automated gate runs on XL sft (base pending; the full-bundle 60s control later failed listening on rhythm — 0090). |
+| 2026-12-01 | `completed/0093_minimax_music3_local_backend.md` | Added the `minimax-music3` song backend (lyrics + description to vocals or instrumentals, up to 360 s) on package-owned MLX and torch runtimes; validated on Apple silicon (MLX, MPS) and CPU, CUDA not yet validated; shipped in 0.1.18 with the CLI run summary line. |
 
 ## Proposed work
 
@@ -67,7 +69,9 @@ supported provider paths; accepted reference WAVs remain comparison artifacts on
 | `proposed/0087_truthful_music_provider_runtime_availability.md` | Promote before clients rely on provider lists for selectable music backends; provider availability must mean runnable in the connected deployment. |
 | `proposed/0088_reference_floor_exemplar_review.md` | Promote before judging further local checkpoints against the reference floor; 7 of 7 matrix failures hinged on one entropy ratio and the exemplar has a near-silent tail. |
 | `proposed/0091_stable_audio_documented_cli_command_fails_task_mismatch.md` | Promote before the next release: the documented `--backend stable-audio t2m` command fails at once (`Backend does not support task 'text_to_music'`); found in the 0.14.0 profile proof. |
-| `proposed/0092_cli_prints_no_device_dtype_stable_audio_float32_and_duration.md` | Promote with 0091: the CLI never shows device/dtype/timings (three hosts), Stable Audio runs float32 without a reason and returns 11.9 s for 8 s. |
+| `proposed/0092_cli_prints_no_device_dtype_stable_audio_float32_and_duration.md` | Promote with 0091 for the remaining parts: the run summary line shipped in 0.1.18 (0093); `--json`, per-stage timings for the other local backends, the Stable Audio dtype report and its 11.9 s for 8 s duration remain. |
+| `proposed/0094_minimax_music3_tempo_matching_by_seed_audition.md` | Promote when a requested tempo must be met: MiniMax-Music3 followed `--bpm` within 10% on 2 of 12 measured clips; audition short previews on several seeds and render the closest. |
+| `proposed/0095_minimax_music3_validation_not_run_in_0_1_18.md` | Promote when NVIDIA, Linux or Windows hardware is available, or before widening the documented validation (torch beyond 45 s, other structure-fill shapes, remaining caption phrasings). |
 | `proposed/0090_tempo_stability_gate.md` | Promote before trusting automated gates on rhythm: a listening-failed double-time opening passed every gate, and the candidate metric is fitted to one labeled example. |
 
 ## Deprecated work
@@ -120,6 +124,9 @@ When a planned item is complete:
 - With ACE Music and ElevenLabs Music in the base package, remote coverage is sufficient for now.
   Future provider work should prioritize local/open-weight generation unless a remote endpoint
   proves a reusable abstraction needed by local engines.
+- MiniMax-Music3 runs locally through `minimax-music3` (0093). Before marking it recommended,
+  validate the CUDA path on NVIDIA hardware and align the registry memory figures with the
+  measured peaks.
 - MiniMax documents a `music-2.6-free` API model, but its pricing and access pages still frame
   music usage around token plans, pay-as-you-go balance, and limited-free quotas. Do not add it as
   a third remote backend unless a user explicitly wants that provider and accepts the access

@@ -25,17 +25,24 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, FrozenSet, Iterable, List, Mapping, Optional, Tuple
+from typing import Callable, Dict, FrozenSet, Iterable, List, Mapping, Optional, Tuple
+
+#: Decides whether one snapshot directory holds a runnable checkpoint. Repositories
+#: that are downloaded partially by design (only the folders a runtime reads) pass
+#: their own check; everything else uses the generic weights-present check.
+SnapshotCheck = Callable[[Path], bool]
 
 __all__ = [
     "REMOTE_PROBE_TIMEOUT_S",
     "RemoteEndpoint",
     "RemoteProbe",
+    "SnapshotCheck",
     "clear_probe_cache",
     "hf_cache_root",
     "is_model_cached",
     "cached_model_ids",
     "probe_endpoints",
+    "snapshot_dirs",
 ]
 
 # Remote providers get one short deadline. Discovery is interactive; a provider
@@ -182,28 +189,70 @@ def _snapshots_to_check(repo_dir: Path) -> List[Path]:
     return [Path(entry.path) for entry in _scandir(repo_dir / "snapshots") if entry.is_dir(follow_symlinks=False)]
 
 
-def is_model_cached(model_id: str, *, cache_root: Optional[Path] = None) -> bool:
+def _snapshot_passes(check: SnapshotCheck, snapshot: Path) -> bool:
+    try:
+        return bool(check(snapshot))
+    except Exception:  # a malformed or unreadable snapshot is "not usable"; discovery never raises
+        return False
+
+
+def snapshot_dirs(model_id: str, *, cache_root: Optional[Path] = None) -> List[Path]:
+    """The snapshot directories that decide whether `model_id` is present (see `is_model_cached`)."""
+
+    repo_id = str(model_id or "").strip()
+    if "/" not in repo_id:
+        return []
+    repo_dir = (cache_root if cache_root is not None else hf_cache_root()) / _repo_dir_name(repo_id)
+    return _snapshots_to_check(repo_dir)
+
+
+def is_model_cached(
+    model_id: str,
+    *,
+    cache_root: Optional[Path] = None,
+    snapshot_check: Optional[SnapshotCheck] = None,
+) -> bool:
     """Return True when a Hugging Face repo has usable weights on this machine.
 
     In-flight downloads need no special handling: ``huggingface_hub`` only links
     a file into a snapshot once its blob is complete, and it keeps ``.incomplete``
     blobs around deliberately so interrupted downloads can resume.
+
+    ``snapshot_check`` replaces the generic "complete weights present" test for
+    repositories whose completeness only the model's own loader can judge (for
+    example, a repo downloaded partially on purpose, where "some weights present"
+    would vouch for a half-finished download).
     """
 
     repo_id = str(model_id or "").strip()
     if "/" not in repo_id:
         return False
     repo_dir = (cache_root if cache_root is not None else hf_cache_root()) / _repo_dir_name(repo_id)
+    if snapshot_check is not None:
+        return any(_snapshot_passes(snapshot_check, snapshot) for snapshot in _snapshots_to_check(repo_dir))
     return any(_snapshot_has_weights(snapshot) for snapshot in _snapshots_to_check(repo_dir))
 
 
-def cached_model_ids(model_ids: Iterable[str]) -> FrozenSet[str]:
-    """Return the subset of ``model_ids`` whose weights are already on this machine."""
+def cached_model_ids(
+    model_ids: Iterable[str],
+    *,
+    snapshot_checks: Optional[Mapping[str, SnapshotCheck]] = None,
+) -> FrozenSet[str]:
+    """Return the subset of ``model_ids`` whose weights are already on this machine.
+
+    ``snapshot_checks`` maps a model id to its own completeness check (see
+    `is_model_cached`); ids without one use the generic check.
+    """
 
     root = hf_cache_root()
     if not root.is_dir():
         return frozenset()
-    return frozenset(model_id for model_id in model_ids if is_model_cached(model_id, cache_root=root))
+    checks = dict(snapshot_checks or {})
+    return frozenset(
+        model_id
+        for model_id in model_ids
+        if is_model_cached(model_id, cache_root=root, snapshot_check=checks.get(model_id))
+    )
 
 
 # --------------------------------------------------------------------------- #

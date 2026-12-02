@@ -172,12 +172,26 @@ def test_cached_model_ids_returns_the_present_subset(cache_model):
 
 
 @pytest.mark.unit
-def test_presence_check_never_imports_a_model_runtime(cache_model):
+def test_presence_check_never_imports_a_model_runtime(cache_model, hermetic_availability):
+    """In a fresh interpreter: in-process, an earlier test file may already have imported torch."""
+
+    import os
+    import subprocess
     import sys
+    from pathlib import Path
 
     cache_model("ACE-Step/Ace-Step1.5")
-    is_model_cached("ACE-Step/Ace-Step1.5")
-    assert not {"torch", "diffusers", "transformers"} & set(sys.modules)
+    code = (
+        "import sys, json\n"
+        "from abstractmusic.availability import cached_model_ids, is_model_cached\n"
+        "assert is_model_cached('ACE-Step/Ace-Step1.5')\n"
+        "cached_model_ids(['ACE-Step/Ace-Step1.5', 'MiniMaxAI/MiniMax-Music3'])\n"
+        "print(json.dumps(sorted({'torch', 'diffusers', 'transformers', 'mlx'} & set(sys.modules))))\n"
+    )
+    env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src"), "HF_HUB_CACHE": str(hermetic_availability)}
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, timeout=60)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout.strip()) == []
 
 
 # --------------------------------------------------------------------------- #

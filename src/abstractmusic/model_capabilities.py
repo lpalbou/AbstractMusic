@@ -18,6 +18,11 @@ class MusicModelSpec:
     provider: str
     backend_kinds: Sequence[str]
     license: Optional[str]
+    #: True when the published license lets ANY user use the model commercially without
+    #: a separate agreement (MIT, Apache-2.0). False when some commercial use needs one
+    #: (revenue thresholds: Stability AI Community License, MiniMax-Music3 Community
+    #: License) or is forbidden (CC-BY-NC). None when unknown (remote APIs). Conditions
+    #: that apply below a threshold are listed in `license_conditions`.
     commercial_allowed: Optional[bool]
     recommended: bool
     default_for_backend: bool
@@ -40,6 +45,9 @@ class MusicModelSpec:
     dependency_extra: Optional[str]
     source_url: Optional[str]
     notes: str = ""
+    #: Conditions a permissive-with-conditions license attaches to use (e.g. attribution,
+    #: revenue thresholds). Empty when the registry records none.
+    license_conditions: Sequence[str] = ()
     raw: Dict[str, Any] = field(default_factory=dict)
 
     def supports_task(self, task: str) -> bool:
@@ -117,6 +125,9 @@ def _parse_model(raw: Dict[str, Any]) -> MusicModelSpec:
         dependency_extra=str(raw["dependency_extra"]).strip() if raw.get("dependency_extra") else None,
         source_url=str(raw["source_url"]).strip() if raw.get("source_url") else None,
         notes=str(raw.get("notes") or "").strip(),
+        license_conditions=_as_str_sequence(
+            raw.get("license_conditions"), field_name=f"{model_id}.license_conditions"
+        ),
         raw=dict(raw),
     )
 

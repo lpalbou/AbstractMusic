@@ -13,7 +13,7 @@ from typing import Any, Dict, Optional, Union
 from .artifacts import MediaStore
 from .errors import BackendNotConfiguredError, CapabilityNotSupportedError
 from .model_capabilities import MusicModelCapabilitiesRegistry
-from .prompt_planner import MusicPlanningRequest, create_music_prompt_plan, compile_music_prompt_plan
+from .prompt_planner import MusicPlanningRequest, create_music_prompt_plan, compile_music_prompt_plan, is_auto_lyrics_value
 from .types import AudioGenerationRequest, GeneratedAsset
 from .backends.base_backend import MusicBackend
 
@@ -136,6 +136,10 @@ class MusicManager:
         sample_rate = kwargs.pop("sample_rate", None)
         composition_plan = kwargs.pop("composition_plan", None)
 
+        if not planning_enabled and (auto_lyrics or is_auto_lyrics_value(lyrics)):
+            # Generated lyrics are written by the planning step: asking for them runs it,
+            # rather than sending the word "auto" to be sung or dropping the request.
+            planning_enabled = True
         if planning_enabled:
             try:
                 caps = backend.get_capabilities()
@@ -181,6 +185,10 @@ class MusicManager:
                 request_metadata = {**compiled.metadata, **request_metadata}
             else:
                 request_metadata = dict(compiled.metadata)
+
+        if instrumental:
+            # Backends read the flag from `extra`; without this it only reached the planner.
+            kwargs["instrumental"] = True
 
         req = AudioGenerationRequest(
             prompt=str(prompt or ""),

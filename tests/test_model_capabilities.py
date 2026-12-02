@@ -22,6 +22,7 @@ def test_music_model_registry_contains_reviewed_models():
     assert "stabilityai/stable-audio-open-small" in ids
     assert "stabilityai/stable-audio-3-small-music" in ids
     assert "stabilityai/stable-audio-3-medium" in ids
+    assert "MiniMaxAI/MiniMax-Music3" in ids
     assert "HeartMuLa/HeartMuLa-oss-3B-happy-new-year" in ids
     assert "m-a-p/YuE-s1-7B-anneal-en-cot" in ids
     assert "LH-Tech-AI/TinyMozart_v2_85M" in ids
@@ -203,6 +204,7 @@ def test_registry_tracks_default_models_for_cli_engines():
     assert defaults.get("musicgen") == ["facebook/musicgen-small"]
     assert defaults.get("stable-audio") == ["stabilityai/stable-audio-open-small"]
     assert defaults.get("stable-audio-3") == ["stabilityai/stable-audio-3-small-music"]
+    assert defaults.get("minimax-music3") == ["MiniMaxAI/MiniMax-Music3"]
 
 
 @pytest.mark.unit
@@ -258,6 +260,8 @@ def test_pyproject_keeps_heavy_runtime_deps_out_of_base():
         "musicgen",
         "stable-audio",
         "stable-audio-3",
+        "minimax-music3",
+        "minimax-music3-mlx",
         "yue",
     ]:
         assert extra in extras

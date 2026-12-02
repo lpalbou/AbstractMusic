@@ -64,3 +64,27 @@ Changing which backend is the default.
 
 ## Expected outcomes
 Every CLI generation says where and how it ran; Stable Audio output matches its metadata.
+
+## Partial delivery (0.1.18, 2026-12-01)
+
+Delivered with `completed/0093_minimax_music3_local_backend.md`:
+
+- `t2m` prints one run summary line on stderr after the output path, for every backend:
+  `run: backend=... model=... [runtime=...] device=... dtype=... audio=<s>s@<rate>Hz/<ch>ch
+  wall=<s>s [ended_by_end_token=...] [seed=...] [timings[...]] [fallbacks=...]`. Device and dtype
+  read `unreported` when a backend does not report them. The REPL prints the same line after each
+  generation. Implemented in `cli.py` (`_format_run_summary`, `_wav_facts`); stdout still carries
+  only the output path.
+
+Still open (this item stays proposed for them):
+
+- `--json` returning the full result metadata.
+- Load and generation time as separate fields for the other local backends: only MiniMax-Music3
+  reports stage `timings` (including `load`); ACE-Step, MusicGen, Stable Audio and Stable Audio 3
+  report none, so their line shows only the total wall time.
+- MusicGen and Stable Audio Open Small report no dtype (`dtype=unreported`); Stable Audio 3 is
+  derived from `model_half`. The Stable Audio dtype policy and its report with a reason are open.
+- Stable Audio Open Small duration: trim or pad to the requested duration, or report the real one.
+- Tests: the run-summary formatting is covered in `tests/test_minimax_music3_backend.py`
+  (including a metadata-less backend and a `model_half` backend); the Stable Audio duration/dtype
+  test does not exist yet.

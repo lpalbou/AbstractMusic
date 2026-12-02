@@ -4,6 +4,175 @@ All notable changes to AbstractMusic will be documented in this file.
 
 ## [Unreleased]
 
+## [0.1.18] - 2026-12-02
+
+### Added
+
+- `minimax-music3` backend (`abstractmusic:minimax-music3`; CLI `--backend minimax-music3`,
+  aliases `minimax` and `music3`; Python `MiniMaxMusic3Backend` / `MiniMaxMusic3BackendConfig`)
+  for `MiniMaxAI/MiniMax-Music3`: lyrics and a music description to a song with sung vocals, or an
+  instrumental piece, up to 360 seconds, 44.1 kHz stereo WAV. Section tags (`[verse]`,
+  `[chorus]`, `[bridge]`, ...) are normalized to the model's spelling and words sharing a line with
+  a tag are kept. Explicit `--bpm`, `--keyscale`, `--timesignature`, `--style` and
+  `--vocal-language` values are written into the description (`bpm is 92.`,
+  `key is B flat, and scale is major.`, `The lyrics are sung in French.`) unless the prompt already
+  states them; the tempo, key and style sentences follow the form of the model's reference
+  caption. Requests are validated (5,000-token prompt budget, 360 s, no negative prompt,
+  recognised key and time signature) before any weights load. The file is as long as the requested
+  duration: the test suite checks every duration from 0.04 to 360 s to the sample, and on real
+  weights MLX returned exactly 20, 30, 180 and 360 s (and 45, 60 and 90 s through the CLI) and
+  torch on MPS 20, 30 and 45 s;
+  `--allow-early-end` (Python: `allow_early_end=True`) lets the model end the song itself. On the
+  CLI its duration defaults to 30 s, and the CLI states the length before generating
+  (`Generating 30 s with minimax-music3 (default; --duration to change).`). Weights (about 28.6 GB,
+  only the component folders) download only on explicit request. Measured on real weights, a
+  requested key is followed in most cases (6 of 8 clips) and a requested tempo rarely (within 10%
+  on 2 of 12), so `--bpm` is a hint and a note says so (`tempo_request_is_a_hint`); the guide lists what was measured and how to get close
+  results. See [docs/minimax-music3.md](docs/minimax-music3.md).
+- Notes before generation for MiniMax-Music3: lyrics too short, too long (a guidance threshold of
+  3.5 sung words per second) or empty for the duration; a prompt that asks for a voice in explicit
+  vocal words without lyrics; lyrics dropped for an instrumental; a prompt that mentions an
+  instrumental while lyrics are given; a prompt that states a different tempo, key, time signature
+  or language than an explicit option; a text planner's caption that states facts the request did
+  not give, lyrics a planner wrote although none were requested (not sung), and auto-lyrics the
+  planner did not return (instrumental). Notes are delivered for every request, including
+  identical ones, and follow Python's warning filters. The CLI and REPL print each once as a `NOTE:`
+  line; Python and AbstractCore callers receive `MiniMaxMusic3Warning` (a `UserWarning` with a
+  `.code`, base class `abstractmusic.prompt_planner.MusicRequestWarning`); the metadata keeps
+  `notes` and `warnings`.
+- Two AbstractMusic-owned runtimes for it in the new `abstractmusic.runtimes.minimax_music3`
+  package: MLX on Apple silicon and PyTorch on NVIDIA CUDA, Apple MPS, or CPU. No `diffusers`,
+  `transformers`, or upstream inference code. Run on Apple silicon: MLX up to 360 s and torch on
+  MPS at 20 and 30 s, both checked with speech recognition on the vocals, and torch on the CPU in
+  one 8 s generation; NVIDIA CUDA, Linux and Windows have not been run. One load or
+  generation runs at a time per process, across backend instances; a runtime used directly raises
+  an error on a second concurrent call. Both runtimes share one precision rule (`--dtype bfloat16`
+  sets the language model, depth decoder and flow transformer; the condition encoder and vocoder
+  stay float32; a half-precision vocoder is refused). A longer request with the same seed and
+  prompt starts with the same music. Measured on an Apple M5 Max with MLX, a 360 s request returns
+  360.00 s in about 29 minutes with flat memory (34 GB peak).
+- Extras `minimax-music3` (torch runtime: `torch>=2.3`, `numpy>=1.26.0`) and `minimax-music3-mlx`
+  (MLX runtime, macOS arm64: `mlx>=0.24.2`, the oldest release with the attention call the runtime
+  uses; 0.24.2 to 0.31.2 pass the runtime tests). The `local`, `apple`, `gpu`, `all-apple` and `all-gpu` profiles now include
+  `tokenizers`, so they cover the torch runtime (and `apple`/`all-apple` the MLX runtime).
+- Automatic memory mode (`memory_mode="auto"`, the default): resident with at least 48 GiB of
+  memory (MLX; torch on MPS or CPU, 96 GiB when the language model runs in float32) or a CUDA device
+  reporting at least 30 GiB (a nominal 32 GB card runs resident), staged otherwise or when the size
+  is unknown. The reason, with the measured value and the threshold in GiB, is in the metadata.
+- CLI flags `--runtime auto|mlx|torch`, `--memory-mode auto|resident|staged` (default `auto`) and
+  `--allow-early-end`, and REPL commands `/runtime`, `/memory-mode` and `/early-end`; `--device`
+  accepts `cuda:N` for this backend. `--verbose` prints its stage progress. The run line shows the
+  memory mode that ran, and the metadata carries `memory_mode`, `memory_mode_requested`,
+  `memory_mode_reason`, `requested_duration_s`, `runtime_duration_s` and `allow_early_end`.
+- `--lyrics-file PATH` (t2m and repl) and REPL `/lyrics-file PATH` read lyrics from a UTF-8 file, one
+  sung line per line (a byte-order mark is ignored; an empty file is refused); `--lyrics` and
+  `/lyrics` read the two characters `\n` as a line break. REPL `/duration default` returns to the
+  engine default.
+- Handling of short lyrics and of the end of the clip for MiniMax-Music3, all on by default, none
+  changing the length:
+  - structure fill: lyrics with fewer sung words than seconds, leaving room for an intro and an
+    outro (29 s after about 4.5 s per sung line), are kept together as one block exactly as
+    written, with an `[intro]` before them and alternating `[instrumental]` and `[solo]` sections
+    of about 15 s (rounded up to reach the duration, at most six) and an `[outro]` after them;
+    beyond the cap the note says the song may end early. It is skipped when the lyrics already
+    contain instrumental passages or an unclosed `[` (the latter with a short-lyrics note), and
+    dropped, with `structure_fill_dropped_token_budget` and `lyrics_short_for_duration`, when it
+    would exceed the token budget (`--no-structure-fill`, REPL `/structure-fill`, `structure_fill`, plugin
+    `music_structure_fill`). Measured on an Apple M5 Max with MLX through the CLI defaults, three
+    lines (19 words): at 90 s every line was sung once and the music ran to the end (1% of the
+    clip under -45 dBFS); at 180 s every line was sung once and the model ended the song at
+    148.6 s and 134.2 s, after which the rest was faded to silence. Three lines carry about 135 to
+    150 s of music whatever is added; a full 180 s needs more lyrics;
+  - silence after the end of the song: when the model's end-of-song signal persists more than 2 s
+    before the end of the clip, the rest fades to silence over 4 s (or the time left), with a note
+    after the run and the warning `mostly_silent` when over half the clip is silenced
+    (`--no-silence-after-end`, `/silence-after-end`, `silence_after_song_end`,
+    `music_silence_after_song_end`);
+  - a fade at the cut, 1 s by default and never more than a quarter of the clip; explicit values
+    are used as given (`--fade-out SECONDS`, 0 = none; `/fade-out`, `fade_out_s`,
+    `music_fade_out_s`).
+  The REPL switches take effect on the next run without reloading the model. New metadata:
+  `structure_fill`, `structure_fill_skipped`, `lyrics_sent`, `song_ended_at_s`, `end_fade_s`,
+  `silenced_tail_s`, `fade_out_s`, `notes_after_run`; new note and warning codes
+  `lyrics_short_structure_filled`, `structure_fill_dropped_token_budget`,
+  `song_ended_before_duration`, `mostly_silent`, `end_signal_unreadable`.
+- `t2m --metadata-out PATH` (or `--metadata-out auto`: the `--out` path with `.json`) writes the
+  run's metadata as strict JSON for every backend and prints `metadata: <path>` on stderr; `--out`
+  and `--metadata-out` are checked before generating (missing directories created; a directory or
+  unwritable path exits 2), and a metadata write failure after the audio is saved only warns.
+- `--print-plan` with MiniMax-Music3 prints `Caption sent to the model:` and
+  `Lyrics sent to the model:` with the exact text, just before generation.
+- MiniMax-Music3 metadata records where the model considered the song finished:
+  `runtime_details.end_token_probability` (one value per generated frame), `end_signal_frame` and
+  `end_signal_s` (the first point where that probability reached 0.5, or null).
+- A structured-caption planner target for MiniMax-Music3. Without `--enhance-prompt`, a text
+  planner never changes what the model receives except to write lyrics requested with
+  `--auto-lyrics`; with it, the user's prompt is kept verbatim at the start of the model's
+  `Global Metadata` / `Vocal Details` / `Arrangement` caption and the planner's descriptive wording
+  follows. The planner's wording is discarded, with a note, when the backend recognises a tempo, key,
+  time signature or language the user did not give or a contradiction with the lyrics or the
+  instrumental request (wording it does not recognise can still imply them). The same rules apply
+  to a plan made without naming the backend and compiled for MiniMax-Music3 later; planner fields
+  that are not text are dropped with a note. The metadata records `caption_planner_enhanced` and
+  the exact `caption` sent. A prompt already in that layout is kept as written. In Python,
+  `lyrics="auto"` or `auto_lyrics=True` runs the planning step even with planning off (the word is
+  never sung; a direct backend call with `lyrics="auto"` is refused).
+- The CLI prints a one-line run summary on stderr after every `t2m` generation, for every backend
+  (backend, model, runtime, device, dtype, audio length, sample rate, channels, wall time, seed,
+  stage timings); the REPL prints it after each generation. stdout still carries only the output
+  path.
+- Registry: model records can carry `license_conditions` and `license_url`
+  (`MusicModelSpec.license_conditions`); the MiniMax-Music3 record lists its licence conditions.
+- AbstractCore plugin: MiniMax-Music3 discovery and generation, configured with `music_runtime`,
+  `music_memory_mode` and `music_lm_bits` (and their `ABSTRACTMUSIC_*` variables) alongside the
+  existing keys. The plugin never downloads its weights, and discovery reports an incomplete
+  download as not runnable.
+
+### Changed
+
+- Explicit lyrics are kept when the prompt merely mentions "instrumental" or "no vocals" (the plan
+  records `prompt_mentions_instrumental_explicit_lyrics_kept`); only `instrumental=True`, missing
+  lyrics, or an instrumental marker select instrumental output. This applies to every backend.
+- The text planner keeps the prompt's line breaks (spaces within a line and repeated blank lines
+  are still collapsed), with the planner off and with the deterministic planner.
+- `--download` / `--no-download` now defaults to "not said": each backend applies its own default.
+  Other backends behave as before (downloads allowed unless an offline variable is set);
+  `minimax-music3` downloads only with an explicit `--download`.
+- `commercial_allowed` in the registry has one documented meaning: any user may use the model
+  commercially under its published licence without a separate agreement.
+- The `local`, `apple`, `gpu`, `all-apple` and `all-gpu` profiles require `torch>=2.3` (was 2.0),
+  `numpy>=1.26.0` and `safetensors>=0.7.0`, and `apple`/`all-apple` `mlx>=0.24.2`; older torch
+  releases fail with NumPy 2 and have no bfloat16 on MPS. The
+  single-backend extras of the other engines keep their floors.
+- `--duration` without a value: `$ABSTRACTMUSIC_DURATION_S` when set, otherwise 30 s for
+  `minimax-music3` and 10 s for every other engine (as before).
+- CLI argument checks for every backend: `--bpm` must be a whole number from 20 to 300,
+  `--timesignature` must look like 4, 3 or 6/8, and `--duration` must be positive; invalid values
+  stop with one `ERROR:` line naming the accepted values and exit status 2. Out-of-memory failures
+  print one line pointing to the next step.
+- When both lyrics and `--instrumental` are requested, the instrumental request wins and a note
+  says the lyrics are not sung.
+- Explicit `--bpm`, `--keyscale`, `--timesignature` and `--vocal-language` values are always written
+  into the MiniMax-Music3 caption; they are skipped only when the prompt states the same value in a
+  recognised form (`92 bpm`, `in the key of A minor`, `3/4 time`, `sung in French`, ...). An
+  instrumental request always ends the caption with `Instrumental, no vocals.`.
+- `--vocal-language` accepts ISO 639-1 codes, codes with a region (`fr-FR`, `pt_BR`) and English
+  language names; anything else is refused. `--keyscale`, `--timesignature` and `--vocal-language`
+  are checked before anything loads. A refused request value raises `MusicRequestError` (in
+  `abstractmusic.prompt_planner`, a package error that is also a `ValueError`; the MiniMax-Music3
+  request error derives from it) and the CLI exits with status 2 with one line ending in
+  `(see: abstractmusic <command> --help)`, as every CLI usage error does. Other unexpected CLI
+  failures
+  print `ERROR: <Type>: <message> (rerun with --verbose for the traceback)` and exit 1; Ctrl-C
+  exits 130 with no output. `--out` help states its default (`out.wav`).
+- `--lyrics auto` with a non-English `--vocal-language` is refused for `minimax-music3` (the
+  built-in lyric templates are English only).
+
+### Fixed
+
+- `MusicManager.generate_audio(..., instrumental=True)` reaches the backend when planning is off
+  (`acemusic`, `elevenlabs` and `minimax-music3` read it); it previously reached only the planner.
+
 ## [0.1.17] - 2026-10-17
 
 ### Fixed

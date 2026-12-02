@@ -12,6 +12,8 @@ AbstractFramework ecosystem.
 - Safetensors: checkpoint file format support.
 - Einops: tensor operations used by local runtime code and tests.
 - NumPy: audio array handling and tests.
+- MLX from Apple: array runtime for the MiniMax-Music3 runtime on Apple silicon.
+- Hugging Face Tokenizers: prompt tokenization for the MiniMax-Music3 runtimes.
 
 ## Model families reviewed or integrated
 
@@ -19,6 +21,16 @@ AbstractFramework ecosystem.
   model cards declare MIT licensing for the ACE-Step weights.
 - Qwen text encoder artifacts bundled with ACE-Step Diffusers checkpoints. The ACE-Step Diffusers
   model card notes Apache-2.0 licensing for the text encoder components.
+- MiniMax-Music3 from MiniMax: the model and its published weights, under the MiniMax-Music3
+  Community License. Per the model's licence file, the model builds on Qwen3 (Apache-2.0), Stable
+  Audio tools (MIT), and the Descript Audio Codec (MIT). AbstractMusic runs the weights with its
+  own implementation; the Hugging Face Diffusers integration proposed in
+  huggingface/diffusers pull request 14456 and the SGLang-Omni serving guide for the model served
+  as behaviour references while that implementation was written and checked. No upstream
+  inference code is included. The short text patterns that define the model's prompt format
+  (seven regular expressions and four literal replacements used to clean the description and
+  the lyrics) are reproduced from that Apache-2.0 reference, because they are the input format
+  the weights were trained with.
 - HeartMuLa and HeartCodec from the HeartMuLa project. The reviewed HeartMuLa Hugging Face and
   GitHub pages declare Apache-2.0 licensing.
 - YuE from the m-a-p project, reviewed as a possible multi-stage lyrics-to-music provider. The

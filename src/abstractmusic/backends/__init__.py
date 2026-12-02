@@ -22,6 +22,8 @@ __all__ = [
     "StableAudioBackendConfig",
     "StableAudio3Backend",
     "StableAudio3BackendConfig",
+    "MiniMaxMusic3Backend",
+    "MiniMaxMusic3BackendConfig",
 ]
 
 
@@ -54,4 +56,8 @@ def __getattr__(name: str):
         from .stable_audio_3 import StableAudio3Backend, StableAudio3BackendConfig
 
         return StableAudio3Backend if name == "StableAudio3Backend" else StableAudio3BackendConfig
+    if name in {"MiniMaxMusic3Backend", "MiniMaxMusic3BackendConfig"}:
+        from .minimax_music3 import MiniMaxMusic3Backend, MiniMaxMusic3BackendConfig
+
+        return MiniMaxMusic3Backend if name == "MiniMaxMusic3Backend" else MiniMaxMusic3BackendConfig
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

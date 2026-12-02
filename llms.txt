@@ -1,22 +1,32 @@
 # AbstractMusic
 
-> Model-agnostic remote and local music and audio generation abstractions for the Abstract ecosystem.
+> Model-agnostic remote and local music and audio generation for the Abstract ecosystem: one CLI (`abstractmusic`) and one Python facade (`MusicManager`) over remote backends (ACE Music, ElevenLabs Music) and local Hugging Face backends (ACE-Step, Stable Audio 3, Stable Audio Open Small, MusicGen, and MiniMax-Music3 for songs with sung vocals).
 
-Use this index to find the canonical docs for installing AbstractMusic, selecting remote or local
-generation backends, using the CLI/API, integrating with AbstractCore, and releasing the package.
+Use this index to find the canonical docs for installing AbstractMusic, choosing a backend,
+generating music, songs with lyrics, instrumentals and sound effects from the CLI or Python,
+integrating with AbstractCore, and releasing the package. The linked files are the source of
+truth; `llms-full.txt` aggregates them in one file.
 
 ## Core Docs
 
-- [README.md](README.md): project overview, install profiles, quick starts, CLI examples, text planning boundary, licensing, and Apple/MPS notes.
+- [README.md](README.md): project overview, install profiles and extras, quick starts (remote, local, MiniMax-Music3 songs, AbstractCore), CLI examples and the run summary line, text planning boundary, licensing notes, and Apple MLX/MPS notes.
 - [docs/README.md](docs/README.md): documentation index for users, contributors, and tools.
-- [docs/getting-started.md](docs/getting-started.md): install commands, first generation examples, CLI and REPL usage, and real-model smoke testing.
-- [docs/repl.md](docs/repl.md): REPL guide: engines vs models, discovery commands, switching rules, offline/download toggle, and duration limits.
-- [docs/architecture.md](docs/architecture.md): component and discovery diagrams, provider boundary, text planning boundary, discovery boundary, dependency policy, precision policy, and AbstractCore integration shape.
-- [docs/api.md](docs/api.md): `MusicManager`, request fields, text planner injection, model registry, provider/model discovery methods, and built-in backend kinds.
-- [docs/models.md](docs/models.md): reviewed model metadata, provider status, license notes, and precision rules.
-- [docs/faq.md](docs/faq.md): recurring model, testing, provider, availability, prompt-rewriting, and quantization questions.
-- [docs/troubleshooting.md](docs/troubleshooting.md): common setup, provider availability, Hugging Face, MPS, repetition, Stable Audio, Stable Audio 3, and release failures.
-- [docs/release.md](docs/release.md): version source, local preflight, release rehearsal, PyPI publishing, and GitHub Pages setup.
+- [docs/getting-started.md](docs/getting-started.md): install commands, first generations, a first song with vocals, CLI and REPL usage, download defaults, and real-model smoke tests.
+- [docs/repl.md](docs/repl.md): REPL guide: engines vs models, discovery commands, switching rules, downloads toggle, MiniMax-Music3 commands (`/runtime`, `/memory-mode`, `/early-end`, `/lyrics-file`), duration defaults, and duration limits.
+- [docs/architecture.md](docs/architecture.md): component, runtimes-layer, and discovery diagrams; provider, text planning, discovery, and dependency boundaries; precision policy.
+- [docs/api.md](docs/api.md): `MusicManager`, `instrumental=True`, text planner injection, request fields, model registry and licence fields, `MiniMaxMusic3BackendConfig` and request mapping, AbstractCore plugin keys, CLI output (duration line, notes, run line, `--metadata-out`, exit statuses) and error contract (`MusicRequestError`), built-in backend kinds.
+- [docs/models.md](docs/models.md): reviewed model catalog, validation status, licence notes, and precision rules.
+- [docs/faq.md](docs/faq.md): recurring questions: defaults, which backend sings, why generation takes minutes, MiniMax-Music3 licence and song length, prompt rewriting, 8-bit models.
+- [docs/troubleshooting.md](docs/troubleshooting.md): symptoms and fixes: API keys, provider availability, Hugging Face downloads, MPS, noise output, repetition, Stable Audio gating, MiniMax-Music3 (weights, runtimes, memory, refused requests, length, lyrics, instrumentals, numerical errors, speed), and release failures.
+- [docs/release.md](docs/release.md): version source, local preflight, documentation files to update, release rehearsal, PyPI publishing, and GitHub Pages setup.
+
+## Topic Deep Dives
+
+- [docs/minimax-music3.md](docs/minimax-music3.md): MiniMax-Music3 songs with sung vocals or instrumentals up to 360 s: install, opt-in weight download, first song (CLI and Python), writing descriptions and lyrics (what each option writes into the caption), instrumental pieces, duration and `--allow-early-end`, short lyrics and the end of the song (structure fill, silence after the end, fade at the cut), notes before generation (`MiniMaxMusic3Warning`), seeds, settings, runtimes and devices with validation status, memory modes, measured performance on Apple M5 Max, listening-check results, metadata, limits, and licence conditions.
+
+## Agent Skill
+
+- [skills/abstractmusic/SKILL.md](skills/abstractmusic/SKILL.md): agent skill that teaches agents to choose a backend, install it, and generate music, songs and sound effects with AbstractMusic.
 
 ## Project Process
 
@@ -24,11 +34,14 @@ generation backends, using the CLI/API, integrating with AbstractCore, and relea
 - [CONTRIBUTING.md](CONTRIBUTING.md): local development setup, test commands, backend contribution rules, and backlog process.
 - [SECURITY.md](SECURITY.md): vulnerability reporting policy.
 - [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md): contributor behavior expectations.
-- [ACKNOWLEDGMENTS.md](ACKNOWLEDGMENTS.md): upstream ecosystem and model-credit notes.
 
 ## Design And Roadmap
 
 - [docs/adr/README.md](docs/adr/README.md): architecture decision records.
 - [docs/adr/0001_music_provider_abstraction_and_dependency_policy.md](docs/adr/0001_music_provider_abstraction_and_dependency_policy.md): provider abstraction and dependency policy.
-- [docs/backlog/overview.md](docs/backlog/overview.md): backlog process and current planning status.
-- [docs/backlog/README.md](docs/backlog/README.md): backlog index.
+- [docs/backlog/overview.md](docs/backlog/overview.md): backlog status, priorities, and work ledger.
+- [docs/backlog/README.md](docs/backlog/README.md): backlog layout and rules.
+
+## Optional
+
+- [ACKNOWLEDGMENTS.md](ACKNOWLEDGMENTS.md): upstream libraries, model credits, and lineage.

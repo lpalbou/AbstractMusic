@@ -31,6 +31,8 @@ pip install "abstractmusic[all-gpu]"
 pip install "abstractmusic[musicgen]"
 pip install "abstractmusic[stable-audio]"
 pip install "abstractmusic[stable-audio-3]"
+pip install "abstractmusic[minimax-music3-mlx]"  # songs with vocals, Apple silicon (MLX)
+pip install "abstractmusic[minimax-music3]"      # songs with vocals, CUDA / Apple MPS / CPU (PyTorch)
 ```
 
 The extra `stable-audio` targets the gated `stabilityai/stable-audio-open-small` checkpoint and
@@ -42,6 +44,18 @@ AbstractMusic's internal Stable Audio 3 text-to-music path: Torch, Transformers,
 Hugging Face Hub, NumPy, and Einops. It does not install or import the upstream
 `stable_audio_3` package, `stable-audio-tools`, UI, training, LoRA, CoreML/TFLite, or
 Flash-Attention dependencies.
+
+The `minimax-music3` extras need AbstractMusic 0.1.18 or later; if PyPI has an older version,
+install from the repository:
+
+```bash
+pip install "abstractmusic[minimax-music3-mlx] @ git+https://github.com/lpalbou/AbstractMusic"
+```
+
+They install AbstractMusic's own runtimes for `MiniMaxAI/MiniMax-Music3` (no `diffusers` or
+`transformers`): `minimax-music3` adds NumPy, Torch, Safetensors, Tokenizers and
+Hugging Face Hub; `minimax-music3-mlx` adds MLX (macOS arm64 only), NumPy, Tokenizers and Hugging
+Face Hub.
 
 ## Generate Music
 
@@ -69,6 +83,30 @@ open("out.mp3", "wb").write(mp3_bytes)
 
 Generated WAV files should be treated as artifacts, not source files.
 
+## Generate A Song With Vocals
+
+`minimax-music3` sings lyrics you write, up to 6 minutes, and runs locally. Its weights are about
+28.6 GB and download only on request (`--download` once; Python:
+`MiniMaxMusic3BackendConfig(local_files_only=False)`). Put each section tag on its own line and
+give it roughly 1.5 to 2.5 words per second of audio (the song is as long as `--duration` says;
+shorter lyrics are sung as written and wrapped in instrumental sections that fill the rest):
+
+```bash
+abstractmusic --backend minimax-music3 t2m \
+  "Warm acoustic folk ballad, fingerpicked guitar, soft piano, intimate female vocal, 96 bpm" \
+  --lyrics "[verse]
+Morning light across the harbor
+Gulls are calling out the day
+[chorus]
+Carry me home on the evening tide
+Carry me home where the lanterns glide" \
+  --duration 15 --seed 7 --download --out ballad.wav
+```
+
+A song takes minutes to generate (151 to 188 s for 30 s of audio with MLX on an Apple M5 Max).
+For instrumental pieces, Python usage, runtimes, memory modes, measured performance and the
+licence conditions, see [MiniMax-Music3](minimax-music3.md).
+
 ## CLI
 
 ```bash
@@ -82,6 +120,7 @@ abstractmusic --backend stable-audio t2m "short ambient synth loop" --out out.wa
 abstractmusic --backend stable-audio-3 t2m "rhythmic space shooter game music" --out out.wav --duration 30 --steps 16
 abstractmusic --backend stable-audio-3 t2m "A short sci-fi laser zap, crisp transient, no reverb tail" --model-id stabilityai/stable-audio-3-small-sfx --duration 3 --out sfx.wav
 abstractmusic --backend stable-audio t2m "A heavy wooden door slam, close-mic, natural room tail" --duration 11 --out slam.wav
+abstractmusic --backend minimax-music3 t2m "Instrumental cinematic piece, solo piano and soft strings, no vocals" --duration 30 --out piano.wav
 abstractmusic --backend acestep t2m "heroic fantasy epic music" --enhance-prompt --auto-lyrics --print-plan --out out.wav --duration 30
 abstractmusic --backend acestep t2m "heroic fantasy epic instrumental music" --duration 120 --instrumental --print-plan --out out.wav
 abstractmusic --backend acestep t2m "raw prompt only" --text-planner off --out out.wav --duration 30
@@ -89,7 +128,26 @@ abstractmusic --backend acemusic t2m "A soulful pop song with a big uplifting ch
 ```
 
 Use `--verbose` when you need backend logs and progress bars. By default the CLI keeps
-ACE-Step startup/generation logs quiet and prints the output path.
+ACE-Step startup/generation logs quiet, prints the output path on stdout, and prints a one-line run
+summary on stderr after every generation (backend, model, runtime, device, dtype, audio length,
+sample rate and channels, wall time, seed, and stage timings when the backend reports them):
+
+```text
+run: backend=<backend id> model=<model id> device=<device> dtype=<dtype> audio=<seconds>s@<rate>Hz/<channels>ch wall=<seconds>s seed=<seed> timings[<stage>=<seconds>s, ...]
+```
+
+`--duration` defaults to `$ABSTRACTMUSIC_DURATION_S` when set, otherwise 30 s for `minimax-music3`
+and 10 s for every other engine. For `minimax-music3`, the CLI states the length before it starts
+(`Generating 30 s with minimax-music3 (default; --duration to change).`) and prints a `NOTE:` line
+for anything about the request you should know first. `--lyrics` reads `\n` as a line break, and
+`--lyrics-file PATH` reads lyrics from a UTF-8 file. `--metadata-out auto` writes the run's metadata
+as JSON next to the audio (the `--out` path with `.json`); `--out` defaults to `out.wav`. Errors are
+one `ERROR:` line (exit status 2 for an invalid value, 1 otherwise; `--verbose` shows the traceback
+of an unexpected failure), and Ctrl-C exits with status 130.
+
+Local backends download missing Hugging Face weights unless you pass `--no-download` or set
+`ABSTRACTMUSIC_LOCAL_FILES_ONLY`, `HF_HUB_OFFLINE`, `TRANSFORMERS_OFFLINE` or `DIFFUSERS_OFFLINE`;
+`minimax-music3` downloads only with an explicit `--download`.
 For generations of 45 seconds or more, `--structure-prompt` is enabled by default and adds a compact
 section map to the caption. Use `--no-structure-prompt` to pass long prompts through unchanged.
 `--text-planner deterministic` uses the dependency-free fallback planner. `--text-planner off`
@@ -132,13 +190,15 @@ bright melodic synth pop loop with steady drums
 /exit
 ```
 
-Engines currently exposed through the unified CLI are `acemusic`, `elevenlabs`, `acestep`,
-`diffusers`, `musicgen`, `stable-audio`, and `stable-audio-3`. `acemusic` is the default lightweight remote backend and accepts aliases such as `remote` and `ace-music`.
+Engines exposed through the unified CLI are `acemusic`, `elevenlabs`, `acestep`,
+`diffusers`, `musicgen`, `stable-audio`, `stable-audio-3`, and `minimax-music3`. `acemusic` is the default lightweight remote backend and accepts aliases such as `remote` and `ace-music`.
 `elevenlabs` accepts aliases such as `eleven` and `11labs` and only uses ElevenLabs Music APIs.
 `acestep` and `ace` select the supported ACE-Step backend. `musicgen` is a small
 non-commercial validation backend. `stable-audio` is gated on Hugging Face and supports short
 clips up to 11 seconds. `stable-audio-3` targets `stabilityai/stable-audio-3-small-music` through
-AbstractMusic-owned internal runtime code and currently supports text-to-music only.
+AbstractMusic-owned internal runtime code and supports text-to-music only. `minimax-music3`
+(aliases `minimax`, `music3`) generates songs with sung vocals or instrumentals up to 360 seconds
+from lyrics and a description; see [MiniMax-Music3](minimax-music3.md).
 
 The local ACE-Step backend is package-owned: it uses Diffusers AceStepPipeline, Hugging Face
 weights, and AbstractMusic orchestration without an external ACE-Step source tree.
@@ -150,10 +210,10 @@ can produce collapsed or overly repetitive output.
 Duration can be set when starting the REPL (`abstractmusic cli --duration 30`) or during a session
 with `/duration 30`.
 
-## Real Model Caveat
+## Real-Model Smoke Tests
 
-The fast unit test suite uses fakes for most model components. Before changing defaults or claiming
-a provider works on a platform, run an opt-in real smoke test. The smoke checks WAV validity plus
+The fast unit test suite uses fakes for most model components. To check a provider on your
+platform with real weights, run the opt-in real smoke test. The smoke checks WAV validity plus
 harmonic structure and fast repetitive-envelope failure modes, so valid-but-rotor-like audio should
 fail:
 

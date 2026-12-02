@@ -19,7 +19,8 @@ abstractmusic cli --engine acestep --duration 25 --out-dir smoke-artifacts/repl
 
 ## Core concepts
 
-- **Engine**: the backend implementation (`acemusic`, `acestep`, `stable-audio-3`, …).
+- **Engine**: the backend implementation (`acemusic`, `acestep`, `stable-audio-3`,
+  `minimax-music3`, …).
 - **Model**: the provider model id from the packaged registry (for local engines, this is usually a
   Hugging Face repo id).
 
@@ -104,10 +105,53 @@ to require cache-only loading (useful for offline runs), or:
 
 to allow pulling missing files.
 
+`minimax-music3` is the exception: its weights are about 28.6 GB, so it downloads only after an
+explicit `/download on` (or `--download` at startup); `/download` and `/status` show
+`off (minimax-music3 needs /download on)` until then.
+
+## MiniMax-Music3 in the REPL
+
+```text
+/engine minimax-music3
+/download on
+/duration 30
+/seed 7
+/runtime auto
+/memory-mode auto
+/early-end off
+/prompt Instrumental cinematic piece, solo piano and soft strings, no vocals
+/run
+```
+
+- `/runtime <auto|mlx|torch>` chooses the runtime; `/device <auto|mps|cuda|cpu>` selects a torch
+  device.
+- `/memory-mode <auto|resident|staged>`: `auto` (default) picks resident when the device has room
+  and staged otherwise; `staged` trades a little loading time for a lower memory peak.
+- `/early-end <on|off>` lets the model end the song before the duration (off: the song is as long
+  as `/duration` says).
+- `/structure-fill <on|off>`, `/silence-after-end <on|off>` and `/fade-out <seconds|default>`
+  control the handling of short lyrics and of the end of the clip (all on by default; changes take
+  effect on the next run without reloading the model; see
+  [Short lyrics and the end of the song](minimax-music3.md#short-lyrics-and-the-end-of-the-song)).
+- `/lyrics <text>` reads `\n` (backslash, n) as a line break:
+  `/lyrics [verse]\nMorning light across the harbor\n[chorus]\nCarry me home`.
+  `/lyrics-file <path>` reads a UTF-8 file, one sung line per line. `/lyrics clear` removes them.
+- Before each generation the REPL prints any `NOTE:` about the request (for example lyrics that
+  are short for the duration). See [MiniMax-Music3](minimax-music3.md).
+
+After each generation the REPL prints the output path and a run summary line (backend, model,
+runtime, device, dtype, audio length, wall time, seed, stage timings).
+
 ## Duration limits
 
 - `stable-audio` (Stable Audio Open Small) supports **up to 11 seconds**.
 - `stable-audio-3` models support longer durations (Small Music up to 120s; Medium up to 380s).
+- `minimax-music3` supports up to 360s; the result is as long as the duration unless `/early-end on`
+  lets the model end the song itself.
+
+Without `/duration` (or `--duration` at startup), the REPL uses `$ABSTRACTMUSIC_DURATION_S` when
+set, otherwise the engine default: 30 s for `minimax-music3`, 10 s for the other engines.
+`/duration default` returns to it, and `/status` and `/params` mark it "(engine default)".
 
 If you request too long a duration for a model, `/model` may auto-adjust the current `/duration`
 down to the model maximum.
@@ -119,12 +163,23 @@ down to the model maximum.
 /status
 /prompt <text|clear>
 /run
-/duration <seconds>
+/duration <seconds|default>
+/lyrics <text|clear>
+/lyrics-file <path>
 /style <tags|clear>
 /negative-style <tags|clear>
 /steps <n|auto>
 /seed <n|auto>
 /format <wav|mp3|flac>
+/device <auto|mps|cuda|cpu>
+/dtype <auto|float16|bfloat16|float32>
+/runtime <auto|mlx|torch>
+/memory-mode <auto|resident|staged>
+/early-end <on|off>
+/structure-fill <on|off>
+/silence-after-end <on|off>
+/fade-out <seconds|default>
+/download <on|off>
 /engine <name>
 /model <id|default|clear>
 /models

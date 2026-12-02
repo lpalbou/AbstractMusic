@@ -1,0 +1,316 @@
+---
+name: abstractmusic
+description: Generate music, songs with sung vocals, instrumentals and sound effects with AbstractMusic, through the `abstractmusic` CLI (`abstractmusic t2m`, `abstractmusic repl`) or the Python API (`MusicManager` with a backend from `abstractmusic.backends`). Covers remote backends (ACE Music, ElevenLabs Music) and local Hugging Face backends (ACE-Step, Stable Audio 3, Stable Audio Open Small, MusicGen, MiniMax-Music3 with lyrics), install extras, weight downloads, lyrics and instrumental requests, run metadata, provider discovery through AbstractCore, and licence checks. Use when a task asks to create music or audio from text or lyrics with abstractmusic.
+license: MIT
+compatibility: Python 3.10+. Remote backends need an API key and network access. Local backends need their extra and Hugging Face weights; MiniMax-Music3 needs about 28.6 GB of disk and 17 to 34 GB of memory on the measured Apple silicon runtimes (34 GB peak for a 360 s song).
+metadata:
+  package-version: "0.1.18"
+---
+
+# Use AbstractMusic
+
+## Purpose and limits
+
+AbstractMusic turns text (and optionally lyrics) into audio files through one CLI and one Python
+facade, `MusicManager`, over interchangeable backends. Reach for it to generate music, songs with
+vocals, instrumentals or short sound effects, locally or through a remote music API.
+
+Limits to respect:
+
+- Local generation is slow and heavy: MiniMax-Music3 takes minutes per song (151 to 188 s for 30 s
+  of audio with MLX on an Apple M5 Max; about 32 minutes on a CPU, extrapolated). Never start one
+  casually; confirm with the user first.
+- Results vary with the seed. MiniMax-Music3 follows a requested key in most cases (6 of 8
+  measured clips) but a tempo rarely (within 10% on 2 of 12; tempos stay around 80 to 165 bpm):
+  treat `--bpm` as a hint, audition several seeds on short clips (same seed, longer request =
+  same opening) and render the closest at full length.
+- Automated quality gates (`evaluate_music_quality_gates`) catch broken or collapsed audio, not
+  whether lyrics were sung or the tempo is right. A human should listen before you call a take good.
+- No voice cloning or text-to-speech: that is AbstractVoice. No reference-audio conditioning.
+- Model licences differ (MIT, Stability AI Community License, CC BY-NC, MiniMax-Music3 Community
+  License): check the licence before commercial use.
+
+## Install and verify
+
+```bash
+pip install abstractmusic                              # remote backends only (stdlib)
+pip install "abstractmusic[acestep]"                   # local ACE-Step
+pip install "abstractmusic[stable-audio-3]"            # local Stable Audio 3 (gated weights)
+pip install "abstractmusic[minimax-music3-mlx]"        # songs with vocals, Apple silicon (MLX)
+pip install "abstractmusic[minimax-music3]"            # songs with vocals, CUDA / MPS / CPU (torch)
+```
+
+The MiniMax-Music3 extras need 0.1.18 or later; when PyPI has an older version, install from the
+repository: `pip install "abstractmusic[minimax-music3-mlx] @ git+https://github.com/lpalbou/AbstractMusic"`.
+
+Verify (no model loads):
+
+```bash
+python -c "import abstractmusic; print(abstractmusic.__version__)"
+abstractmusic t2m --help | head -1
+# MiniMax-Music3 only: which runtime would run (raises OptionalDependencyMissingError if none)
+python -c "from abstractmusic.runtimes.minimax_music3 import select_runtime; print(select_runtime())"
+```
+
+Compare the printed version with `metadata.package-version` above; when they differ, the installed
+version's docs win. Remote keys: ask the user to set `ACEMUSIC_API_KEY` or `ELEVENLABS_API_KEY` in
+the environment (never paste a key into the conversation). Gated Hugging Face models (Stable
+Audio) need `HF_TOKEN` after the user accepts the model terms. Stop at the first authentication
+failure.
+
+## Mental model
+
+- **Backend** = engine (`--backend`): `acemusic` (default, remote), `elevenlabs` (remote),
+  `acestep`, `stable-audio-3`, `stable-audio`, `musicgen`, `diffusers`, `minimax-music3` (local).
+  **Model** = Hugging Face repo id within a backend (`--model-id`); each backend has a default.
+- **Request**: `prompt` (description), `lyrics` (section tags such as `[verse]`), `duration_s`,
+  `seed`, `num_inference_steps`, `guidance_scale`, `format`; unknown keywords go to the backend in
+  `extra`. Backends refuse fields they do not support instead of ignoring them. For
+  MiniMax-Music3 `duration_s` is the length of the result (`--allow-early-end` /
+  `allow_early_end=True` lets the model stop sooner).
+- **Result**: `GeneratedAsset` (`data` bytes, `mime_type`, `metadata` with backend, model, device,
+  dtype, seed and more). `MusicManager.t2m()` returns bytes only.
+- **Downloads** (silent cost): local backends download missing weights by default unless
+  `--no-download` or an offline variable is set. MiniMax-Music3 (about 28.6 GB) downloads only
+  with an explicit `--download` (Python: `local_files_only=False`).
+- **Text planner**: the CLI's deterministic planner may add a section map for durations of 45 s
+  or more (`--no-structure-prompt` turns it off) and expands prompts only with `--enhance-prompt`.
+  `--print-plan` shows what reaches the model. MiniMax-Music3 gets the prompt as written, plus
+  explicit `--bpm`, `--keyscale`, `--timesignature`, `--style` and `--vocal-language` values written
+  into it (`bpm is 92.`, `key is A, and scale is minor.`, `The lyrics are sung in French.`) unless
+  the prompt already states the same value as `92 bpm`, `in the key of A minor`, `3/4 time` or
+  `sung in French`. Without `--enhance-prompt` a text planner changes nothing for MiniMax-Music3
+  except lyrics requested with `--auto-lyrics`; with it, the prompt stays verbatim at the start and
+  the planner's wording follows. A phrase check drops that wording when it recognises an unrequested
+  tempo, key, time signature or language or a contradiction with the lyrics, but paraphrases get
+  through: when exact control matters, read metadata `caption` (or `--metadata-out`), or leave
+  `--enhance-prompt` off.
+- **Notes** (MiniMax-Music3): before generating, the backend warns about requests that will not do
+  what they seem to ask (lyrics too short/long/empty for the duration, a voice asked for without
+  lyrics, lyrics plus instrumental, a prompt contradicting an option). The CLI prints each as a
+  `NOTE:` line; Python gets `MiniMaxMusic3Warning` (`.code`; planner notes use its base
+  `MusicRequestWarning`); metadata keeps `notes`/`warnings`. Notes arrive for every request and
+  follow warning filters (`-W error` makes them raise before generation). Read them and fix the
+  request before spending minutes on a run.
+- **Errors**: everything derives from `abstractmusic.errors.AbstractMusicError`:
+  `OptionalDependencyMissingError` (extra missing), `CapabilityNotSupportedError` (request not
+  runnable as asked), `abstractmusic.prompt_planner.MusicRequestError` (a refused request value,
+  also a `ValueError`; MiniMax's `MiniMaxMusic3RequestError` derives from it), and for MiniMax
+  `MiniMaxMusic3RuntimeError` (non-finite values, out of memory, runtime cannot start, unreadable
+  weights). CLI exit statuses: 2 for a refused value (`--bpm` not a whole number from 20 to 300,
+  bad `--keyscale`, `--timesignature` or `--vocal-language`, `--duration 0`, an unreadable or
+  empty `--lyrics-file`); 1 for other package errors, and for unexpected failures printed as
+  `ERROR: <Type>: <message> (rerun with --verbose for the traceback)`; 130 for Ctrl-C (no output).
+
+## Capability map
+
+| Capability | Entry point | Recipe |
+| --- | --- | --- |
+| Remote music (API key) | `--backend acemusic` / `elevenlabs`; `AceMusicBackend`, `ElevenLabsMusicBackend` | 2 |
+| Local instrumental or vocal music | `--backend acestep`; `AceStepBackend` | 2 |
+| Songs with sung lyrics, up to 360 s | `--backend minimax-music3`; `MiniMaxMusic3Backend` | 1, 3, 4 |
+| Sound effects | `--backend stable-audio-3 --model-id stabilityai/stable-audio-3-small-sfx` | 5 |
+| Interactive iteration | `abstractmusic repl` (`/engine`, `/model`, `/run`) | — |
+| Discovery (what can run now) | AbstractCore plugin `available_providers`, `provider_details` | 6 |
+| Model catalog and licences | `MusicModelCapabilitiesRegistry().get(model_id)` | 7 |
+
+Not available: voice cloning/TTS, reference audio, streaming output, negative prompts on Stable
+Audio 3 or MiniMax-Music3, MP3/FLAC from local backends (WAV only; remote backends can return
+MP3). Side effects: files you name with `--out`; weights in the Hugging Face cache; remote API
+calls (which may cost money) for `acemusic` and `elevenlabs`.
+
+## Recipes
+
+### 1. End-to-end: a song with vocals (MiniMax-Music3)
+
+Goal: a WAV of a song singing the user's lyrics.
+
+1. Check the runtime (Install and verify). Confirm with the user before the first run: it downloads
+   about 28.6 GB once and takes minutes.
+2. Size the lyrics to the duration, roughly 1.5 to 2.5 sung words per second (45 to 75 words for
+   30 s), one section tag per line, for singing throughout. With fewer sung words than seconds the
+   backend keeps the lyrics as one block and adds an intro before and up to six instrumental and
+   solo sections and an outro after them (structure fill, default on, when 29 s are left for an
+   intro and an outro); the model may sing words of its own there. Three lines carry about 135 to
+   150 s of music whatever is added: for longer songs write more lyrics. For clips of 30 s or
+   less, do not start the lyrics with `[intro]` (it can leave the clip without singing).
+3. Generate, then read the run line on stderr.
+
+```bash
+abstractmusic --backend minimax-music3 t2m \
+  "<GENRE, INSTRUMENTS, VOICE, MOOD, LANGUAGE>" \
+  --lyrics-file lyrics.txt \
+  --duration 30 --seed 7 --download --out song.wav
+```
+
+`lyrics.txt` is UTF-8, one sung line per line, tags on their own lines (`[verse]`, `[chorus]`).
+Inline, `--lyrics "[verse]\n<LINE>\n<LINE>\n[chorus]\n<LINE>"` works too: `\n` is a line break.
+Never pass both.
+
+Success: stderr first prints `Generating 30 s with minimax-music3 (--duration).` and any `NOTE:`
+lines; then stdout prints `song.wav` and stderr
+`run: backend=abstractmusic:minimax-music3 ... runtime=mlx|torch device=... audio=<s>s@44100Hz/2ch wall=<s>s memory_mode=... ended_by_end_token=yes|no seed=7 timings[...]`.
+`audio=` equals `--duration`. A `NOTE:` about short lyrics names the instrumental sections added;
+if the user wants singing throughout, add lyrics or shorten the duration first. A note about long
+lyrics means more than 3.5 words per second (a guidance threshold): expect the song to end before
+them. A `NOTE:` after the run line, "The model ended the song at X s: the audio fades out over F s
+and the last Y s are silent.", means the end of the clip was faded to silence; tell the user. With
+the warning `mostly_silent` in the metadata (over half silenced), treat the take as failed. Clips
+cut at the duration fade out over 1 s, at most a quarter of the clip (`--fade-out`, 0 = none);
+`--print-plan` prints the exact caption and lyrics sent; `--no-structure-fill` and `--no-silence-after-end` keep
+the model's raw output. Only with `--allow-early-end` may the model end the song itself
+(`ended_by_end_token=yes`, shorter `audio=`). Missing weights fail at once, before anything loads,
+with the size and cache path: add `--download` only after the user agrees, and drop it once
+cached. Options that change the result: `--seed`, `--duration`. `--memory-mode auto` (default)
+runs resident with 48 GiB of memory or more (96 GiB for torch with a float32 language model; a
+CUDA device reporting 30 GiB or more) and staged otherwise; the run line shows which ran. A longer
+request with the same seed and prompt starts with the same music, so audition seeds on short clips
+first.
+
+### 2. Generate with another backend
+
+```bash
+export ACEMUSIC_API_KEY="<KEY>"   # the user sets this
+abstractmusic t2m "ambient lo-fi study music" --duration 30 --out out.wav
+abstractmusic --backend acestep t2m "ambient lo-fi study music" --duration 10 --out out.wav
+```
+
+```python
+from abstractmusic import MusicManager
+from abstractmusic.backends import AceStepBackend, AceStepBackendConfig
+
+music = MusicManager(backend=AceStepBackend(config=AceStepBackendConfig()))
+wav = music.t2m("uplifting synthwave with punchy drums", duration_s=10.0)
+open("out.wav", "wb").write(wav)
+```
+
+Missing key: `ERROR: Missing ACE Music API key. Set ACEMUSIC_API_KEY.` (exit 1); an unreachable
+endpoint: `ERROR: ACE Music API request failed: ...`. ElevenLabs HTTP 402 `limited_access` means
+the account tier lacks Music API access.
+
+### 3. Songs from Python
+
+```python
+from abstractmusic import MusicManager
+from abstractmusic.backends import MiniMaxMusic3Backend, MiniMaxMusic3BackendConfig
+from abstractmusic.errors import AbstractMusicError
+
+backend = MiniMaxMusic3Backend(config=MiniMaxMusic3BackendConfig(local_files_only=False))
+music = MusicManager(backend=backend)
+try:
+    asset = music.generate_audio(
+        "<DESCRIPTION>",
+        lyrics="[verse]\n<LINE>\n<LINE>\n[chorus]\n<LINE>",
+        duration_s=30,
+        seed=7,
+    )
+except AbstractMusicError as e:
+    raise SystemExit(f"generation failed: {e}")
+open("song.wav", "wb").write(asset.data)
+meta = asset.metadata
+print(meta["runtime"], meta["device"], meta["duration_s"], meta["ended_by_end_token"], meta["seed"])
+for note in meta.get("notes", ()):  # request notes; also raised as MiniMaxMusic3Warning beforehand
+    print("NOTE:", note)
+backend.unload()  # release the weights when done
+```
+
+Without a seed, one is drawn and returned in `meta["seed"]` (`seed_was_random` true). Extra
+keywords: `allow_early_end`, `bpm`, `keyscale`, `timesignature`, `positive_styles` (added to the
+description). `lm_bits=8` in the config (MLX only) lowers memory.
+
+### 4. Instrumental pieces (MiniMax-Music3)
+
+Pass no lyrics (or `instrumental=True` in Python, `--instrumental` on the CLI) and write
+"instrumental, no vocals" in the description. The model can still add brief vocal sounds (0 to
+3.5 s on four measured 30 s prompts): try another seed if a take has them. Lyrics you pass are sung
+even if the description says "instrumental"; `instrumental=True` drops them.
+
+### 5. Sound effects
+
+```bash
+abstractmusic t2m --backend stable-audio-3 --model-id stabilityai/stable-audio-3-small-sfx \
+  --duration 3 --out sfx.wav "A short sci-fi laser zap, crisp transient, no reverb tail"
+```
+
+Gated: the user must accept the model terms on Hugging Face and set `HF_TOKEN`.
+
+### 6. What can run on this machine (AbstractCore host)
+
+```python
+for item in capability.provider_details(task="text_to_music"):
+    print(item["provider_id"], item["usable"], item["status"], item["metadata"]["reason"])
+```
+
+`available_providers(...)` lists only runnable providers (runtime installed and weights cached, or
+a remote key whose endpoint answers within 5 s). Statuses: `not-installed` (install the extra),
+`no-local-weights` (download; for MiniMax an incomplete download is reported here with the missing
+components), `not-configured` (set the key), `unauthorized`, `unreachable`, `unavailable`.
+Discovery never loads weights and never downloads.
+
+### 7. Check a model's licence
+
+```python
+from abstractmusic.model_capabilities import MusicModelCapabilitiesRegistry
+
+spec = MusicModelCapabilitiesRegistry().get("MiniMaxAI/MiniMax-Music3")
+print(spec.license, spec.commercial_allowed, list(spec.license_conditions), spec.raw.get("license_url"))
+```
+
+`commercial_allowed` is true only when any user may use the model commercially without a separate
+agreement; `false` covers both "forbidden" (CC BY-NC) and "allowed under conditions with a revenue
+threshold" (Stability AI, MiniMax-Music3). Read `license_conditions` and report them to the user;
+never summarize MiniMax-Music3 as "non-commercial" or "free for commercial use".
+
+## Rules and sharp edges
+
+- Costly calls: any local generation (minutes, GPU memory shared with other work), any first
+  local run (gigabytes of download), remote calls (paid API usage). Check with `--help`, the
+  verify step and discovery first; confirm duration, backend and download with the user.
+- Always pass `--duration`. Without it the CLI uses `$ABSTRACTMUSIC_DURATION_S`, else 30 s for
+  MiniMax-Music3 and 10 s for the other engines. For MiniMax it is the exact length of the song.
+- Always pass `--out` (it defaults to `out.wav` in the working directory);
+  stdout carries only the path, so scripts can capture it. Add `--metadata-out auto` to keep the
+  run's metadata as JSON next to the audio (seed, settings, timings, notes and, for MiniMax, the
+  end-of-song signal `runtime_details.end_signal_s`: where the model considered the song
+  finished).
+- Section tags go on their own lines; `[Verse 1]`, `[Hook]` are normalized, words after a tag on
+  the same line are moved down.
+- MiniMax-Music3: description + lyrics share 5,000 tokens; no `--negative`; WAV at 44.1 kHz only;
+  `--dtype float16` is refused; `--device cuda|mps|cpu` forces the torch runtime; `--bpm` 20 to
+  300; `--keyscale` forms like C, Am, F# minor, B flat major; `--vocal-language` an ISO 639-1
+  code (`fr`, `fr-FR`) or an English language name; `--lyrics auto` is English only, and in Python
+  `lyrics="auto"` goes through `MusicManager` (a direct backend call refuses it).
+  It sings only the lyrics it receives: a prompt asking for a voice without lyrics is instrumental.
+- One MiniMax-Music3 generation runs at a time per process; do not start parallel runs. The torch
+  runtime needs `torch>=2.3` and `numpy>=1.26`, the MLX runtime `mlx>=0.24.2` (the extras and the
+  platform profiles require them).
+- A 360 s song took about 29 minutes with MLX on an Apple M5 Max (flat memory, 34 GB peak).
+- MiniMax-Music3 has been run on Apple silicon only (MLX up to 360 s; torch/MPS at 20 and 30 s;
+  torch/CPU in one 8 s run). NVIDIA CUDA, Linux and Windows have not been run in 0.1.18: say so if
+  the user runs there.
+- `--model-id` takes a Hugging Face repo id only; local checkpoint paths are refused on the CLI.
+
+## When things fail
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| `MiniMax-Music3 weights ... are not complete on this machine` | Weights not downloaded | Rerun with `--download` (resumes interrupted downloads) |
+| `needs a model runtime` / `Optional dependency missing: mlx` | No runtime extra | Install `abstractmusic[minimax-music3-mlx]` or `[minimax-music3]` |
+| `ended the song before producing any audio` | Early end token with `--allow-early-end` | Another seed, or drop `--allow-early-end` |
+| `non-finite audio` / numerical error | Precision or device problem | `--dtype float32`, or another `--runtime`/`--device` |
+| `ran out of memory`, heavy swapping | Too little free memory | `--memory-mode staged`; MLX `lm_bits=8`; close other GPU jobs |
+| `Could not start the MiniMax-Music3 runtime` | Device not on this machine | `--device auto`, or `--runtime mlx` on Apple silicon |
+| `Unrecognised key ...` / `Unrecognised vocal language ...` / `--bpm must be a whole number ...` / `--fade-out must be between ...` | Invalid option value (exit 2) | Use a form the message lists |
+| `ERROR: <Type>: ... (rerun with --verbose for the traceback)` | Unexpected failure | Rerun with `--verbose` and report the traceback |
+| `Backend does not support ...` | Field unsupported by that backend | Drop the field or choose another backend |
+
+More: the troubleshooting page below.
+
+## Go deeper
+
+- Getting started: https://raw.githubusercontent.com/lpalbou/AbstractMusic/main/docs/getting-started.md (install profiles, first runs)
+- MiniMax-Music3 guide: https://raw.githubusercontent.com/lpalbou/AbstractMusic/main/docs/minimax-music3.md (lyrics, instrumentals, settings, measured performance, licence)
+- API: https://raw.githubusercontent.com/lpalbou/AbstractMusic/main/docs/api.md (request fields, backend config tables, discovery, errors)
+- Troubleshooting: https://raw.githubusercontent.com/lpalbou/AbstractMusic/main/docs/troubleshooting.md (symptoms and fixes per backend)
+- Models: https://raw.githubusercontent.com/lpalbou/AbstractMusic/main/docs/models.md (catalog, licences)
+- Full docs in one file: https://raw.githubusercontent.com/lpalbou/AbstractMusic/main/llms-full.txt

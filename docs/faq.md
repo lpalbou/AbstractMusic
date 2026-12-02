@@ -2,8 +2,59 @@
 
 ## Does the fast test suite prove real music generation works?
 
-No. The current unit tests mostly validate abstraction and tensor plumbing with fakes. Real model
-smoke tests are planned and must be opt-in because checkpoints are large.
+No. The unit tests mostly validate abstraction and tensor plumbing with fakes or small random
+checkpoints. Real model smoke tests are opt-in because checkpoints are large (see
+[Getting started](getting-started.md#real-model-smoke-tests)).
+
+## Which backend sings lyrics locally?
+
+`minimax-music3`. It generates songs with sung vocals in several languages, or instrumentals, up to
+6 minutes, from lyrics and a music description, on Apple silicon (MLX or PyTorch MPS) or the CPU;
+its NVIDIA CUDA path is implemented and has not been run yet. ACE-Step (`acestep`) also accepts lyrics. See [MiniMax-Music3](minimax-music3.md).
+
+## Why does MiniMax-Music3 take minutes per song?
+
+It is a large two-stage model: an 8.6B language model writes the song frame by frame (25 frames per
+second of audio), then a flow-matching transformer renders the audio. On an Apple M5 Max a 30 s
+song takes 151 to 188 s with MLX and 247 to 287 s with PyTorch MPS; the CPU path is much slower
+(about 32 minutes for 30 s, extrapolated from a measured 8 s run). Timings for NVIDIA GPUs are not
+published for this release. See [measured performance](minimax-music3.md#measured-performance).
+
+## Can I use MiniMax-Music3 commercially?
+
+Its licence, the MiniMax-Music3 Community License, permits commercial use under conditions: a
+commercial product must display "MiniMax-Music3" in its user interface; above USD 20 million yearly
+revenue you need a separate authorization from MiniMax; hosted services that let others generate
+must implement safeguards; the acceptable-use policy, notice retention and indemnification apply.
+The [LICENSE file](https://huggingface.co/MiniMaxAI/MiniMax-Music3/blob/main/LICENSE) is the
+authority. The registry's `commercial_allowed` is `false` for it because not every user may use it
+commercially without a separate agreement; the conditions are in `license_conditions`.
+
+## How long is a MiniMax-Music3 song?
+
+The file is as long as you ask: `--duration 180` (Python: `duration_s=180`) returns 180 s. Lyrics
+of roughly 1.5 to 2.5 sung words per second fill that length with singing. With fewer sung words
+than seconds, the backend wraps your unchanged lyrics in instrumental sections sized to the
+duration, so the music continues to the end (structure fill, on by default, when the lyrics leave
+room for an intro and an outro); if the model still
+ends the song more than 2 s early, the rest is faded to silence and a note says so. The added
+sections do not stretch a few lines indefinitely: three lines carried about 135 to 150 s of music
+in measurements, so a full 180 s of music needs more lyrics. The CLI prints a `NOTE:` line before
+generating when the lyrics are short for the duration. See
+[Short lyrics and the end of the song](minimax-music3.md#short-lyrics-and-the-end-of-the-song).
+
+To let the model end the song where it decides the song is over, pass `--allow-early-end`
+(Python: `allow_early_end=True`). The result can then be shorter than the duration;
+`ended_by_end_token` in the metadata (and on the CLI run line) says whether that happened.
+
+## Does MiniMax-Music3 follow the tempo and key I ask for?
+
+The key mostly: measured on 8 clips, 6 were in the requested key. The tempo rarely: measured on
+12 clips at 70, 100, 130 and 160 bpm, only 1 was within 5% of the request and 2 within 10%, and
+the tempos stayed between about 80 and 165 bpm whatever was asked. Treat `--bpm` as a hint: when
+the tempo matters, generate several seeds on short clips (a longer request with the same seed
+starts with the same music) and render the one that fits at full length. See
+[How closely requests are followed](minimax-music3.md#how-closely-requests-are-followed).
 
 ## Which model should be the default?
 
@@ -74,8 +125,23 @@ degraded those checkpoints in validation. The planner records what it did in pro
 warnings, printed to stderr and stored in generation metadata; `--print-plan` shows the exact
 text sent to the model.
 
+For `minimax-music3`, the prompt reaches the model as written at every duration (no section map is
+added). Without `--enhance-prompt`, a text planner changes nothing except to write lyrics you asked
+for with `--auto-lyrics`. With it, your prompt is kept verbatim at the start of the model's
+structured caption and the planner's descriptive wording follows; the backend discards that wording
+when it recognises a tempo, key, time signature or language you did not give, or a contradiction
+with your lyrics, but other wording can still imply such things. The exact caption sent is in the
+metadata (`caption`, `caption_planner_enhanced`) and the `--metadata-out` file: check it when exact
+control matters, or leave enhancement off. Explicit `--bpm`, `--keyscale`,
+`--timesignature`, `--style` and `--vocal-language` values are always written into the
+description, unless the prompt already states the same value in a recognised form such as
+`92 bpm` or `in the key of A minor`; a `NOTE:` names any disagreement between such a statement and
+an option.
+
 ## Do we use 8-bit models?
 
 When official 8-bit model artifacts exist, they should be preferred. If no official 8-bit artifact
 exists, use the smallest official 16-bit path. The registry records whether a reviewed model has an
-official 8-bit source.
+official 8-bit source. MiniMax-Music3 has none; its MLX runtime can optionally load the language
+model with 8-bit weights (`lm_bits=8`), which lowered peak memory from 29.0 GB to 22.5 GB and time
+from 111 s to 92 s for a 20 s song on an Apple M5 Max.

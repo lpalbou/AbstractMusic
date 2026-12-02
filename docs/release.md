@@ -27,6 +27,18 @@ mkdocs build --strict
 
 When workflow files change, also run a workflow syntax checker such as `actionlint` if available.
 
+## Documentation Files For The Release
+
+Update these in the release change itself:
+
+- `CHANGELOG.md`: a dated `## [<version>] - <YYYY-MM-DD>` section; fold `Unreleased` into it.
+- `docs/README.md` and `mkdocs.yml` `nav`: list every page added or renamed.
+- `llms.txt` and `llms-full.txt`: there is no generator for them. Edit both by hand from the
+  updated docs: `llms.txt` is the curated link index, `llms-full.txt` the aggregated summary of each
+  indexed document, in the same order, separated by `---`.
+- `skills/abstractmusic/SKILL.md`: `metadata.package-version` and any recipe whose command, option
+  or default changed.
+
 ## Rehearsal
 
 Manual dispatch of `.github/workflows/release.yml` defaults to `publish=false`. This validates the

@@ -9,6 +9,7 @@ Built-in backends:
 - Remote ElevenLabs Music API backend (music endpoints only).
 - Local ACE-Step pipeline (in-process, optional extra).
 - Local Stable Audio 3 internal runtime (gated weights; optional extra).
+- Local MiniMax-Music3 runtime (package-owned; MLX on Apple silicon, torch on CUDA/MPS/CPU).
 - Local Diffusers audio pipeline (alternative; in-process).
 """
 
@@ -20,7 +21,9 @@ import inspect
 import json
 import math
 import os
+import platform
 import re
+import sys
 import threading
 import time
 from dataclasses import dataclass, replace
@@ -28,7 +31,7 @@ from pathlib import Path
 from typing import Any, Dict, FrozenSet, List, Optional, Tuple
 
 from ..artifacts import RuntimeArtifactStoreAdapter
-from ..availability import RemoteEndpoint, cached_model_ids, is_model_cached, probe_endpoints
+from ..availability import RemoteEndpoint, cached_model_ids, is_model_cached, probe_endpoints, snapshot_dirs
 from ..errors import AbstractMusicError, CapabilityNotSupportedError
 from ..huggingface import require_hf_repo_id
 from ..model_capabilities import MusicModelCapabilitiesRegistry, MusicModelSpec
@@ -56,6 +59,7 @@ _BACKEND_ID_TO_KIND = {
     "abstractmusic:acestep": "acestep",
     "abstractmusic:stable-audio": "stable-audio",
     "abstractmusic:stable-audio-3": "stable-audio-3",
+    "abstractmusic:minimax-music3": "minimax-music3",
     "abstractmusic:diffusers": "diffusers",
 }
 
@@ -125,7 +129,62 @@ _RUNTIME_IMPORTS_BY_EXTRA = {
         "pywt",
     ),
     "stable-audio-3": ("torch", "transformers", "safetensors", "huggingface_hub", "einops"),
+    # MiniMax-Music3 runs on either runtime; `_runtime_installed` accepts either set.
+    "minimax-music3": ("numpy", "torch", "safetensors", "tokenizers", "huggingface_hub"),
+    "minimax-music3-mlx": ("mlx", "numpy", "tokenizers", "huggingface_hub"),
 }
+
+_MINIMAX_MUSIC3_MODEL_ID = "MiniMaxAI/MiniMax-Music3"
+
+
+def _minimax_music3_snapshot_complete(snapshot_dir: Path) -> bool:
+    """The repo is downloaded partially by design (only the component folders the
+    runtimes read), so "some weights present" proves nothing: every component must be."""
+
+    from ..runtimes.minimax_music3.weights import missing_components
+
+    return not missing_components(snapshot_dir)
+
+
+def _minimax_music3_snapshot_problem(snapshot_dir: Path) -> str:
+    """Why a cached MiniMax-Music3 snapshot cannot run ("" when it can). Never raises."""
+
+    try:
+        from ..runtimes.minimax_music3.weights import missing_components
+
+        missing = missing_components(snapshot_dir)
+    except Exception as exc:  # a malformed shard index, an unreadable file
+        return f"unreadable snapshot {snapshot_dir.name[:12]} ({type(exc).__name__}: {exc})"
+    if missing:
+        return f"incomplete download (missing: {', '.join(missing)})"
+    return ""
+
+
+# Models whose completeness only their own loader can judge (see availability.SnapshotCheck).
+_SNAPSHOT_CHECKS = {_MINIMAX_MUSIC3_MODEL_ID: _minimax_music3_snapshot_complete}
+# And the explanation for provider_details when such a model is present but not runnable.
+_SNAPSHOT_PROBLEMS = {_MINIMAX_MUSIC3_MODEL_ID: _minimax_music3_snapshot_problem}
+
+
+def _snapshot_problems(model_ids: Any, present: FrozenSet[str]) -> List[str]:
+    problems: List[str] = []
+    for model_id in model_ids:
+        explain = _SNAPSHOT_PROBLEMS.get(model_id)
+        if explain is None or model_id in present:
+            continue
+        try:
+            dirs = snapshot_dirs(model_id)
+        except Exception:
+            continue
+        for snapshot in dirs:
+            problem = explain(snapshot)
+            if problem:
+                problems.append(f"{model_id}: {problem}")
+    return problems
+
+
+def _is_apple_silicon() -> bool:
+    return sys.platform == "darwin" and platform.machine().lower() in {"arm64", "aarch64"}
 
 
 def _env(key: str, default: Optional[str] = None) -> Optional[str]:
@@ -356,12 +415,22 @@ def _package_ships_module(package: str, *relative_parts: str) -> bool:
     return False
 
 
+def _modules_present(names: Tuple[str, ...]) -> bool:
+    # Top-level names only: find_spec on a dotted name imports the parent package.
+    return all(importlib.util.find_spec(name) is not None for name in names)
+
+
 def _runtime_installed(extra: Optional[str]) -> Optional[bool]:
     extra_name = str(extra or "").strip()
     imports = _RUNTIME_IMPORTS_BY_EXTRA.get(extra_name)
     if not imports:
         return None
-    if not all(importlib.util.find_spec(name) is not None for name in imports):
+    if extra_name == "minimax-music3":
+        # One model, two runtimes: torch anywhere, or MLX on Apple silicon.
+        return _modules_present(imports) or (
+            _is_apple_silicon() and _modules_present(_RUNTIME_IMPORTS_BY_EXTRA["minimax-music3-mlx"])
+        )
+    if not _modules_present(imports):
         return False
 
     if extra_name == "acestep":
@@ -410,6 +479,7 @@ def _model_record_from_spec(
         "recommended": bool(spec.recommended),
         "license": spec.license,
         "commercial_allowed": spec.commercial_allowed,
+        "license_conditions": list(spec.license_conditions),
         "metadata": {
             "provider": spec.provider,
             "backend_kind": backend_kind,
@@ -491,7 +561,27 @@ def _music_plan_json_schema() -> Dict[str, Any]:
     }
 
 
-def _planner_system_prompt() -> str:
+def _targets_minimax_music3(request_dict: Dict[str, Any]) -> bool:
+    backend = str(request_dict.get("backend") or "").strip().lower()
+    model_id = str(request_dict.get("model_id") or "").strip().lower()
+    return backend.endswith("minimax-music3") or model_id == _MINIMAX_MUSIC3_MODEL_ID.lower()
+
+
+_MINIMAX_PLANNER_RULES = (
+    "This request targets MiniMax-Music3, which follows its caption literally: do NOT infer or add a BPM, key, "
+    "scale, time signature, genre, vocalist gender or timbre, or instruments the user did not state. Keep the "
+    "user's description as the prompt (you may tidy wording), leave bpm, keyscale and timesignature null unless "
+    "the request gives them, and write lyrics only when lyrics are 'auto' or auto_lyrics is true, in the "
+    "requested vocal_language."
+)
+
+
+def _planner_system_prompt(request_dict: Optional[Dict[str, Any]] = None) -> str:
+    if request_dict is not None and _targets_minimax_music3(request_dict):
+        return (
+            "You are a music planning service for a local text-to-music backend. Return only structured fields "
+            "for the audio model. " + _MINIMAX_PLANNER_RULES
+        )
     return (
         "You are a music planning service for a local text-to-music backend. "
         "Return only structured fields for the audio model. Create an original, highly specific music caption "
@@ -505,6 +595,13 @@ def _planner_system_prompt() -> str:
 
 
 def _planner_user_prompt(request_dict: Dict[str, Any]) -> str:
+    if _targets_minimax_music3(request_dict):
+        return (
+            "Create an AbstractMusic prompt plan as JSON for this request.\n"
+            "Preserve explicit lyrics unless they are 'auto'. If instrumental is true, set lyrics to "
+            "'[Instrumental]'. " + _MINIMAX_PLANNER_RULES + "\n\n"
+            f"Request JSON:\n{json.dumps(request_dict, ensure_ascii=True, sort_keys=True)}"
+        )
     return (
         "Create an AbstractMusic prompt plan as JSON for this request.\n"
         "Preserve explicit lyrics unless they are 'auto'. If instrumental is true or the request is clearly "
@@ -572,7 +669,7 @@ class _CoreTextServiceMusicPlanner:
     def create_plan(self, request: Any) -> Dict[str, Any]:
         request_dict = request.to_dict() if hasattr(request, "to_dict") else dict(request)
         prompt = _planner_user_prompt(dict(request_dict))
-        system_prompt = _planner_system_prompt()
+        system_prompt = _planner_system_prompt(dict(request_dict))
         metadata = {
             "capability": "music",
             "task": "text_planning",
@@ -1085,7 +1182,9 @@ class _AbstractMusicCapabilityBase:
         # backend cannot load — so the "why is nothing usable" answer can point
         # at an incompatible cached checkpoint instead of denying its existence.
         known = tuple([*specs, *(unrunnable or [])])
-        present = cached_model_ids(spec.id for spec in known) if known else frozenset()
+        present = (
+            cached_model_ids((spec.id for spec in known), snapshot_checks=_SNAPSHOT_CHECKS) if known else frozenset()
+        )
         models = tuple(spec for spec in runnable if spec.id in present)
 
         if installed is not True:
@@ -1102,6 +1201,9 @@ class _AbstractMusicCapabilityBase:
                 )
             else:
                 status, detail = "no-local-weights", "no model weights found in the Hugging Face cache"
+                problems = _snapshot_problems([spec.id for spec in specs], present)
+                if problems:
+                    detail = "cached weights are not runnable: " + "; ".join(problems)
         else:
             status, detail = "available", ""
 
@@ -1782,6 +1884,95 @@ class _AbstractMusicStableAudio3Capability(_AbstractMusicCapabilityBase):
         return StableAudio3Backend(config=cfg)
 
 
+class _AbstractMusicMiniMaxMusic3Capability(_AbstractMusicCapabilityBase):
+    """AbstractCore MusicCapability using AbstractMusic's own MiniMax-Music3 runtimes."""
+
+    backend_id = "abstractmusic:minimax-music3"
+
+    def _get_backend(self):
+        if self._backend is not None:
+            return self._backend
+
+        try:
+            return super()._get_backend()
+        except NotImplementedError:
+            pass
+
+        self._backend = self._build_backend_for_model(_require_model_id(self._owner) or _MINIMAX_MUSIC3_MODEL_ID)
+        return self._backend
+
+    def _canonical_model(self, model_id: str) -> str:
+        from ..backends.minimax_music3 import _canonical_model_id
+
+        return _canonical_model_id(model_id)
+
+    def _build_backend_for_model(self, model_id: str):
+        """A MiniMax-Music3 backend (cheap: no runtime import, weights load on first use)."""
+
+        def _setting(key: str, env_key: str) -> Any:
+            value = _owner_cfg_any(self._owner, key)
+            if value is None or (isinstance(value, str) and not value.strip()):
+                value = _env(env_key)
+            return value
+
+        def _to_int(v: Any, default: int) -> int:
+            try:
+                return int(v)
+            except Exception:
+                return int(default)
+
+        def _to_float(v: Any, default: float) -> float:
+            try:
+                return float(v)
+            except Exception:
+                return float(default)
+
+        def _flag(v: Any, default: bool) -> bool:
+            if v is None or (isinstance(v, str) and not v.strip()):
+                return default
+            if isinstance(v, bool):
+                return v
+            return str(v).strip().lower() in {"1", "true", "yes", "on"}
+
+        from ..backends.minimax_music3 import MiniMaxMusic3Backend, MiniMaxMusic3BackendConfig
+
+        defaults = MiniMaxMusic3BackendConfig.__dataclass_fields__
+        lm_bits = _setting("music_lm_bits", "ABSTRACTMUSIC_LM_BITS")
+        cfg = MiniMaxMusic3BackendConfig(
+            model_id=str(model_id),
+            runtime=str(_setting("music_runtime", "ABSTRACTMUSIC_RUNTIME") or "auto"),
+            device=str(_setting("music_device", "ABSTRACTMUSIC_DEVICE") or "auto"),
+            dtype=str(_setting("music_torch_dtype", "ABSTRACTMUSIC_TORCH_DTYPE") or "auto"),
+            memory_mode=str(_setting("music_memory_mode", "ABSTRACTMUSIC_MEMORY_MODE") or "auto"),
+            duration_s=_to_float(_setting("music_duration_s", "ABSTRACTMUSIC_DURATION_S"), defaults["duration_s"].default),
+            num_inference_steps=_to_int(
+                _setting("music_num_inference_steps", "ABSTRACTMUSIC_NUM_INFERENCE_STEPS"),
+                defaults["num_inference_steps"].default,
+            ),
+            guidance_scale=_to_float(
+                _setting("music_guidance_scale", "ABSTRACTMUSIC_GUIDANCE_SCALE"), defaults["guidance_scale"].default
+            ),
+            lm_bits=_to_int(lm_bits, 0) or None,
+            allow_early_end=str(_setting("music_allow_early_end", "ABSTRACTMUSIC_ALLOW_EARLY_END") or "")
+            .strip()
+            .lower()
+            in {"1", "true", "yes", "on"},
+            structure_fill=_flag(_setting("music_structure_fill", "ABSTRACTMUSIC_STRUCTURE_FILL"), True),
+            silence_after_song_end=_flag(
+                _setting("music_silence_after_song_end", "ABSTRACTMUSIC_SILENCE_AFTER_SONG_END"), True
+            ),
+            fade_out_s=(
+                None
+                if _setting("music_fade_out_s", "ABSTRACTMUSIC_FADE_OUT_S") in (None, "")
+                else _to_float(_setting("music_fade_out_s", "ABSTRACTMUSIC_FADE_OUT_S"), 1.0)
+            ),
+            # Discovery only offers this model once its weights are cached; a ~28.6 GB
+            # download never starts from inside a capability call.
+            local_files_only=True,
+        )
+        return MiniMaxMusic3Backend(config=cfg)
+
+
 class _AbstractMusicStableAudioCapability(_AbstractMusicCapabilityBase):
     """AbstractCore MusicCapability using Stable Audio Open Small (stable-audio-tools)."""
 
@@ -1873,6 +2064,26 @@ def register(registry: Any) -> None:
         "(default) or 'stabilityai/stable-audio-3-medium'. Local filesystem paths are rejected. "
         "Requires accepted Hugging Face model terms and the stable-audio-3 extra. "
         "Optionally set music_device='auto'/'cuda'/'mps'/'cpu' and music_torch_dtype='auto'/'float32'/'float16'.",
+    )
+
+    registry.register_music_backend(
+        backend_id=_AbstractMusicMiniMaxMusic3Capability.backend_id,
+        factory=lambda owner: _AbstractMusicMiniMaxMusic3Capability(owner),
+        priority=20,
+        description="AbstractMusic MiniMax-Music3 path (package-owned runtimes: MLX on Apple silicon, "
+        "torch on CUDA/MPS/CPU): lyrics + description to full songs with vocals, up to 6 minutes, 44.1 kHz stereo.",
+        config_hint="Optional: music_model_id='MiniMaxAI/MiniMax-Music3' (default; local paths are rejected), "
+        "music_runtime='auto'/'mlx'/'torch', music_device='auto'/'cuda'/'mps'/'cpu', "
+        "music_torch_dtype='auto'/'bfloat16'/'float32' (float16 refused), music_memory_mode='auto' (default)/'resident'/'staged', "
+        "music_duration_s (the generated length, default 30, max 360), music_allow_early_end (default false: "
+        "true lets the model end the song before that length), music_structure_fill (default true: instrumental "
+        "sections around short lyrics), music_silence_after_song_end (default true), music_fade_out_s (default 1, "
+        "0 = none), music_num_inference_steps (flow-matching steps, default 30), "
+        "music_guidance_scale (autoregressive guidance, default 1.5), music_lm_bits (MLX runtime: 8). Needs the minimax-music3 (torch) or "
+        "minimax-music3-mlx extra and the weights already in the Hugging Face cache (~28.6 GB). "
+        "License: MiniMax-Music3 Community License (commercial_allowed=false: MiniMax's authorization is required "
+        "above USD 20M yearly revenue; below it commercial use is allowed under conditions such as displaying "
+        "\"MiniMax-Music3\" in the product; see license_conditions and the LICENSE file in the model repository).",
     )
 
     registry.register_music_backend(

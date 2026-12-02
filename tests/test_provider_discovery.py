@@ -369,7 +369,26 @@ def test_catalog_probes_remote_providers_once(monkeypatch):
 
 @pytest.mark.unit
 def test_discovery_never_imports_a_model_runtime(tmp_path):
-    """The regression this whole path exists for: listing must not import torch."""
+    """The regression this whole path exists for: listing must not import torch.
+
+    MiniMax-Music3 is discovered from a complete (fake) snapshot in the cache, so
+    its component-completeness check runs too, and it must not import mlx either.
+    """
+
+    cache = tmp_path / "cache"
+    snapshot = cache / "models--MiniMaxAI--MiniMax-Music3" / "snapshots" / ("a" * 40)
+    for component, weights in (
+        ("language_model", "model.safetensors"),
+        ("rvq_depth_decoder", "diffusion_pytorch_model.safetensors"),
+        ("condition_encoder", "diffusion_pytorch_model.safetensors"),
+        ("transformer", "diffusion_pytorch_model.safetensors"),
+        ("vocoder", "diffusion_pytorch_model.safetensors"),
+    ):
+        (snapshot / component).mkdir(parents=True)
+        (snapshot / component / "config.json").write_text("{}")
+        (snapshot / component / weights).write_bytes(b"\0")
+    (snapshot / "tokenizer").mkdir()
+    (snapshot / "tokenizer" / "tokenizer.json").write_text("{}")
 
     script = """
 import json, sys
@@ -390,12 +409,20 @@ capability.list_models(task="text_to_music")
 capability.provider_details(task="text_to_music")
 capability.list_operations(task="text_to_music")
 capability.capability_catalog(task="text_to_music")
-print(json.dumps(sorted({"torch", "diffusers", "transformers", "torchaudio"} & set(sys.modules))))
+plugin._runtime_installed = lambda extra: True  # reach the cache check for every local provider
+minimax = registry.factories["abstractmusic:minimax-music3"](Owner())
+minimax.available_providers(task="text_to_music")
+records = minimax.list_models(task="text_to_music", provider="minimax-music3")
+minimax.provider_details(task="text_to_music")
+minimax.capability_catalog(task="text_to_music")
+assert [r["model_id"] for r in records] == ["MiniMaxAI/MiniMax-Music3"], records
+heavy = {"torch", "diffusers", "transformers", "torchaudio", "mlx", "tokenizers", "safetensors"}
+print(json.dumps(sorted(heavy & set(sys.modules))))
 """
     env = {
         "PATH": "/usr/bin:/bin",
         "HOME": str(tmp_path),
-        "HF_HUB_CACHE": str(tmp_path / "empty-cache"),
+        "HF_HUB_CACHE": str(cache),
         "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src"),
     }
     result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, env=env, timeout=60)

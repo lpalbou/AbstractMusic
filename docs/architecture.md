@@ -30,8 +30,16 @@ flowchart TB
     subgraph backends ["MusicBackend implementations"]
         REMOTE["Remote<br/>acemusic, elevenlabs"]
         LOCAL["Local<br/>acestep, stable-audio,<br/>stable-audio-3, diffusers, musicgen"]
+        MINIMAX["Local<br/>minimax-music3"]
     end
 
+    subgraph runtimes ["AbstractMusic-owned runtimes"]
+        CONTRACT["abstractmusic.runtimes.minimax_music3<br/>contract: prompt format,<br/>sampling recipe, window plan"]
+        TORCH["torch runtime<br/>CUDA, MPS, CPU"]
+        MLX["MLX runtime<br/>Apple silicon"]
+    end
+
+    WEIGHTS[("Published weights<br/>Hugging Face cache")]
     ASSET["GeneratedAsset<br/>bytes + MIME + metadata"]
     STORE["MediaStore<br/>optional artifact persistence"]
 
@@ -46,13 +54,62 @@ flowchart TB
     MANAGER --> REGISTRY
     REQUEST --> REMOTE
     REQUEST --> LOCAL
+    REQUEST --> MINIMAX
+    MINIMAX --> CONTRACT
+    CONTRACT --> TORCH
+    CONTRACT --> MLX
+    TORCH --> WEIGHTS
+    MLX --> WEIGHTS
+    LOCAL --> WEIGHTS
     REMOTE --> ASSET
     LOCAL --> ASSET
+    MINIMAX --> ASSET
     ASSET --> STORE
 ```
 
 Heavy model runtimes load only inside a local backend, on the generation path. Every other box in
 this diagram runs on the standard library plus packaged metadata.
+
+## Runtimes Layer
+
+Most local backends drive an existing model library (Diffusers, Transformers, or vendored model
+code). `abstractmusic.runtimes` holds model runtimes that AbstractMusic implements itself, on top of
+low-level array libraries only. Its first family is `abstractmusic.runtimes.minimax_music3`, which
+runs the published `MiniMaxAI/MiniMax-Music3` weights:
+
+- `contract` describes the checkpoint in plain Python: the prompt format, the sampling recipe and
+  its defaults, the flow-matching window plan, and the runtime interface every runtime implements.
+- `torch_runtime` implements it with PyTorch on CUDA, Apple MPS, or CPU.
+- `mlx_runtime` implements it with MLX on Apple silicon.
+- `weights` resolves and verifies the component folders in the Hugging Face cache, downloading
+  them only when the caller allows it.
+
+Importing `abstractmusic.runtimes` or the contract imports no runtime. The backend
+(`MiniMaxMusic3Backend`) owns request validation, lyrics and caption handling, and metadata;
+`select_runtime` picks MLX on Apple silicon when it is installed and torch otherwise, without
+importing either. Neither runtime depends on `diffusers` or `transformers`.
+
+```mermaid
+flowchart LR
+    REQ["AudioGenerationRequest<br/>description + lyrics"] --> BACKEND["MiniMaxMusic3Backend<br/>validation, lyrics tags,<br/>caption hints, metadata"]
+    BACKEND --> SELECT{"select_runtime<br/>auto / mlx / torch"}
+    SELECT -->|Apple silicon + mlx| MLXRT["MLX runtime"]
+    SELECT -->|otherwise| TORCHRT["torch runtime<br/>CUDA, then MPS, then CPU"]
+    MLXRT --> AR["Stage 1: language model<br/>+ depth decoder<br/>25 frames per second"]
+    TORCHRT --> AR
+    AR --> FLOW["Stage 2: flow-matching<br/>transformer, windowed"]
+    FLOW --> VOC["Vocoder<br/>44.1 kHz stereo"]
+    VOC --> WAV["WAV bytes + metadata"]
+```
+
+In `staged` memory mode, the runtime releases the stage-1 components before it loads the stage-2
+components; in `resident` mode it keeps all of them loaded; `auto` (the default) picks one of the two
+from the machine's memory and reports the choice and its reason in the metadata (thresholds in
+[MiniMax-Music3](minimax-music3.md#memory-modes-and-precision)). A runtime instance refuses a second
+concurrent call with an error. The backend serializes loads, unloads and
+generations with one lock per process, across backend instances, so two callers never hold two
+copies of the weights. See
+[MiniMax-Music3](minimax-music3.md) for usage and measurements.
 
 ## Discovery Flow
 
@@ -98,6 +155,14 @@ through AbstractCore plugin config (`music_text_planner`, `music_text_planner_in
 `music_text_planner_factory`). This keeps the intelligence layer swappable while preserving a stable
 backend request contract.
 
+For `minimax-music3`, whose caption is its only conditioning input, the compile step bounds what a
+planner may change: without prompt enhancement a planner changes nothing but lyrics requested with
+auto-lyrics; with it, the user's prompt stays verbatim at the start and the planner's descriptive
+wording follows. A phrase check discards the planner's wording, with a note, when it recognises a
+tempo, key, time signature or language the request did not give, or a contradiction with the lyrics
+or the instrumental request; it cannot catch every paraphrase, so the caption actually sent is
+recorded in the metadata.
+
 When hosted by AbstractCore, the plugin may also use a narrow host text-generation service if the
 host supplies one structurally through context/config. AbstractMusic only calls `generate_text(...)`
 or `generate_structured(...)`, records planner provenance, and never receives raw AbstractCore
@@ -131,8 +196,12 @@ code, artifact helpers, docs, CLI/plugin shells, provider metadata, and stdlib-o
 The base default is `acemusic`, which calls a configured hosted ACE Music-compatible API and does
 not install local ML libraries. The second remote client is `elevenlabs`, which is scoped to
 ElevenLabs Music endpoints only. Local model engines live behind explicit extras such as `acestep`,
-`stable-audio-3`, `diffusers`, `apple`, `gpu`, `all-apple`, and `all-gpu`.
+`stable-audio-3`, `minimax-music3`, `minimax-music3-mlx`, `diffusers`, `apple`, `gpu`, `all-apple`,
+and `all-gpu`.
 The `acestep` extra installs the supported local ACE-Step provider.
+The `minimax-music3` extra installs only NumPy, Torch, Safetensors, Tokenizers, and Hugging Face
+Hub for the torch runtime; `minimax-music3-mlx` installs MLX (macOS arm64 only), NumPy, Tokenizers,
+and Hugging Face Hub for the MLX runtime.
 The `stable-audio-3` extra installs only the top-level libraries needed by the internal Small Music
 text-to-music path and intentionally excludes upstream Stable Audio runtime packages, UI, training,
 LoRA, Flash-Attn, and audio codec libraries.
@@ -145,3 +214,19 @@ invent unofficial quantized checkpoints as defaults.
 
 On Apple hardware, prefer PyTorch MPS for standalone providers when supported. For local ACE-Step,
 the `acestep` backend has an explicit CPU float32 fallback when MPS returns non-finite audio.
+
+`minimax-music3` has no official 8-bit artifact. Its automatic precision runs the large components
+in bfloat16 and the condition encoder and vocoder in float32 (an explicit `bfloat16` changes only
+the large components; a half-precision vocoder is refused), refuses float16, and never encodes
+non-finite audio: a non-finite value at any stage raises an error instead. On Apple silicon it
+prefers MLX when installed; the MLX runtime can optionally load the language model with 8-bit
+weights (`lm_bits=8`).
+
+## Discovery Of Partially Downloaded Repositories
+
+Some model repositories are downloaded partially by design. For `MiniMaxAI/MiniMax-Music3`,
+AbstractMusic fetches only the component folders its runtimes read, so discovery checks those
+folders rather than "any weights present": a half-finished download is reported by
+`provider_details(...)` as not runnable, with the missing components in the reason. The provider
+counts as installed when either of its runtimes is: the torch extra on any platform, or the MLX
+extra on Apple silicon.

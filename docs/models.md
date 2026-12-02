@@ -6,9 +6,15 @@ AbstractMusic keeps known model metadata in
 This list is used for capability discovery and planning. It is not a runtime router and must not
 silently change the configured model.
 
-Local runtime model selection accepts Hugging Face repo ids only. AbstractMusic does not accept
-local checkpoint directory paths or custom Hugging Face cache directories. Remote providers use
-provider-specific model names when exposed by the service.
+Local runtime model selection accepts Hugging Face repo ids. The CLI does not accept local
+checkpoint directory paths; in Python, `MiniMaxMusic3BackendConfig` also accepts a `cache_dir` and
+a local directory laid out like its model repository. Remote providers use provider-specific model
+names when exposed by the service.
+
+Each entry records its licence: `license`, `commercial_allowed` (`true` only when any user may use
+the model commercially under the published licence without a separate agreement; `false` when some
+commercial use needs one or is forbidden; `null` when unknown), and, where recorded,
+`license_conditions` and `license_url`. See [API](api.md#model-registry).
 
 ## Current Reviewed Models
 
@@ -50,6 +56,22 @@ provider-specific model names when exposed by the service.
 - `stabilityai/stable-audio-3-medium`: gated Stable Audio 3 Medium checkpoint, tracked behind
   `stable-audio-3` but not recommended until Small Music has broader validation. It is GPU-oriented
   and heavier than the Small model.
+- `MiniMaxAI/MiniMax-Music3`: songs with sung vocals, or instrumentals, from lyrics and a music
+  description, up to 360 seconds, 44.1 kHz stereo (the model card says 32 kHz; the published
+  vocoder produces 44.1 kHz, returned unresampled). Exposed through `--backend minimax-music3` with
+  AbstractMusic-owned runtimes: MLX on Apple silicon (`minimax-music3-mlx` extra) and PyTorch on
+  CUDA, MPS, or CPU (`minimax-music3` extra). About 28.6 GB of weights, downloaded only on explicit
+  request. Run on Apple silicon through MLX (generation up to 360 s, checked with speech
+  recognition, tempo and key estimates) and through PyTorch MPS (20 and 30 s, checked with speech
+  recognition), and in one 8 s CPU generation (slow); NVIDIA CUDA, Linux and Windows have not been
+  run. It is the default model for its backend and
+  is not marked recommended. MiniMax-Music3 Community License: commercial use is permitted under
+  conditions (display "MiniMax-Music3" in a commercial product, separate authorization above USD
+  20 million yearly revenue, safeguards for hosted services, acceptable-use policy, notice
+  retention, indemnification); the registry records `commercial_allowed: false` because of the
+  revenue threshold and lists the conditions in `license_conditions`. No official 8-bit artifact;
+  the MLX runtime can load the language model with 8-bit weights. See
+  [MiniMax-Music3](minimax-music3.md).
 - `HeartMuLa/HeartMuLa-oss-3B-happy-new-year`: Apache-2.0, lyrics and tag conditioned music
   generation with HeartCodec.
 - `m-a-p/YuE-s1-7B-anneal-en-cot`: Apache-2.0 YuE Stage-1 music model. It is not an
