@@ -657,7 +657,7 @@ def build_parser() -> argparse.ArgumentParser:
             dest="torch_compile",
             action="store_true",
             default=False if use_defaults else default_suppress,
-            help="stable-audio, stable-audio-3: compile the model with torch.compile (replaces $ENABLE_TORCH_COMPILE). "
+            help="stable-audio, stable-audio-3: compile the model with torch.compile. "
             "Default: off.",
         )
         parser.add_argument(
@@ -787,7 +787,7 @@ def build_parser() -> argparse.ArgumentParser:
         parser.add_argument(
             "--text-planner",
             default="deterministic" if use_defaults else default_suppress,
-            help="Text planning provider mode: deterministic|auto|required|off. Default: deterministic.",
+            help="Text planning provider mode: deterministic|auto|off. Default: deterministic.",
         )
         parser.add_argument(
             "--auto-lyrics",
@@ -951,7 +951,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     repl = sub.add_parser("repl", help="Interactive modular prompt→audio loop", aliases=["cli"])
     _add_common_args(repl, use_defaults=False)
-    repl.add_argument("--out-dir", default=".", help="Directory to write WAV files into")
+    repl.add_argument("--out-dir", default=".", help="Directory to write the generated audio files into")
     repl.add_argument("--prefix", default="music", help="Filename prefix for outputs")
     repl.add_argument("--prompt", default=None, help="Initial prompt for /run.")
     repl.add_argument(
@@ -2378,8 +2378,8 @@ class MusicREPL(cmd.Cmd):
         if not value:
             print(str(getattr(self.args, "text_planner", "deterministic") or "deterministic"))
             return
-        if value not in {"deterministic", "fallback", "local", "auto", "provider", "required", "off", "none", "raw"}:
-            print("Usage: /text-planner [deterministic|auto|required|off]")
+        if value not in CLI_TEXT_PLANNER_MODES:
+            print(f"Usage: /text-planner [{'|'.join(CLI_TEXT_PLANNER_MODES)}]")
             return
         setattr(self.args, "text_planner", value)
         print(f"text-planner: {value}")

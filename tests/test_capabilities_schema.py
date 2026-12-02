@@ -409,6 +409,7 @@ def test_adherence_is_one_record_per_condition_and_the_first_is_the_default_requ
     caps = default_registry().capabilities(MM)
     lyrics, key, tempo = caps.inputs.lyrics.adherence, caps.controls.key.adherence, caps.controls.tempo.adherence
     assert [(a.rate, a.n) for a in lyrics] == [(0.55, 28), (0.97, 12)] and "one-line caption" in lyrics[0].condition
+    assert "not a comparison of caption forms" in lyrics[1].note  # two samples, other lyrics
     assert [(a.rate, a.n) for a in key] == [(0.75, 8), (0, 6), (0.5, 6)] and key[0].condition.startswith("--keyscale")
     assert caps.controls.key.primary_adherence is key[0] and len(tempo) == 1 and caps.controls.seed.primary_adherence is None
     assert caps.controls.time_signature.adherence is None

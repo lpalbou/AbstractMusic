@@ -30,3 +30,19 @@ class UnknownModelError(AbstractMusicError):
 class MusicConfigError(AbstractMusicError, ValueError):
     """A host configuration value or environment variable that cannot be used as given
     (unparseable, out of range); the message names the key or variable."""
+
+
+class MusicRequestError(CapabilityNotSupportedError, ValueError):
+    """A request value this package refuses (out of range, unrecognised, contradictory).
+
+    A package error (`AbstractMusicError`) that is also a `ValueError`; the CLI reports
+    it as a one-line usage error (exit status 2).
+    """
+
+
+class DeviceRunError(AbstractMusicError):
+    """A generation failed on the device that was selected; nothing was retried elsewhere."""
+
+
+class AceMusicEndpointRetiredError(AbstractMusicError):
+    """The server at the configured base URL has retired the ACE-Step chat-completions API."""

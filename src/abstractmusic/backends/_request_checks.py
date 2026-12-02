@@ -17,8 +17,7 @@ import struct
 import wave
 from typing import Any, Dict, Iterable, Mapping, Optional, Tuple
 
-from ..errors import AbstractMusicError
-from ..prompt_planner import MusicRequestError
+from ..errors import AbstractMusicError, DeviceRunError, MusicRequestError
 
 __all__ = [
     "MusicRequestError",
@@ -54,8 +53,6 @@ CPU_RETRY_SWITCH = "auto_retry_cpu_on_mps_error"
 _MAX_SEED = 2**64 - 1
 
 
-class DeviceRunError(AbstractMusicError):
-    """A generation failed on the device that was selected; nothing was retried elsewhere."""
 
 
 def _refuse(message: str) -> None:

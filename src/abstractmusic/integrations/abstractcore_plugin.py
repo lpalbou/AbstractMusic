@@ -2406,7 +2406,7 @@ class _AbstractMusicMiniMaxMusic3Capability(_AbstractMusicCapabilityBase):
 
 
 class _AbstractMusicStableAudioCapability(_AbstractMusicCapabilityBase):
-    """AbstractCore MusicCapability using Stable Audio Open Small (stable-audio-tools)."""
+    """AbstractCore MusicCapability using Stable Audio Open Small (model code bundled in this package)."""
 
     backend_id = "abstractmusic:stable-audio"
 
@@ -2447,7 +2447,7 @@ def register(registry: Any) -> None:
         factory=lambda owner, _cls=_AbstractMusicAceMusicCapability: _cls(owner, registry=registry),
         # Lowest: never what AbstractCore picks when the host states no preference.
         priority=ACEMUSIC_PRIORITY,
-        description="AbstractMusic ACE Music remote API path (lightweight base install; no local model runtime). "
+        description="AbstractMusic ACE-Step API client for a self-hosted ACE-Step server (music_acemusic_base_url; no local model runtime). "
         + ACEMUSIC_NOTE,
         config_hint="Set music_acemusic_api_key or ACEMUSIC_API_KEY. "
         f"Set music_acemusic_base_url to a self-hosted ACE-Step API server (the hosted "
@@ -2514,10 +2514,10 @@ def register(registry: Any) -> None:
         backend_id=_AbstractMusicStableAudioCapability.backend_id,
         factory=lambda owner, _cls=_AbstractMusicStableAudioCapability: _cls(owner, registry=registry),
         priority=8,
-        description="AbstractMusic Stable Audio Open Small path (stable-audio-tools; gated Hugging Face weights).",
+        description="AbstractMusic Stable Audio Open Small path (model code bundled in this package; gated Hugging Face weights).",
         config_hint="Optional: set music_model_id to 'stabilityai/stable-audio-open-small'. "
         "Local filesystem paths are rejected. Requires accepted Hugging Face model terms "
-        "and the stable-audio extra (stable-audio-tools). "
+        "and the stable-audio extra. "
         "Optionally set music_device='auto'/'cuda'/'mps'/'cpu'.",
     )
 

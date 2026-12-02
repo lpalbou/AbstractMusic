@@ -13,7 +13,7 @@ import re
 from dataclasses import dataclass, field, replace
 from typing import Any, Dict, List, Mapping, Optional, Protocol, Sequence, Tuple
 
-from .errors import CapabilityNotSupportedError
+from .errors import CapabilityNotSupportedError, MusicRequestError
 
 
 _AUTO_VALUES = {"auto", "generate", "generated", "lyrics", "__auto__"}
@@ -182,12 +182,6 @@ def warn_request(message: str, code: str) -> None:
     emit_request_warning(MusicRequestWarning(message, code))
 
 
-class MusicRequestError(CapabilityNotSupportedError, ValueError):
-    """A request value this package refuses (out of range, unrecognised, contradictory).
-
-    A package error (`AbstractMusicError`) that is also a `ValueError`; the CLI reports
-    it as a one-line usage error (exit status 2).
-    """
 
 
 class MusicPlanningProvider(Protocol):

@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Optional, Sequence, Tuple
 
 from ..availability import RemoteEndpoint
-from ..errors import AbstractMusicError, CapabilityNotSupportedError
+from ..errors import AbstractMusicError, AceMusicEndpointRetiredError, CapabilityNotSupportedError
 from .base_backend import registry_block as _registry_block
 from . import _request_checks as _checks
 from ..types import AudioGenerationRequest, GeneratedAsset, MusicBackendCapabilities, ProviderModelInfo
@@ -53,8 +53,6 @@ def _join_url(base_url: str, path: str) -> str:
     return f"{str(base_url).rstrip('/')}/{str(path).lstrip('/')}"
 
 
-class AceMusicEndpointRetiredError(AbstractMusicError):
-    """The server at the configured base URL has retired the ACE-Step chat-completions API."""
 
 
 def _retired_error(url: str) -> AceMusicEndpointRetiredError:

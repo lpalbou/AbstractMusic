@@ -404,6 +404,13 @@ def test_f1_a_registry_model_without_an_engine_selects_its_engine(captured_run, 
         (["--backend", "minimax", "--composition-mode", "plan"], "does not apply to engine minimax-music3"),
         (["--backend", "acestep", "--steps", "0"], "--steps must be at least 1"),
         (["--backend", "acestep", "--text-planner", "requred"], "--text-planner must be one of deterministic, auto, off"),
+        (["--backend", "acemusic"], "is retired (HTTP 410): pass --acemusic-base-url"),
+        (["--backend", "acemusic", "--acemusic-base-url", "https://api.acemusic.ai/"], "is retired (HTTP 410)"),
+        (["--backend", "acestep", "--text-planner", "required"], "--text-planner must be one of deterministic, auto, off"),
+        (
+            ["--backend", "acestep", "--model-id", "ACE-Step/Ace-Step1.5"],
+            "cannot run here (registry status: incompatible-native-runtime-layout)",
+        ),
     ],
 )
 def test_cli_refuses_what_the_engine_cannot_honour(captured_run, tmp_path, capsys, monkeypatch, argv, needle):
