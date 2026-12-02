@@ -1897,10 +1897,42 @@ class _AbstractMusicCapabilityBase:
                 return False
         return True
 
+    def _registry_selects(self) -> bool:
+        """The AbstractCore registry that built this capability resolves the backend itself
+        (by name and by model): which backend serves a request is then its decision."""
+
+        return callable(getattr(self._core_registry, "resolve_backend_id", None))
+
+    def _shared_model_for_another_backend(self) -> Optional[str]:
+        """The shared `music_model_id` when it names a model this backend does not run and the
+        registry selects backends itself. That key then belongs to the backend that runs the
+        model: AbstractCore chose this backend from something that outranks it (the request, or
+        the host's backend preference), so this backend runs its own model. A per-backend key
+        (`music_<backend>_model_id`) is this backend's and is never set aside."""
+
+        if not self._registry_selects():
+            return None
+        value, source = _setting(self._owner, self._residency_kind(), "model_id")
+        if value is None or source != "config key music_model_id" or self._runs_model(str(value)):
+            return None
+        return str(value)
+
+    def _configured_model(self, kind: str) -> str:
+        """The model the host configured for this backend ("" when none applies)."""
+
+        if self._shared_model_for_another_backend() is not None:
+            return ""
+        return _require_model_id(self._owner, kind)
+
     def _refuse_configured_model_elsewhere(self) -> None:
         """(b) A model id in the host config (music_<backend>_model_id or the shared
         music_model_id) that this capability does not run is refused at generation time,
-        naming the capability that runs it, exactly as t2m(model=...)."""
+        naming the capability that runs it, exactly as t2m(model=...). Under a registry that
+        selects backends itself, a shared key that names another backend's model is not this
+        backend's setting (see `_shared_model_for_another_backend`)."""
+
+        if self._shared_model_for_another_backend() is not None:
+            return
 
         cfg = getattr(self._owner, "config", None)
         if isinstance(cfg, dict) and (cfg.get("music_backend_instance") is not None or callable(cfg.get("music_backend_factory"))):
@@ -2086,6 +2118,8 @@ class _AbstractMusicCapabilityBase:
 
         self.last_metadata = dict(out.metadata or {})
         sources = _settings_sources(self._owner, self._residency_kind(), request_keys)
+        if "model_id" not in request_keys and self._shared_model_for_another_backend() is not None:
+            sources["model_id"] = "backend default (the shared key music_model_id names another backend's model)"
         if "duration_s" not in request_keys and self.last_metadata.get("duration_source") == "model_default":
             sources["duration_s"] = "model default (registry)"
         self.last_metadata["settings_sources"] = sources
@@ -2221,7 +2255,7 @@ class _AbstractMusicDiffusersCapability(_AbstractMusicCapabilityBase):
         except NotImplementedError:
             pass
 
-        model_id = _require_model_id(self._owner, "diffusers")
+        model_id = self._configured_model("diffusers")
         if not model_id:
             raise AbstractMusicError(
                 "Missing music_model_id. "
@@ -2269,7 +2303,7 @@ class _AbstractMusicAceStepCapability(_AbstractMusicCapabilityBase):
             pass
 
         self._backend = self._build_backend_for_model(
-            _require_model_id(self._owner, "acestep") or "ACE-Step/acestep-v15-xl-turbo-diffusers"
+            self._configured_model("acestep") or "ACE-Step/acestep-v15-xl-turbo-diffusers"
         )
         return self._backend
 
@@ -2321,7 +2355,7 @@ class _AbstractMusicStableAudio3Capability(_AbstractMusicCapabilityBase):
             pass
 
         self._backend = self._build_backend_for_model(
-            _require_model_id(self._owner, "stable-audio-3") or "stabilityai/stable-audio-3-small-music"
+            self._configured_model("stable-audio-3") or "stabilityai/stable-audio-3-small-music"
         )
         return self._backend
 
@@ -2369,7 +2403,7 @@ class _AbstractMusicMiniMaxMusic3Capability(_AbstractMusicCapabilityBase):
 
         # No model configured: the backend's default rule decides (the 8-bit MLX package where
         # it can run with the host's settings, else the published weights).
-        self._backend = self._build_backend_for_model(_require_model_id(self._owner, "minimax-music3") or None)
+        self._backend = self._build_backend_for_model(self._configured_model("minimax-music3") or None)
         return self._backend
 
     def _canonical_model(self, model_id: str) -> str:
@@ -2425,7 +2459,7 @@ class _AbstractMusicStableAudioCapability(_AbstractMusicCapabilityBase):
         except NotImplementedError:
             pass
 
-        model_id = _require_model_id(self._owner, "stable-audio") or "stabilityai/stable-audio-open-small"
+        model_id = self._configured_model("stable-audio") or "stabilityai/stable-audio-open-small"
 
         from ..backends.stable_audio import StableAudioBackend, StableAudioBackendConfig
 

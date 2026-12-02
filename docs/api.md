@@ -195,8 +195,11 @@ Which backend serves a request is AbstractCore's decision:
 
 When nothing is named, the plugin's priorities decide, and every local backend ranks above every
 remote one, so such a request never leaves the machine: ACE-Step 30, MiniMax-Music3 20, Stable
-Audio 3 10, Stable Audio 8, Diffusers 0, ElevenLabs -5, ACE Music -10. A capability refuses a
-model it does not run, whatever named it.
+Audio 3 10, Stable Audio 8, Diffusers 0, ElevenLabs -5, ACE Music -10. A backend refuses a model
+it does not run when the request or its own key (`music_<backend>_model_id`) names it. The shared
+key `music_model_id` configures the backend that runs that model: with AbstractCore 2.41.0 a
+mismatch is refused; with later versions, which route by model, another backend selected by the
+request or by the host's backend preference runs its own model.
 
 Errors a host should treat as "the request must change" carry `request_refused = True`
 (`MusicRequestError` and `CapabilityNotSupportedError`, `MusicConfigError`, `UnknownModelError`,

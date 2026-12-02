@@ -135,6 +135,60 @@ def test_a_model_the_capability_does_not_run_is_refused_on_every_route(backend_i
     assert other in message and f"runs on {runs_on}" in message, message
 
 
+class _SelectingRegistry(_Registry):
+    """An AbstractCore whose registry resolves the backend itself (by name and by model)."""
+
+    def resolve_backend_id(self, capability, selector):
+        return f"abstractmusic:{selector}"
+
+
+def _capability_under_a_selecting_registry(backend_id, config=None):
+    from abstractmusic.integrations import abstractcore_plugin as plugin
+
+    registry = _SelectingRegistry()
+    plugin.register(registry)
+    return registry.factories[backend_id](_Owner(config))
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("backend_id", ["abstractmusic:minimax-music3", "abstractmusic:acestep", "abstractmusic:stable-audio-3"])
+def test_under_a_selecting_registry_a_shared_model_key_for_another_backend_is_not_this_backends(backend_id):
+    """AbstractCore chose this backend from something that outranks the host's shared
+    `music_model_id` (the request, or a backend preference): the key belongs to the backend
+    that runs that model, and this backend runs its own. The per-backend key and a model the
+    request names stay strict."""
+
+    other = _other_model(backend_id)
+    cap = _capability_under_a_selecting_registry(backend_id, {"music_model_id": other})
+    assert cap._shared_model_for_another_backend() == other
+    assert cap._configured_model(cap._residency_kind()) == ""
+    cap._refuse_configured_model_elsewhere()  # no refusal
+    own = cap._get_backend().get_capabilities().model_id
+    assert own != other and cap._runs_model(own)
+
+    strict = _capability_under_a_selecting_registry(backend_id, {f"music_{CAPABILITIES[backend_id]}_model_id": other})
+    assert strict._shared_model_for_another_backend() is None
+    with pytest.raises(MusicRequestError, match="does not run"):
+        strict.t2m("a calm piano piece", planning=False)
+    with pytest.raises(MusicRequestError, match="does not run"):
+        cap.t2m("a calm piano piece", planning=False, model=other)
+
+    # A shared key naming a model this backend DOES run is its setting, as before.
+    mine = {"abstractmusic:minimax-music3": "AbstractFramework/minimax-music3-4bit",
+            "abstractmusic:acestep": "ACE-Step/acestep-v15-xl-base-diffusers",
+            "abstractmusic:stable-audio-3": "stabilityai/stable-audio-3-medium"}[backend_id]  # fmt: skip
+    configured = _capability_under_a_selecting_registry(backend_id, {"music_model_id": mine})
+    assert configured._shared_model_for_another_backend() is None
+    assert configured._get_backend().get_capabilities().model_id == mine
+
+
+@pytest.mark.unit
+def test_a_config_error_says_the_host_named_it():
+    from abstractmusic.errors import MusicConfigError
+
+    assert MusicConfigError("x").named_by == "host" and getattr(MusicRequestError("x"), "named_by", None) is None
+
+
 # --------------------------------------------------------------------------- (c)
 
 

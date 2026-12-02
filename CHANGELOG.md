@@ -24,6 +24,11 @@ All notable changes to AbstractMusic will be documented in this file.
   selection is left entirely to it: a short-name preference, a per-request `provider` and a model
   named alone all reach the backend they name. With AbstractCore 2.41.0 the behaviour is unchanged:
   a host preference names the full backend id.
+- With such an AbstractCore, the shared host key `music_model_id` configures the backend that runs
+  that model. A backend selected by something that outranks it (the request, or the host's backend
+  preference) runs its own model and records why in `settings_sources`. A per-backend key
+  (`music_<backend>_model_id`) and a model named in the request stay strict: a backend refuses a
+  model it does not run. `MusicConfigError` carries `named_by = "host"`.
 
 ## [0.2.1] - 2026-12-02
 

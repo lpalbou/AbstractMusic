@@ -41,6 +41,8 @@ class MusicConfigError(AbstractMusicError, ValueError):
     (unparseable, out of range); the message names the key or variable."""
 
     request_refused = True
+    #: Who named the refused value, for hosts: a setting of the host, not the request.
+    named_by = "host"
 
 
 class MusicRequestError(CapabilityNotSupportedError, ValueError):
