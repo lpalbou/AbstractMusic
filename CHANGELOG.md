@@ -74,7 +74,7 @@ surface (CLI, REPL, `MusicManager`, backends, AbstractCore plugin):
 ### Changed
 
 - No silent fallback. A request the model cannot honour raises
-  `abstractmusic.prompt_planner.MusicRequestError` (a `CapabilityNotSupportedError` and a
+  `abstractmusic.errors.MusicRequestError` (a `CapabilityNotSupportedError` and a
   `ValueError`; MiniMax-Music3 limits raise its subclass `MiniMaxMusic3RequestError`) before any
   model loads or any request is sent. The message names the model and the value. The CLI prints
   one `ERROR:` line and exits 2.
@@ -160,6 +160,8 @@ Command line:
   registry model. `abstractmusic models --usable` lists what runs on this machine.
 - **`--backend acemusic` without a server**: add `--acemusic-base-url http://<your server>` of a
   self-hosted ACE-Step API server, or use another engine. The hosted URL is refused.
+- **An abbreviated option** (`--dur 10` for `--duration 10`): write the full name. Options are
+  matched by their full name on every Python version; an abbreviation is an unrecognized argument.
 - **A setting in an environment variable** (for example `ABSTRACTMUSIC_DURATION_S`,
   `ABSTRACTMUSIC_DEVICE`, `ACEMUSIC_BASE_URL`): pass the flag named in the `NOTE:` line
   (`--duration`, `--device`, `--acemusic-base-url`, ...). `HF_HUB_OFFLINE=1`: pass `--no-download`.

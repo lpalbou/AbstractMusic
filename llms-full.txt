@@ -99,7 +99,7 @@ exit status 2 means a value the request cannot carry, 1 another failure, 130 Ctr
 
 Python: `MusicManager(backend=...)` with `generate_audio(...)` (a `GeneratedAsset`: bytes, MIME
 type, metadata) or `t2m(...)` (bytes). A request the model cannot honour raises
-`abstractmusic.prompt_planner.MusicRequestError` (a `ValueError`) before anything loads.
+`abstractmusic.errors.MusicRequestError` (a `ValueError`) before anything loads.
 
 MiniMax-Music3 (`minimax-music3`) sings the lyrics you write, up to 6 minutes, locally. Its weights
 (about 28.6 GB) download only with `--download` (Python: `local_files_only=False`); the file is as

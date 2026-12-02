@@ -161,7 +161,7 @@ print(asset.metadata["format"], asset.metadata["format_source"])  # wav model_de
 ```
 
 `generate_audio` returns a `GeneratedAsset` (bytes, MIME type, metadata); `t2m` returns the bytes.
-A request the model cannot honour raises `abstractmusic.prompt_planner.MusicRequestError` (a
+A request the model cannot honour raises `abstractmusic.errors.MusicRequestError` (a
 `ValueError`) before anything loads. See [API](docs/api.md).
 
 ## Songs with vocals: MiniMax-Music3

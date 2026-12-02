@@ -363,7 +363,7 @@ warnings as errors, a note raises before generation). The backend's notes are ke
 metadata `notes` and their codes in `warnings`. See
 [Notes before generation](minimax-music3.md#notes-before-generation).
 
-Errors: `MiniMaxMusic3RequestError` (a subclass of `abstractmusic.prompt_planner.MusicRequestError`,
+Errors: `MiniMaxMusic3RequestError` (a subclass of `abstractmusic.errors.MusicRequestError`,
 itself a `CapabilityNotSupportedError` and a `ValueError`) for a request the model cannot run as
 asked (limits, unsupported or out-of-range values, reserved control text);
 `MiniMaxMusic3RuntimeError` (an `AbstractMusicError`) for a generation that ran and failed
@@ -459,12 +459,12 @@ Package errors live in `abstractmusic.errors`: `AbstractMusicError` (base),
 `BackendNotConfiguredError`, `CapabilityNotSupportedError` (the backend or model cannot run the
 request as asked), `UnknownModelError`, and `MusicConfigError` (a host configuration value that
 cannot be used as given; also a `ValueError`; the message names the key).
-`abstractmusic.prompt_planner.MusicRequestError` (a `CapabilityNotSupportedError` that is also a
+`abstractmusic.errors.MusicRequestError` (a `CapabilityNotSupportedError` that is also a
 `ValueError`) marks a request value the package refuses, and
 `abstractmusic.prompt_planner.MusicRequestWarning` is the base class of request notes. Backends add
-`AceMusicEndpointRetiredError` (`abstractmusic.backends.acemusic`) and `DeviceRunError` (raised when a
-generation fails on the device it was given and no CPU retry is allowed); both are
-`AbstractMusicError` subclasses.
+`AceMusicEndpointRetiredError` and `DeviceRunError` (raised when a generation fails on the device
+it was given and no CPU retry is allowed); both are `AbstractMusicError` subclasses. Every error
+class above is importable from `abstractmusic.errors`.
 
 ## Built-In Backend Kinds
 

@@ -115,7 +115,7 @@ failure.
   before spending minutes on a run.
 - **Errors**: everything derives from `abstractmusic.errors.AbstractMusicError`:
   `OptionalDependencyMissingError` (extra missing), `CapabilityNotSupportedError` (request not
-  runnable as asked), `abstractmusic.prompt_planner.MusicRequestError` (a refused request value,
+  runnable as asked), `abstractmusic.errors.MusicRequestError` (a refused request value,
   also a `ValueError`; MiniMax's `MiniMaxMusic3RequestError` derives from it), `DeviceRunError` (a
   run failed on the selected device; nothing was retried), `AceMusicEndpointRetiredError`,
   `MusicConfigError` (an AbstractCore config value that cannot be used), and for MiniMax
