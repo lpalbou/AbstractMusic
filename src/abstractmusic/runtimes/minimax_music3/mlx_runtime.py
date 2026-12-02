@@ -331,6 +331,21 @@ class MlxMiniMaxMusic3Runtime:
         self.memory_mode = resolved_mode
         self.lm_bits = None if lm_bits is None else int(lm_bits)
         self.lm_group_size = int(lm_group_size)
+        # A pre-quantized package (written by mlx_package) fixes its own widths and dtype.
+        self.package = loading.package_info(self.snapshot_dir)
+        if self.package is not None:
+            recipe = self.package.get("recipe")
+            if self.lm_bits is not None:
+                raise ValueError(
+                    f"lm_bits={self.lm_bits} does not apply to the pre-quantized package at {self.snapshot_dir} "
+                    f"(recipe {recipe!r}): its widths are fixed. Omit lm_bits."
+                )
+            floats = {name: self.dtypes[name] for name in ("lm", "depth", "dit") if self.dtypes[name] != "bfloat16"}
+            if floats:
+                raise ValueError(
+                    f"The pre-quantized package at {self.snapshot_dir} (recipe {recipe!r}) computes in bfloat16; "
+                    f"got {floats}. Use dtype='auto' or 'bfloat16', or the published weights for another dtype."
+                )
         self.prefill_chunk = max(1, int(prefill_chunk))
         self.cache_limit_gb = cache_limit_gb
         self._tokenizer = tokenizer
@@ -448,6 +463,16 @@ class MlxMiniMaxMusic3Runtime:
             report["reason"] = f"{report['reason']}; not used: the MLX default device is {mx.default_device()}"
         return report
 
+    def _quantization_label(self) -> Optional[str]:
+        if self.package is not None:
+            parts = []
+            for component, label in (("language_model", "language model"), ("transformer", "flow transformer")):
+                info = loading.package_info(self.snapshot_dir, component) or {}
+                modules = (info.get("quantization") or {}).get("modules") or {}
+                parts.append(f"{label} {', '.join(modules) if modules else 'not quantized'}")
+            return f"package {self.package.get('recipe')}: {'; '.join(parts)}"
+        return None if self.lm_bits is None else f"{self.lm_bits}-bit, group {self.lm_group_size}"
+
     def _dtype_label(self) -> str:
         names = set(self.dtypes.values())
         if len(names) == 1:
@@ -464,7 +489,7 @@ class MlxMiniMaxMusic3Runtime:
             "memory_mode": self.memory_mode,
             "memory_mode_requested": self.memory_mode_requested,
             "memory_mode_reason": self.memory_mode_reason,
-            "lm_quantization": None if self.lm_bits is None else f"{self.lm_bits}-bit, group {self.lm_group_size}",
+            "lm_quantization": self._quantization_label(),
             "decode_kernel": self._kernel_report(),
             "snapshot_dir": str(self.snapshot_dir),
             "loaded": self._loaded,
@@ -539,7 +564,7 @@ class MlxMiniMaxMusic3Runtime:
             "memory_mode_reason": self.memory_mode_reason,
             "dtypes": dict(self.dtypes),
             "dtype_promotions": dict(self.dtype_promotions),
-            "lm_quantization": None if self.lm_bits is None else f"{self.lm_bits}-bit, group {self.lm_group_size}",
+            "lm_quantization": self._quantization_label(),
             "decode_kernel": self._kernel_report(),
         }
 
@@ -627,7 +652,8 @@ class MlxMiniMaxMusic3Runtime:
         token = _sample_top_k(guided, settings.ar_top_k, keys[0])
         # On the end token the frame is discarded; keep the embedding lookup in range anyway.
         code = mx.minimum(token, loading.END_INDEX - 1)
-        semantic_embed = lm.embed_tokens(code + AUDIO_CODE_OFFSET)  # (hidden,)
+        # Indexed with one row: a quantized embedding (pre-quantized packages) dequantizes 2-D rows only.
+        semantic_embed = lm.embed_tokens((code + AUDIO_CODE_OFFSET).reshape(1))[0]  # (hidden,)
 
         hidden_size = last.shape[-1]
         start = mx.stack([last, mx.broadcast_to(semantic_embed, last.shape).astype(last.dtype)], axis=1)

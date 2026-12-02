@@ -1402,3 +1402,104 @@ def test_lm_attention_matches_numpy_statement():
     weights /= weights.sum(-1, keepdims=True)
     out = np.einsum("bhqk,bkhd->bqhd", weights, v).reshape(2, 5, 32) @ params["o"].T
     np.testing.assert_allclose(got, out, rtol=1e-4, atol=1e-5)
+
+
+# --- pre-quantized packages (mlx_package) -----------------------------------------------
+
+_TINY_RECIPE = {
+    "language_model": [(r"q_proj$", 4, 32), (r"^embed_tokens$", 8, 32), (r"^layers\.", 8, 32)],
+    "transformer": [(r"^blocks\.", 8, 32)],
+}
+
+
+@pytest.fixture(scope="module")
+def tiny_package(tmp_path_factory):
+    from abstractmusic.runtimes.minimax_music3 import mlx_package
+
+    source = write_tiny_snapshot(tmp_path_factory.mktemp("mm3-pkg-source"))
+    (source / "tokenizer" / "tokenizer.json").write_text("{}")
+    (source / "LICENSE").write_text("licence text")
+    out = tmp_path_factory.mktemp("mm3-pkg") / "package"
+    report = mlx_package.save_package(source, out, _TINY_RECIPE, recipe_name="tiny-mixed", source_revision="abc")
+    return source, out, report
+
+
+def test_a_package_loads_the_same_parameters_as_quantizing_the_source_at_load(tiny_package):
+    from mlx.utils import tree_flatten
+
+    from abstractmusic.runtimes.minimax_music3 import mlx_loading, mlx_package
+
+    source, out, report = tiny_package
+    assert report["components"]["language_model"]["modules"] == {"4-bit group 32": 2, "8-bit group 32": 13}
+    assert mlx_loading.package_info(source) is None and mlx_loading.package_info(out)["recipe"] == "tiny-mixed"
+    pairs = (
+        (mlx_loading.load_language_model(source, mx.bfloat16, quantize=mlx_package.rule_from("language_model", _TINY_RECIPE["language_model"])),
+         mlx_loading.load_language_model(out, mx.float32)),  # the dtype argument is not read for a package
+        (mlx_loading.load_flow_transformer(source, mx.bfloat16, quantize=mlx_package.rule_from("transformer", _TINY_RECIPE["transformer"])),
+         mlx_loading.load_flow_transformer(out, mx.float32)),
+    )
+    for at_load, packaged in pairs:
+        a, b = dict(tree_flatten(at_load.parameters())), dict(tree_flatten(packaged.parameters()))
+        assert a.keys() == b.keys()
+        for name in a:
+            assert a[name].dtype == b[name].dtype and bool(mx.array_equal(a[name], b[name])), name
+    lm = pairs[0][1]
+    assert lm.layers[0].self_attn.q_proj.bits == 4 and lm.layers[0].gate_proj.bits == 8
+    assert isinstance(lm.embed_tokens, nn.QuantizedEmbedding) and not isinstance(lm.head, nn.QuantizedLinear)
+    flow = pairs[1][1]
+    assert isinstance(flow.blocks[0].ff_in, nn.QuantizedLinear) and flow.dtype == mx.bfloat16
+    # The other components are the published files, byte for byte.
+    for name in ("rvq_depth_decoder", "condition_encoder", "vocoder"):
+        file = "diffusion_pytorch_model.safetensors"
+        assert (out / name / file).read_bytes() == (source / name / file).read_bytes()
+    assert (out / "LICENSE").read_text() == "licence text"
+
+
+def test_a_package_generates_and_reports_its_recipe(tiny_package):
+    _source, out, _report = tiny_package
+    rt = _runtime(out)
+    result = rt.generate("x", "y", _settings(duration_s=0.4, fm_steps=1, seed=3))
+    again = rt.generate("x", "y", _settings(duration_s=0.4, fm_steps=1, seed=3))
+    assert np.isfinite(result.audio).all() and np.array_equal(result.audio, again.audio)
+    label = result.details["lm_quantization"]
+    assert label.startswith("package tiny-mixed: language model 4-bit group 32, 8-bit group 32; flow transformer 8-bit group 32")
+    assert rt.describe()["lm_quantization"] == label
+
+
+def test_a_package_refuses_settings_it_cannot_honour(tiny_package, tmp_path):
+    from abstractmusic.runtimes.minimax_music3 import mlx_package
+
+    source, out, _report = tiny_package
+    with pytest.raises(ValueError, match="lm_bits=8 does not apply to the pre-quantized package"):
+        _runtime(out, lm_bits=8)
+    with pytest.raises(ValueError, match="computes in bfloat16"):
+        _runtime(out, dtype="float32")
+    _runtime(out, dtype="bfloat16")  # the stored dtype, named explicitly, is accepted
+    with pytest.raises(ValueError, match="already a package"):
+        mlx_package.save_package(out, tmp_path / "again", _TINY_RECIPE, recipe_name="x")
+    (tmp_path / "busy").mkdir()
+    (tmp_path / "busy" / "file").write_text("x")
+    with pytest.raises(FileExistsError, match="nothing was written"):
+        mlx_package.save_package(source, tmp_path / "busy", _TINY_RECIPE, recipe_name="x")
+
+
+def test_a_package_from_another_format_or_with_unreadable_tensors_fails_by_name(tiny_package, tmp_path):
+    import shutil
+
+    from abstractmusic.runtimes.minimax_music3 import mlx_loading
+
+    _source, out, _report = tiny_package
+    broken = tmp_path / "broken"
+    shutil.copytree(out, broken)
+    path = broken / "language_model" / "model.safetensors"
+    tensors = dict(mx.load(str(path)))
+    tensors["layers.0.gate_proj.weight"] = tensors["layers.0.gate_proj.weight"][:, :7]  # 7 bits: no such width
+    mx.save_safetensors(str(path), tensors)
+    with pytest.raises(ValueError, match=r"tensor layers\.0\.gate_proj\.weight is not readable"):
+        mlx_loading.load_language_model(broken, mx.bfloat16)
+    config_path = broken / "language_model" / "config.json"
+    config = json.loads(config_path.read_text())
+    config[mlx_loading.PACKAGE_KEY]["format"] = 99
+    config_path.write_text(json.dumps(config))
+    with pytest.raises(ValueError, match="written by another version"):
+        _runtime(broken)
