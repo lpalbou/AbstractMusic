@@ -237,3 +237,23 @@ def test_undocumented_instrumental_spelling_is_sent_as_lyrics(monkeypatch):
     backend = _backend(monkeypatch, audio=_wav(1.0), sent=sent)
     backend.generate_audio(_req(lyrics="[inst]"))
     assert sent[0]["lyrics"] == "[inst]" and "instrumental" not in sent[0]["audio_config"]
+
+
+@pytest.mark.unit
+def test_no_request_leaves_for_the_retired_hosted_api(monkeypatch):
+    """The default base URL is the retired hosted service: refused before any request, on every path."""
+
+    import urllib.request
+
+    from abstractmusic.backends.acemusic import AceMusicBackend, AceMusicBackendConfig
+    from abstractmusic.errors import AceMusicEndpointRetiredError
+    from abstractmusic.types import AudioGenerationRequest
+
+    def no_network(*args, **kwargs):
+        raise AssertionError("a request was sent to the retired host")
+
+    monkeypatch.setattr(urllib.request, "urlopen", no_network)
+    backend = AceMusicBackend(config=AceMusicBackendConfig(api_key="test-key"))
+    with pytest.raises(AceMusicEndpointRetiredError, match="no request was sent"):
+        backend.generate_audio(AudioGenerationRequest(prompt="a song", duration_s=10.0))
+    assert tuple(backend.list_provider_models()) == ()

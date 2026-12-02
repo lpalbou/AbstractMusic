@@ -68,7 +68,7 @@ def _acemusic(monkeypatch, model_id):
     from abstractmusic.backends.acemusic import AceMusicBackend, AceMusicBackendConfig
 
     _remote(monkeypatch)
-    return AceMusicBackend(config=AceMusicBackendConfig(api_key="test-key"))
+    return AceMusicBackend(config=AceMusicBackendConfig(base_url="http://acestep.self-hosted.test:8001", api_key="test-key"))
 
 
 def _elevenlabs(monkeypatch, model_id):

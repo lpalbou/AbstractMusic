@@ -65,6 +65,18 @@ def _retired_error(url: str) -> AceMusicEndpointRetiredError:
     )
 
 
+def _refuse_retired_host(url: str) -> None:
+    """No request leaves for the hosted service: it is known to have retired this API."""
+
+    hosted = _DEFAULT_BASE_URL.rstrip("/")
+    if str(url).rstrip("/") == hosted or str(url).startswith(hosted + "/"):
+        raise AceMusicEndpointRetiredError(
+            f"The hosted ACE Music API ({_DEFAULT_BASE_URL}) is retired (HTTP 410); no request was sent. Set "
+            "base_url (CLI: --acemusic-base-url; AbstractCore: music_acemusic_base_url) to a self-hosted ACE-Step "
+            "API server, or use another engine."
+        )
+
+
 def _says_retired(parsed: Any) -> bool:
     """The body the hosted service returns for a retired endpoint (recorded 2026-12-02):
     {"error": {"code": 410, "message": "This ACE-Step API endpoint has been retired and is no longer
@@ -84,6 +96,7 @@ def _json_request(
     payload: Optional[Dict[str, Any]] = None,
     timeout_s: float = 300.0,
 ) -> Dict[str, Any]:
+    _refuse_retired_host(url)
     body = None if payload is None else json.dumps(payload, ensure_ascii=True).encode("utf-8")
     headers = {
         "Accept": "application/json",
