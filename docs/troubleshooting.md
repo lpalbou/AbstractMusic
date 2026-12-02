@@ -300,9 +300,13 @@ where a generation ran.
 
 ### "MiniMax-Music3 weights ... are not complete on this machine"
 
-The weights (about 28.6 GB) are downloaded only when you ask. Run once with `--download`
+The weights (12.6 GB for the default 8-bit package on Apple silicon, 28.6 GB for the published
+weights) are downloaded only when you ask. Run once with `--download`
 (REPL: `/download on`; Python: `MiniMaxMusic3BackendConfig(local_files_only=False)`). The error
-names the cache directory it looked in. If a download was interrupted, the same command resumes it;
+names the model it looked for, why that model was chosen when you named none, and the cache
+directory. If another MiniMax-Music3 model is complete on the machine (for example the published
+weights from an earlier version, where they were the default), the error names it: pass
+`--model-id <that model>` to use it. If a download was interrupted, the same command resumes it;
 an error listing missing component folders means the download did not finish. Check the cache with:
 
 ```bash

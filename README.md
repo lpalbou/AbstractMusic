@@ -166,14 +166,16 @@ A request the model cannot honour raises `abstractmusic.errors.MusicRequestError
 
 ## Songs with vocals: MiniMax-Music3
 
-`minimax-music3` sings the lyrics you write, up to 6 minutes, locally. Its weights are about 28.6 GB
-and download only when you pass `--download` (Python: `local_files_only=False`). The file is as
+`minimax-music3` sings the lyrics you write, up to 6 minutes, locally. Its default model is the
+8-bit package `AbstractFramework/minimax-music3-8bit` (12.6 GB) on Apple silicon and the published
+weights `MiniMaxAI/MiniMax-Music3` (28.6 GB) with the PyTorch runtime; either downloads only when
+you pass `--download` (Python: `local_files_only=False`). The file is as
 long as `--duration`; write about 1.5 to 2.5 sung words per second so the words fill it (shorter
 lyrics are sung as written and wrapped in instrumental sections). Generation takes minutes per song
-and 17.5 to 34 GB of memory on the measured Apple silicon runtimes. On Apple silicon, the
-pre-quantized packages `AbstractFramework/minimax-music3-8bit` (12.6 GB) and
-`AbstractFramework/minimax-music3-4bit` (9.6 GB) are smaller downloads that use less memory: add
-`--model-id <package>` (see [Pre-quantized packages](docs/minimax-music3.md#pre-quantized-packages-apple-silicon)).
+and 10 to 21 GB of memory with the 8-bit package (17.5 to 34 GB with the published weights) on the
+measured Apple silicon machine. `--model-id` names another model: the published weights, or the
+smaller `AbstractFramework/minimax-music3-4bit` (9.6 GB); see
+[Pre-quantized packages](docs/minimax-music3.md#pre-quantized-packages-apple-silicon).
 
 ```bash
 pip install "abstractmusic[minimax-music3-mlx]"  # or "abstractmusic[minimax-music3]" for PyTorch

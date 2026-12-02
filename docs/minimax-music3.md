@@ -18,12 +18,12 @@ This page is the complete guide to the backend. For the package as a whole, star
 | CLI backend | `--backend minimax-music3` (aliases `minimax`, `music3`) |
 | Backend id | `abstractmusic:minimax-music3` |
 | Python | `MiniMaxMusic3Backend`, `MiniMaxMusic3BackendConfig` (`abstractmusic.backends`) |
-| Model | `MiniMaxAI/MiniMax-Music3`, or one of its [pre-quantized packages](#pre-quantized-packages-apple-silicon) |
+| Model | default: `AbstractFramework/minimax-music3-8bit` on the MLX runtime (Apple silicon), `MiniMaxAI/MiniMax-Music3` with the PyTorch runtime; see [Which model runs](#which-model-runs) |
 | Inputs | a music description (`prompt`) and optional lyrics with section tags |
 | Output | WAV, 44.1 kHz, stereo, 16-bit |
 | Length | the requested duration, up to 360 s per song |
 | Extras | `abstractmusic[minimax-music3]` (torch), `abstractmusic[minimax-music3-mlx]` (MLX, Apple silicon) |
-| Weights | about 28.6 GB (12.6 GB or 9.6 GB as a pre-quantized package), downloaded only when you ask for it |
+| Weights | 12.6 GB (8-bit package), 9.6 GB (4-bit package) or 28.6 GB (published weights), downloaded only when you ask for it |
 | Licence | MiniMax-Music3 Community License (commercial use under conditions; see [Licence](#licence)) |
 
 ## How it works
@@ -61,11 +61,28 @@ MLX releases lack the attention call the runtime uses, and 0.24.2, 0.25.2, 0.26.
 The platform profiles `local`, `apple`, `gpu`, `all-apple` and `all-gpu` also include what the
 torch runtime needs, with the same floors; `apple` and `all-apple` include MLX as well.
 
+## Which model runs
+
+When you name no model, the backend picks one from the runtime settings and records it
+(`model=` on the run line, `model_id` and `model_id_source` in the metadata):
+
+| Settings | Model | Download |
+| --- | --- | --- |
+| MLX runtime (the default on Apple silicon with the MLX extra) | `AbstractFramework/minimax-music3-8bit` | 12.6 GB |
+| `--runtime torch`, a torch device (`--device cuda`, `mps`, `cpu`), `--lm-bits`, `--dtype float32`, or a machine without MLX | `MiniMaxAI/MiniMax-Music3` (published weights) | 28.6 GB |
+
+`--model-id` (Python `model_id`, plugin `music_model_id`) names a model, and a named model is used
+as named or refused: it is never replaced. The 8-bit package is a complete model: the published
+weights do not need to be on the machine. When the weights of the model that would run are absent
+and another MiniMax-Music3 model is complete in the cache, the error names it and how to select it;
+it is not used in its place.
+
 ## Download the weights
 
-The backend reads only the component folders of the model repository (about 28.6 GB); the
-repository's legacy-format copies of the same weights (about 31 GB) are never downloaded. Because
-of the size, nothing is downloaded unless you ask for it:
+The backend reads only the component folders of the model repository (12.6 GB for the 8-bit
+package, about 28.6 GB for the published weights); the published repository's legacy-format copies
+of the same weights (about 31 GB) are never downloaded. Because of the size, nothing is downloaded
+unless you ask for it:
 
 - CLI: add `--download` to the first run (REPL: `/download on`).
 - Python: `MiniMaxMusic3BackendConfig(local_files_only=False)`.
@@ -78,7 +95,8 @@ interrupted download resumes the next time you pass `--download`.
 
 ## Pre-quantized packages (Apple silicon)
 
-Two smaller builds of the same model are published for the MLX runtime. Name one with `--model-id`
+Two smaller builds of the same model are published for the MLX runtime. The 8-bit one is the
+default model on the MLX runtime; name the other, or the published weights, with `--model-id`
 (Python: `MiniMaxMusic3BackendConfig(model_id=...)`, plugin: `music_model_id`):
 
 | Model id | Download | Language model | Flow transformer |
@@ -88,8 +106,13 @@ Two smaller builds of the same model are published for the MLX runtime. Name one
 | `AbstractFramework/minimax-music3-4bit` | 9.6 GB | blocks 4-bit, token embedding 8-bit | blocks 8-bit |
 
 ```bash
+# The 8-bit package (the default on Apple silicon); --download fetches it on the first run
 abstractmusic t2m "Upbeat pop rock song with a female singer" \
-  --backend minimax-music3 --model-id AbstractFramework/minimax-music3-8bit \
+  --backend minimax-music3 --lyrics-file lyrics.txt --duration 30 --download --out song.wav
+
+# The published weights on Apple silicon (MLX, bfloat16)
+abstractmusic t2m "Upbeat pop rock song with a female singer" \
+  --backend minimax-music3 --model-id MiniMaxAI/MiniMax-Music3 \
   --lyrics-file lyrics.txt --duration 30 --download --out song.wav
 ```
 
@@ -222,7 +245,7 @@ from abstractmusic import MusicManager
 from abstractmusic.backends import MiniMaxMusic3Backend, MiniMaxMusic3BackendConfig
 
 backend = MiniMaxMusic3Backend(
-    config=MiniMaxMusic3BackendConfig(local_files_only=False)  # allow the one-time ~28.6 GB download
+    config=MiniMaxMusic3BackendConfig(local_files_only=False)  # allow the one-time download (12.6 GB on Apple silicon)
 )
 music = MusicManager(backend=backend)
 
@@ -796,8 +819,9 @@ stay in the metadata.
 ## Limits
 
 - Slower than real time on the measured Apple hardware; plan minutes per song.
-- About 28.6 GB of weights and 17 to 34 GB of memory on the measured Apple silicon runtimes (34 GB
-  peak for a 360 s song with MLX); the CPU path needs about 51 GB of RAM.
+- With the 8-bit package: 12.6 GB of weights and 10 to 21 GB of memory. With the published weights:
+  28.6 GB and 17 to 34 GB of memory on the measured Apple silicon runtimes (34 GB peak for a 360 s
+  song with MLX); the CPU path needs about 51 GB of RAM.
 - Tempo requests are not followed; the key and how much of the lyrics is sung vary with the seed.
 - Instrumental requests can still contain singing (4 s or more on 3 of 14 measured clips).
 - Whether the language, voice, structure and time signature are followed was not measured.

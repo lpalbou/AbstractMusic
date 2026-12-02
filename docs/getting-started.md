@@ -163,8 +163,9 @@ artifacts, not source files.
 
 ## Generate a song with vocals
 
-`minimax-music3` sings lyrics you write, up to 6 minutes, and runs locally. Its weights are about
-28.6 GB and download only on request (`--download` once; Python:
+`minimax-music3` sings lyrics you write, up to 6 minutes, and runs locally. Its default model is the
+8-bit package `AbstractFramework/minimax-music3-8bit` (12.6 GB) on Apple silicon and the published
+weights (28.6 GB) with the PyTorch runtime; either downloads only on request (`--download` once; Python:
 `MiniMaxMusic3BackendConfig(local_files_only=False)`). Put each section tag on its own line and write
 roughly 1.5 to 2.5 words per second of audio (the file is as long as `--duration`; shorter lyrics are
 sung as written and wrapped in instrumental sections):

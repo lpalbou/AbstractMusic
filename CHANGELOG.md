@@ -4,6 +4,37 @@ All notable changes to AbstractMusic will be documented in this file.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-02
+
+### Changed
+
+- MiniMax-Music3: when no model is named, the default model is the 8-bit MLX package
+  `AbstractFramework/minimax-music3-8bit` (12.6 GB) wherever it can run: the MLX runtime on Apple
+  silicon, with `--dtype` auto or bfloat16 and no `--lm-bits`. With `--runtime torch`, a torch
+  device, `--lm-bits`, `--dtype float32`, or on a machine without MLX, the default stays the
+  published weights `MiniMaxAI/MiniMax-Music3` (28.6 GB). The same rule applies in the CLI, the
+  REPL, `MiniMaxMusic3BackendConfig()` (its `model_id` default is now `None`) and the AbstractCore
+  plugin. The run line and the metadata name the model that ran, and the new metadata key
+  `model_id_source` says whether it was configured or why the default was chosen. A named model is
+  used as named, as before. See
+  [docs/minimax-music3.md](docs/minimax-music3.md#which-model-runs).
+- The 8-bit package is a complete model: the published weights do not need to be on the machine.
+- When the weights of the model that would run are absent and another MiniMax-Music3 model is
+  complete in the cache, the error names it and how to select it (`--model-id`); it is never used
+  in the other's place.
+- The metadata's `memory_mode_reason` no longer quotes the published weights' memory peaks when a
+  pre-quantized package runs.
+
+### Migrating from 0.2.0
+
+- **Apple silicon, MLX runtime, published weights in the cache, no `--model-id`**: 0.2.0 ran
+  `MiniMaxAI/MiniMax-Music3`; 0.2.1 looks for the 8-bit package. Either add `--download` once to
+  fetch it (12.6 GB), or pass `--model-id MiniMaxAI/MiniMax-Music3` (Python
+  `model_id="MiniMaxAI/MiniMax-Music3"`, plugin `music_model_id`) to keep running the published
+  weights. The error message states both.
+- Code that read `MiniMaxMusic3BackendConfig.__dataclass_fields__["model_id"].default` gets `None`;
+  read `abstractmusic.backends.minimax_music3.default_model_id()` instead.
+
 ## [0.2.0] - 2026-12-02
 
 This release changes calls that used to succeed silently: read

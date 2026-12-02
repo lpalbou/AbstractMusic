@@ -2,9 +2,9 @@
 name: abstractmusic
 description: Generate music, songs with sung vocals, instrumentals and sound effects with AbstractMusic, through the `abstractmusic` CLI (`abstractmusic t2m`, `abstractmusic repl`) or the Python API (`MusicManager` with a backend from `abstractmusic.backends`). Covers remote backends (ElevenLabs Music, self-hosted ACE-Step API servers) and local Hugging Face backends (ACE-Step, Stable Audio 3, Stable Audio Open Small, MusicGen, MiniMax-Music3 with lyrics), choosing a model from its capability record (`abstractmusic models`), install extras, weight downloads, lyrics and instrumental requests, run metadata, provider discovery through AbstractCore, and licence checks. Use when a task asks to create music or audio from text or lyrics with abstractmusic.
 license: MIT
-compatibility: Python 3.10+. Remote backends need an API key and network access. Local backends need their extra and Hugging Face weights; MiniMax-Music3 needs about 28.6 GB of disk and 17 to 34 GB of memory on the measured Apple silicon runtimes (34 GB peak for a 360 s song).
+compatibility: Python 3.10+. Remote backends need an API key and network access. Local backends need their extra and Hugging Face weights; MiniMax-Music3 needs 12.6 GB of disk and 10 to 21 GB of memory with its default 8-bit package on Apple silicon, or 28.6 GB of disk and 17 to 34 GB of memory with the published weights (PyTorch, or `--model-id MiniMaxAI/MiniMax-Music3`).
 metadata:
-  package-version: "0.2.0"
+  package-version: "0.2.1"
 ---
 
 # Use AbstractMusic
@@ -45,7 +45,7 @@ pip install "abstractmusic[minimax-music3-mlx]"        # songs with vocals, Appl
 pip install "abstractmusic[minimax-music3]"            # songs with vocals, CUDA / MPS / CPU (torch)
 ```
 
-This skill describes 0.2.0. When PyPI has an older version, install from the repository:
+This skill describes 0.2.1. When PyPI has an older version, install from the repository:
 `pip install "abstractmusic[minimax-music3-mlx] @ git+https://github.com/lpalbou/AbstractMusic"`.
 
 Verify (no model loads):
@@ -92,12 +92,14 @@ failure.
 - **Result**: `GeneratedAsset` (`data` bytes, `mime_type`, `metadata` with backend, model, device,
   dtype, seed and more). `MusicManager.t2m()` returns bytes only.
 - **Downloads** (silent cost): local backends download missing weights by default (`acestep` not
-  with `--no-download`). MiniMax-Music3 (about 28.6 GB) downloads only with an explicit
-  `--download` (Python: `local_files_only=False`). On Apple silicon prefer a pre-quantized package:
-  `--model-id AbstractFramework/minimax-music3-8bit` (12.6 GB download, about 21 GB resident or
-  10 GB staged) or `AbstractFramework/minimax-music3-4bit` (9.6 GB; follows dense lyrics less
-  closely). Packages run on the MLX runtime only and refuse `--runtime torch`, `--lm-bits` and
-  `--dtype float32`.
+  with `--no-download`). MiniMax-Music3 downloads only with an explicit
+  `--download` (Python: `local_files_only=False`). Its default model is the 8-bit package
+  `AbstractFramework/minimax-music3-8bit` on the MLX runtime (Apple silicon; 12.6 GB, about 21 GB
+  resident or 10 GB staged, needs none of the published weights) and the published weights
+  `MiniMaxAI/MiniMax-Music3` (28.6 GB) with `--runtime torch`, a torch device, `--lm-bits` or
+  `--dtype float32`. `--model-id` names a model explicitly, for example
+  `AbstractFramework/minimax-music3-4bit` (9.6 GB; follows dense lyrics less closely). A named
+  package refuses `--runtime torch`, `--lm-bits` and `--dtype float32`.
 - **Text planner**: the CLI's deterministic planner may add a section map for durations of 45 s
   or more (`--no-structure-prompt` turns it off) and expands prompts only with `--enhance-prompt`.
   `--print-plan` shows what reaches the model. MiniMax-Music3 gets the prompt as written, plus
@@ -154,7 +156,7 @@ API calls (which may cost money) for `elevenlabs` and `acemusic`.
 Goal: a WAV of a song singing the user's lyrics.
 
 1. Check the runtime (Install and verify). Confirm with the user before the first run: it downloads
-   about 28.6 GB once and takes minutes.
+   12.6 GB once on Apple silicon (28.6 GB with the PyTorch runtime) and takes minutes.
 2. Size the lyrics to the duration, roughly 1.5 to 2.5 sung words per second (45 to 75 words for
    30 s), one section tag per line, for singing throughout. With fewer sung words than seconds the
    backend keeps the lyrics as one block and adds an intro before and up to six instrumental and

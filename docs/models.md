@@ -38,7 +38,8 @@ keeps `license`, `license_url`, `license_conditions` and `commercial_allowed` (t
   `acestep`, local): the XL supervised fine-tuned and base variants, not guidance-distilled: 50 steps
   and guidance 7.0 by default. Smoke-tested on MPS bfloat16 with raw short prompts (seed-sensitive);
   long template captions degrade them, so keep `--enhance-prompt` off.
-- `MiniMaxAI/MiniMax-Music3` (engine `minimax-music3`, local, the engine's default): songs with
+- `MiniMaxAI/MiniMax-Music3` (engine `minimax-music3`, local; the engine's default with the PyTorch
+  runtime, `--lm-bits` or `--dtype float32`): songs with
   sung vocals, or instrumentals, from lyrics and a description, up to 360 s, WAV at 44.1 kHz stereo
   (the model card says 32 kHz; the published vocoder produces 44.1 kHz). AbstractMusic-owned
   runtimes: MLX on Apple silicon and PyTorch on CUDA, MPS or CPU; about 28.6 GB of weights,
@@ -48,9 +49,10 @@ keeps `license`, `license_url`, `license_conditions` and `commercial_allowed` (t
   under conditions (display "MiniMax-Music3" in a commercial product, separate authorization above
   USD 20 million yearly revenue, safeguards for hosted services, acceptable-use policy, notice
   retention, indemnification). See [MiniMax-Music3](minimax-music3.md).
-- `AbstractFramework/minimax-music3-8bit` (12.6 GB) and `AbstractFramework/minimax-music3-4bit`
-  (9.6 GB) (engine `minimax-music3`, local): pre-quantized packages of MiniMax-Music3 for the MLX
-  runtime on Apple silicon. Same capabilities, limits and licence as the published model; smaller
+- `AbstractFramework/minimax-music3-8bit` (12.6 GB; the engine's default on the MLX runtime) and
+  `AbstractFramework/minimax-music3-4bit` (9.6 GB) (engine `minimax-music3`, local): pre-quantized
+  packages of MiniMax-Music3 for the MLX runtime on Apple silicon. They are complete models: the
+  published weights do not need to be on the machine. Same capabilities, limits and licence as the published model; smaller
   download and lower memory. The PyTorch runtime does not read them. See
   [Pre-quantized packages](minimax-music3.md#pre-quantized-packages-apple-silicon).
 - `stabilityai/stable-audio-3-small-music` (engine `stable-audio-3`, local, gated, the engine's

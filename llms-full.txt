@@ -101,12 +101,13 @@ Python: `MusicManager(backend=...)` with `generate_audio(...)` (a `GeneratedAsse
 type, metadata) or `t2m(...)` (bytes). A request the model cannot honour raises
 `abstractmusic.errors.MusicRequestError` (a `ValueError`) before anything loads.
 
-MiniMax-Music3 (`minimax-music3`) sings the lyrics you write, up to 6 minutes, locally. Its weights
-(about 28.6 GB) download only with `--download` (Python: `local_files_only=False`); the file is as
-long as `--duration`; write about 1.5 to 2.5 sung words per second; generation takes minutes and
-17.5 to 34 GB of memory on the measured Apple silicon runtimes. Pre-quantized MLX packages for
-Apple silicon: `--model-id AbstractFramework/minimax-music3-8bit` (12.6 GB) or
-`AbstractFramework/minimax-music3-4bit` (9.6 GB); same capabilities, MLX runtime only.
+MiniMax-Music3 (`minimax-music3`) sings the lyrics you write, up to 6 minutes, locally. Default
+model: the 8-bit MLX package `AbstractFramework/minimax-music3-8bit` (12.6 GB, 10 to 21 GB of
+memory, a complete model) on Apple silicon; the published weights `MiniMaxAI/MiniMax-Music3`
+(28.6 GB, 17.5 to 34 GB of memory) with the PyTorch runtime, `--lm-bits` or `--dtype float32`.
+`--model-id` names a model explicitly (also `AbstractFramework/minimax-music3-4bit`, 9.6 GB).
+Weights download only with `--download` (Python: `local_files_only=False`); the file is as long as
+`--duration`; write about 1.5 to 2.5 sung words per second; generation takes minutes.
 
 AbstractCore: `create_llm(..., music_backend="abstractmusic:acestep")`, then `llm.music.t2m(...)`
 returns `GeneratedAudioBytes` (bytes with `.metadata` and `.mime_type`). Host settings are
@@ -392,8 +393,8 @@ Models this package can run: `elevenlabs/music_v1` (remote, MP3, 3 to 600 s, dep
 ElevenLabs with removal on 2027-01-31); `ACE-Step/acestep-v15-xl-turbo-diffusers` (recommended
 local, MIT, 8 steps, no guidance value, 10 to 600 s, WAV at 48 kHz) plus the XL sft and base
 variants (50 steps, guidance 7.0, keep `--enhance-prompt` off); `MiniMaxAI/MiniMax-Music3` (songs
-with vocals or instrumentals up to 360 s, 44.1 kHz stereo; MLX and PyTorch runtimes; about 28.6 GB,
-downloaded on request; run on Apple silicon only; `commercial_use: conditional`);
+with vocals or instrumentals up to 360 s, 44.1 kHz stereo; MLX and PyTorch runtimes; 28.6 GB, or
+12.6 GB as the default 8-bit MLX package on Apple silicon, downloaded on request; run on Apple silicon only; `commercial_use: conditional`);
 `stabilityai/stable-audio-3-small-music` (up to 120 s, 8 steps, strict weight loading),
 `-small-sfx` (sound effects, 5 s when no length is requested) and `-medium` (up to 380 s, not
 recommended), all gated; `stabilityai/stable-audio-open-small` (gated, sound effects and loops up
@@ -417,7 +418,8 @@ code. Output: WAV, 44.1 kHz stereo, the requested duration up to 360 s.
 
 Install `abstractmusic[minimax-music3-mlx]` (Apple silicon; `mlx>=0.24.2`) or
 `abstractmusic[minimax-music3]` (PyTorch; `torch>=2.3`, `numpy>=1.26`). Weights: only the component
-folders, about 28.6 GB, downloaded only with `--download` (REPL `/download on`, Python
+folders (12.6 GB for the default 8-bit package on Apple silicon, 28.6 GB for the published
+weights), downloaded only with `--download` (REPL `/download on`, Python
 `local_files_only=False`); the plugin never downloads.
 
 Writing requests: the description (`prompt`) is the only style input. The model's own caption

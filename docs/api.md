@@ -325,7 +325,8 @@ asset = music.generate_audio(
 | `structure_fill` | `True` | Wrap short lyrics (fewer sung words than seconds, with room for an intro and an outro) unchanged in instrumental sections sized to the duration |
 | `silence_after_song_end` | `True` | Fade to silence over 4 s (or the time left) from a persistent end-of-song signal more than 2 s before the end of the clip |
 | `fade_out_s` | `None` | Fade-out at the end of a clip cut at the requested length: `None` = 1 s but never more than a quarter of the clip; an explicit value is used as given (0 = none) |
-| `local_files_only` | `True` | Set `False` to allow the one-time download (about 28.6 GB) |
+| `model_id` | `None` | `None`: the 8-bit MLX package `AbstractFramework/minimax-music3-8bit` where it can run (MLX runtime, `dtype` auto or bfloat16, no `lm_bits`), else the published weights `MiniMaxAI/MiniMax-Music3`; the result's `model_id_source` says which. A named model is used as named |
+| `local_files_only` | `True` | Set `False` to allow the one-time download (12.6 GB for the 8-bit package, 28.6 GB for the published weights) |
 | `cache_dir`, `revision` | `None` | Hugging Face cache directory and revision |
 | `memory_mode` | `auto` | `auto`, `resident`, or `staged`; `auto` is resident with at least 48 GiB of memory (MLX; torch on MPS or CPU, 96 GiB with a float32 language model) or a CUDA device reporting at least 30 GiB, staged otherwise or when the size is unknown |
 | `num_inference_steps` | 30 | Flow-matching steps |

@@ -109,7 +109,8 @@ to require cache-only loading (useful for offline runs), or:
 
 to allow pulling missing files.
 
-`minimax-music3` is the exception: its weights are about 28.6 GB, so it downloads only after an
+`minimax-music3` is the exception: its weights are 12.6 GB (the default 8-bit package on Apple
+silicon) or 28.6 GB (the published weights), so it downloads only after an
 explicit `/download on` (or `--download` at startup); `/download` and `/status` show
 `off (minimax-music3 needs /download on)` until then.
 
