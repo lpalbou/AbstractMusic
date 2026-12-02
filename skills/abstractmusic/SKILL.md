@@ -93,7 +93,11 @@ failure.
   dtype, seed and more). `MusicManager.t2m()` returns bytes only.
 - **Downloads** (silent cost): local backends download missing weights by default (`acestep` not
   with `--no-download`). MiniMax-Music3 (about 28.6 GB) downloads only with an explicit
-  `--download` (Python: `local_files_only=False`).
+  `--download` (Python: `local_files_only=False`). On Apple silicon prefer a pre-quantized package:
+  `--model-id AbstractFramework/minimax-music3-8bit` (12.6 GB download, about 21 GB resident or
+  10 GB staged) or `AbstractFramework/minimax-music3-4bit` (9.6 GB; follows dense lyrics less
+  closely). Packages run on the MLX runtime only and refuse `--runtime torch`, `--lm-bits` and
+  `--dtype float32`.
 - **Text planner**: the CLI's deterministic planner may add a section map for durations of 45 s
   or more (`--no-structure-prompt` turns it off) and expands prompts only with `--enhance-prompt`.
   `--print-plan` shows what reaches the model. MiniMax-Music3 gets the prompt as written, plus

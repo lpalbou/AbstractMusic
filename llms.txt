@@ -25,7 +25,7 @@ linked files are the source of truth; `llms-full.txt` aggregates them in one fil
 
 ## Topic Deep Dives
 
-- [docs/minimax-music3.md](docs/minimax-music3.md): MiniMax-Music3 songs with sung vocals or instrumentals up to 360 s: install, opt-in weight download, first song (CLI and Python), writing descriptions and lyrics (what each option writes into the caption), instrumental pieces, duration and `--allow-early-end`, short lyrics and the end of the song (structure fill, silence after the end, fade at the cut), seeds, settings, runtimes and devices with what was run, memory modes, measured performance on Apple M5 Max, how closely requests are followed (what was measured and what was not), metadata, notes before generation (`MiniMaxMusic3Warning`), limits, and licence conditions.
+- [docs/minimax-music3.md](docs/minimax-music3.md): MiniMax-Music3 songs with sung vocals or instrumentals up to 360 s: install, opt-in weight download, pre-quantized MLX packages for Apple silicon (8-bit 12.6 GB, 4-bit 9.6 GB, with measured memory, time and lyric recall), first song (CLI and Python), writing descriptions and lyrics (what each option writes into the caption), instrumental pieces, duration and `--allow-early-end`, short lyrics and the end of the song (structure fill, silence after the end, fade at the cut), seeds, settings, runtimes and devices with what was run, memory modes, measured performance on Apple M5 Max, how closely requests are followed (what was measured and what was not), metadata, notes before generation (`MiniMaxMusic3Warning`), limits, and licence conditions.
 
 ## Agent Skill
 
