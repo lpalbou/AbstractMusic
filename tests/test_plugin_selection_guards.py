@@ -308,6 +308,7 @@ def test_the_plugin_declares_which_backend_runs_which_model(monkeypatch):
             False,
         ),
         "abstractmusic:stable-audio": ({"stabilityai/stable-audio-open-small"}, False),
+        "abstractmusic:diffusers": (set(), False),  # declared, and empty: it runs any checkpoint
     }
     # Every model is declared by exactly one backend, so a model alone selects a backend.
     every = [model for models, _remote in registry.declared.values() for model in models]

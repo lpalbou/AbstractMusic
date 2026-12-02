@@ -2546,7 +2546,7 @@ def declared_models() -> Dict[str, Tuple[str, ...]]:
 
     A model whose weights are not on the machine is declared too: a request that names it
     reaches its own backend, which then says the weights are missing. The Diffusers backend
-    declares nothing: it runs any checkpoint, so a model alone never selects it.
+    declares an empty list: it runs any checkpoint, so a model alone never selects it.
     """
 
     from ..model_capabilities import default_registry, is_runnable_status
@@ -2555,7 +2555,10 @@ def declared_models() -> Dict[str, Tuple[str, ...]]:
     out: Dict[str, Tuple[str, ...]] = {}
     for backend_id in sorted(_BACKEND_ID_TO_KIND):
         kind = str(_selected_backend_kind(backend_id) or "")
-        if not kind or kind == "diffusers":
+        if not kind:
+            continue
+        if kind == "diffusers":
+            out[backend_id] = ()
             continue
         out[backend_id] = tuple(
             spec.id
