@@ -431,7 +431,11 @@ def test_f5_a_checkpoint_alias_selects_its_checkpoint(captured_run, tmp_path, ca
 @pytest.mark.unit
 def test_cli_sends_only_what_the_model_takes(captured_run, tmp_path, capsys, monkeypatch):
     monkeypatch.setenv("ACEMUSIC_API_KEY", "set")
-    code, _err = _main(["t2m", "a short ambient song", "--backend", "acemusic", "--duration", "10"], tmp_path, capsys)
+    code, _err = _main(
+        ["t2m", "a short ambient song", "--backend", "acemusic", "--acemusic-base-url", "http://127.0.0.1:8001", "--duration", "10"],
+        tmp_path,
+        capsys,
+    )
     kwargs = captured_run["kwargs"]
     assert code == 0 and "composition_mode" not in kwargs and "composition_plan" not in kwargs
     assert not {"bpm", "keyscale", "timesignature", "vocal_language"} & set(kwargs), "unset keys are not sent"

@@ -268,7 +268,10 @@ def test_every_plugin_result_carries_its_settings_sources():
     plugin.register(registry)
     cap = registry.factories["abstractmusic:minimax-music3"](type("Owner", (), {"config": {"music_backend_instance": Backend()}})())
     out = cap.t2m("x", planning=False)
-    assert out.metadata["settings_sources"] == {"backend": "injected by the host: its settings are the host's"}
+    assert out.metadata["settings_sources"] == {
+        "backend": "injected by the host: its settings are the host's",
+        "duration_s": "model default (registry)",
+    }
 
 
 @pytest.mark.unit
