@@ -526,7 +526,11 @@ def _elevenlabs_default_api_key() -> Optional[str]:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="abstractmusic", description="AbstractMusic — text-to-audio/music generation")
+    # Options are matched by their full name: an abbreviation is never guessed (and before Python 3.12 a
+    # subcommand option such as `models --all` was refused as an ambiguous prefix of top-level options).
+    p = argparse.ArgumentParser(
+        prog="abstractmusic", description="AbstractMusic — text-to-audio/music generation", allow_abbrev=False
+    )
 
     def _add_common_args(parser: argparse.ArgumentParser, *, use_defaults: bool) -> None:
         """
@@ -856,7 +860,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    t2m = sub.add_parser("t2m", help="Generate an audio file from a single prompt")
+    t2m = sub.add_parser("t2m", help="Generate an audio file from a single prompt", allow_abbrev=False)
     _add_common_args(t2m, use_defaults=False)
     t2m.add_argument("prompt", help="Text prompt")
     t2m.add_argument(
@@ -895,6 +899,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="List the registry's models with their capabilities (filters: --needs, --language, --min-duration ...)",
         description="List every registry model with its typed capabilities. A value that is not established "
         "(shown as ?) never meets a filter.",
+        allow_abbrev=False,
     )
     from .capabilities import capability_names
 
@@ -949,7 +954,7 @@ def build_parser() -> argparse.ArgumentParser:
     models.add_argument("--json", dest="models_json", action="store_true", help="Print the typed capability blocks as JSON.")
     models.add_argument("--markdown", dest="models_markdown", action="store_true", help="Print the matrix as a Markdown table.")
 
-    repl = sub.add_parser("repl", help="Interactive modular prompt→audio loop", aliases=["cli"])
+    repl = sub.add_parser("repl", help="Interactive modular prompt→audio loop", aliases=["cli"], allow_abbrev=False)
     _add_common_args(repl, use_defaults=False)
     repl.add_argument("--out-dir", default=".", help="Directory to write the generated audio files into")
     repl.add_argument("--prefix", default="music", help="Filename prefix for outputs")

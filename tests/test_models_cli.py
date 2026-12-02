@@ -55,3 +55,14 @@ def test_duration_memory_and_commercial_filters(capsys):
     with pytest.raises(SystemExit) as info:  # argparse: the two are mutually exclusive
         _models(["--runnable", "--all"], capsys)
     assert info.value.code == 2
+
+
+@pytest.mark.unit
+def test_an_abbreviated_option_is_refused_not_guessed(capsys):
+    """Options are matched by full name on every Python version: `--dur` is not `--duration`."""
+
+    from abstractmusic.cli import main
+
+    with pytest.raises(SystemExit) as exit_info:
+        main(["t2m", "a song", "--backend", "acestep", "--dur", "10"])
+    assert exit_info.value.code == 2 and "unrecognized arguments: --dur" in capsys.readouterr().err
