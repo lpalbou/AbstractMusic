@@ -104,7 +104,9 @@ type, metadata) or `t2m(...)` (bytes). A request the model cannot honour raises
 MiniMax-Music3 (`minimax-music3`) sings the lyrics you write, up to 6 minutes, locally. Its weights
 (about 28.6 GB) download only with `--download` (Python: `local_files_only=False`); the file is as
 long as `--duration`; write about 1.5 to 2.5 sung words per second; generation takes minutes and
-17.5 to 34 GB of memory on the measured Apple silicon runtimes.
+17.5 to 34 GB of memory on the measured Apple silicon runtimes. Pre-quantized MLX packages for
+Apple silicon: `--model-id AbstractFramework/minimax-music3-8bit` (12.6 GB) or
+`AbstractFramework/minimax-music3-4bit` (9.6 GB); same capabilities, MLX runtime only.
 
 AbstractCore: `create_llm(..., music_backend="abstractmusic:acestep")`, then `llm.music.t2m(...)`
 returns `GeneratedAudioBytes` (bytes with `.metadata` and `.mime_type`). Host settings are

@@ -18,12 +18,12 @@ This page is the complete guide to the backend. For the package as a whole, star
 | CLI backend | `--backend minimax-music3` (aliases `minimax`, `music3`) |
 | Backend id | `abstractmusic:minimax-music3` |
 | Python | `MiniMaxMusic3Backend`, `MiniMaxMusic3BackendConfig` (`abstractmusic.backends`) |
-| Model | `MiniMaxAI/MiniMax-Music3` |
+| Model | `MiniMaxAI/MiniMax-Music3`, or one of its [pre-quantized packages](#pre-quantized-packages-apple-silicon) |
 | Inputs | a music description (`prompt`) and optional lyrics with section tags |
 | Output | WAV, 44.1 kHz, stereo, 16-bit |
 | Length | the requested duration, up to 360 s per song |
 | Extras | `abstractmusic[minimax-music3]` (torch), `abstractmusic[minimax-music3-mlx]` (MLX, Apple silicon) |
-| Weights | about 28.6 GB, downloaded only when you ask for it |
+| Weights | about 28.6 GB (12.6 GB or 9.6 GB as a pre-quantized package), downloaded only when you ask for it |
 | Licence | MiniMax-Music3 Community License (commercial use under conditions; see [Licence](#licence)) |
 
 ## How it works
@@ -75,6 +75,67 @@ Weights go to the standard Hugging Face cache (`HF_HUB_CACHE`, `HF_HOME`, or
 `~/.cache/huggingface/hub`), or to `cache_dir` when you set it in Python. Without the weights,
 generation stops with an error that states the size, the cache location and the opt-in. An
 interrupted download resumes the next time you pass `--download`.
+
+## Pre-quantized packages (Apple silicon)
+
+Two smaller builds of the same model are published for the MLX runtime. Name one with `--model-id`
+(Python: `MiniMaxMusic3BackendConfig(model_id=...)`, plugin: `music_model_id`):
+
+| Model id | Download | Language model | Flow transformer |
+| --- | --- | --- | --- |
+| `MiniMaxAI/MiniMax-Music3` (published weights) | 28.6 GB | bfloat16 | float32 on disk, runs in bfloat16 |
+| `AbstractFramework/minimax-music3-8bit` | 12.6 GB | blocks and token embedding 8-bit | blocks 8-bit |
+| `AbstractFramework/minimax-music3-4bit` | 9.6 GB | blocks 4-bit, token embedding 8-bit | blocks 8-bit |
+
+```bash
+abstractmusic t2m "Upbeat pop rock song with a female singer" \
+  --backend minimax-music3 --model-id AbstractFramework/minimax-music3-8bit \
+  --lyrics-file lyrics.txt --duration 30 --download --out song.wav
+```
+
+- The depth decoder, the condition encoder, the vocoder and the tokenizer are the published files,
+  unchanged. No weight was retrained.
+- A package has the capabilities, limits and licence of the published model; `abstractmusic models`
+  lists it as a model of its own with its download size and memory.
+- A package runs on the MLX runtime only. `--runtime torch`, a torch device (`--device cuda`, `mps`,
+  `cpu`), `--lm-bits` and `--dtype float32` are refused with a package: its runtime, widths and
+  dtype are fixed. Use the published weights for torch or for another dtype.
+- The run line and the metadata name what ran: `model=AbstractFramework/minimax-music3-8bit` and
+  `lm_quantization` (`package 8bit: language model 8-bit group 64; flow transformer 8-bit group 64`).
+- `python -m abstractmusic.runtimes.minimax_music3.mlx_package SOURCE_DIR OUT_DIR --recipe 8bit`
+  writes a package from the published weights (the conversion takes seconds; peak memory is about
+  the size of the package).
+
+Measured on an Apple M5 Max (128 GB, mlx 0.31.2); measurements on one machine, not guarantees.
+
+| Weights | Resident: time, peak memory | Staged: time, peak memory | Lyric recall, median (range) | Clips with recall at least 0.8 |
+| --- | --- | --- | --- | --- |
+| Published weights | 113 s, 29.0 GB | 102 s, 17.4 GB | 0.97 (0.82 to 1.00) | 12 of 12 |
+| `minimax-music3-8bit` | 105 s, 19.4 GB | 98 s, 10.2 GB | 0.95 (0.00 to 1.00) | 11 of 12 |
+| `minimax-music3-4bit` | 92 s, 16.4 GB | 97 s, 9.7 GB | 0.84 (0.00 to 1.00) | 5 of 8 |
+
+- Time and memory: one 20 s request with the same caption, lyrics and seed, run back to back for
+  the three weight sets; peak memory is MLX's own counter. On 30 s requests the resident peak was
+  20.9 GB (8-bit) and 17.8 GB (4-bit).
+- Lyric recall: 30 s clips through the CLI with a structured caption and four lyric sheets (dense,
+  sparse, tongue twisters, numbers and names); the share of the requested words recognized by
+  speech recognition (the union of three Whisper passes, a lower bound). The 8-bit sample is two
+  seeds per sheet plus four more seeds of the tongue-twister sheet, generated after one of its
+  first two clips came out without singing; the 4-bit sample is two seeds per sheet.
+- One clip of each package had no recognized singing: valid music in the requested key, without a
+  vocal. The published weights also produce such clips on other requests (see
+  [How closely requests are followed](#how-closely-requests-are-followed)). These samples are too
+  small to say whether quantization changes how often it happens: generate several seeds when the
+  words matter.
+- The 4-bit package follows dense lyrics less closely than the 8-bit package (0.77 to 0.81 against
+  0.87 to 1.00 on the dense sheet). Prefer the 8-bit package unless the 3 GB matter.
+- Fidelity to the published weights: the 8-bit language model has a 1.4% relative logit error and a
+  0.985 top-50 overlap against the bfloat16 model (bfloat16 against float32: 0.9% and 0.997); the
+  4-bit one 7.6% and 0.93. The flow transformer with 8-bit blocks is at 36 dB waveform SNR against
+  the bfloat16 one on the same condition and noise (float32 against bfloat16: 30 dB).
+- Every clip had exactly the requested length.
+- `--memory-mode auto` uses the same thresholds as the published weights, so a Mac with less than
+  48 GiB of memory runs a package staged; `--memory-mode resident` asks for the resident mode.
 
 ## First song
 

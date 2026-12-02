@@ -690,3 +690,20 @@ def test_cli_models_markdown_is_the_registry_matrix(capsys):
 def test_cli_models_errors(capsys, argv, code, needle):
     got, _out, err = _cli(argv, capsys)
     assert got == code and needle in err
+
+
+@pytest.mark.unit
+def test_the_documented_matrix_is_the_generated_one():
+    """docs/capabilities.md carries `abstractmusic models --markdown` between its markers."""
+
+    from pathlib import Path
+
+    page = Path(__file__).resolve().parents[1] / "docs" / "capabilities.md"
+    if not page.is_file():
+        pytest.skip("docs are not part of this checkout")
+    text = page.read_text(encoding="utf-8")
+    begin, end = "<!-- capability-matrix:begin -->", "<!-- capability-matrix:end -->"
+    assert text.count(begin) == 1 and text.count(end) == 1
+    documented = text.split(begin, 1)[1].split(end, 1)[0].strip()
+    generated = MusicModelCapabilitiesRegistry().capability_matrix(fmt="markdown").strip()
+    assert documented == generated, "regenerate the matrix: abstractmusic models --markdown"

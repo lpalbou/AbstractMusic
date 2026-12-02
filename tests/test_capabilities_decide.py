@@ -214,8 +214,10 @@ def test_find_models_examples():
     assert "MiniMaxAI/MiniMax-Music3" in ids(needs=("tempo=140",)) and "MiniMaxAI/MiniMax-Music3" not in ids(needs=("tempo=400",))
     assert ids(needs=("instrumental_switch", "lyrics")) == set()  # every singing model refuses the pair
     assert ids(needs=("negative_styles",)) == {"elevenlabs/music_v1"}
-    assert ids(fits_memory_gb=16) == {"elevenlabs/music_v1", "stabilityai/stable-audio-3-small-music",
-                                      "stabilityai/stable-audio-3-small-sfx", "stabilityai/stable-audio-3-medium"}
+    packages = {"AbstractFramework/minimax-music3-8bit", "AbstractFramework/minimax-music3-4bit"}  # staged: 10.2, 9.7 GB
+    assert ids(fits_memory_gb=16) == packages | {"elevenlabs/music_v1", "stabilityai/stable-audio-3-small-music",
+                                                 "stabilityai/stable-audio-3-small-sfx", "stabilityai/stable-audio-3-medium"}
+    assert ids(fits_memory_gb=9.8) & packages == {"AbstractFramework/minimax-music3-4bit"}
     assert "MiniMaxAI/MiniMax-Music3" in ids(fits_memory_gb=17.5) and "MiniMaxAI/MiniMax-Music3" not in ids(fits_memory_gb=17.4)
     assert ids(exact_duration=True, format="mp3", include_unrunnable=True) == set()  # ACE Music mp3 length: the server's
     assert "acemusic/ace-step-api" in ids(format="mp3", include_unrunnable=True)

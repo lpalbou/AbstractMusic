@@ -45,6 +45,15 @@ surface (CLI, REPL, `MusicManager`, backends, AbstractCore plugin):
   (true only for `allowed`).
 - AbstractCore plugin: every model record carries `capabilities` and `metadata.capabilities`, and
   every provider record carries `metadata.capabilities` as a map of model id to block.
+- MiniMax-Music3 pre-quantized packages for the MLX runtime on Apple silicon:
+  `AbstractFramework/minimax-music3-8bit` (12.6 GB) and `AbstractFramework/minimax-music3-4bit`
+  (9.6 GB), selected with `--model-id` (Python `model_id`, plugin `music_model_id`). The language
+  model and the flow transformer are stored quantized; the widths are read from the package, and
+  `--runtime torch`, a torch device, `--lm-bits` and `--dtype float32` are refused with a package.
+  `python -m abstractmusic.runtimes.minimax_music3.mlx_package` writes a package from the published
+  weights. The registry lists each package as a model with the published model's capabilities
+  (a record's `packages` entry). See
+  [docs/minimax-music3.md](docs/minimax-music3.md#pre-quantized-packages-apple-silicon).
 - CLI flags `--lm-bits`, `--torch-compile`, `--allow-cpu-retry`, `--elevenlabs-base-url`,
   `--elevenlabs-model`, `--elevenlabs-output-format` and `t2m --task`. Plugin config keys
   `music_revision`, `music_acestep_shift`, `music_torch_compile`, `music_allow_cpu_retry`, and

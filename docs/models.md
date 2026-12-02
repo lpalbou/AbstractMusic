@@ -48,6 +48,11 @@ keeps `license`, `license_url`, `license_conditions` and `commercial_allowed` (t
   under conditions (display "MiniMax-Music3" in a commercial product, separate authorization above
   USD 20 million yearly revenue, safeguards for hosted services, acceptable-use policy, notice
   retention, indemnification). See [MiniMax-Music3](minimax-music3.md).
+- `AbstractFramework/minimax-music3-8bit` (12.6 GB) and `AbstractFramework/minimax-music3-4bit`
+  (9.6 GB) (engine `minimax-music3`, local): pre-quantized packages of MiniMax-Music3 for the MLX
+  runtime on Apple silicon. Same capabilities, limits and licence as the published model; smaller
+  download and lower memory. The PyTorch runtime does not read them. See
+  [Pre-quantized packages](minimax-music3.md#pre-quantized-packages-apple-silicon).
 - `stabilityai/stable-audio-3-small-music` (engine `stable-audio-3`, local, gated, the engine's
   default): text-to-music up to 120 s, 44.1 kHz stereo, 8 steps by default. Stability AI Community
   License plus text-encoder terms (`commercial_use: conditional`). Weights load strictly: a

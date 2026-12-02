@@ -571,7 +571,9 @@ def build_parser() -> argparse.ArgumentParser:
             "Other trained official or compatible AceStepPipeline checkpoints can be selected explicitly. "
             "MusicGen: facebook/musicgen-small. Stable Audio Open: stabilityai/stable-audio-open-small. "
             "Stable Audio 3: stabilityai/stable-audio-3-small-music. "
-            "MiniMax-Music3: MiniMaxAI/MiniMax-Music3 only; the CLI reads its weights from the Hugging Face cache "
+            "MiniMax-Music3: MiniMaxAI/MiniMax-Music3, or on Apple silicon its pre-quantized MLX packages "
+            "AbstractFramework/minimax-music3-8bit and AbstractFramework/minimax-music3-4bit; "
+            "the CLI reads the weights from the Hugging Face cache "
             "(a local snapshot directory works only through the Python API: "
             "MiniMaxMusic3BackendConfig(model_id='/path/to/snapshot')).",
         )
