@@ -352,7 +352,8 @@ def test_the_flat_view_keeps_unknown_as_none():
 @pytest.mark.unit
 def test_post_and_inherent_count_as_supported_and_unknown_content_is_none():
     reg = default_registry()
-    assert {s.id for s in reg.find_models(needs=("fade",))} == {MM}  # MiniMax-Music3 fades after generation
+    packages = {"AbstractFramework/minimax-music3-8bit", "AbstractFramework/minimax-music3-4bit"}
+    assert {s.id for s in reg.find_models(needs=("fade",))} == {MM} | packages  # MiniMax-Music3 fades after generation
     assert MG in {s.id for s in reg.find_models(needs=("instrumental_switch",))}  # inherent: instrumental only
     assert reg.capabilities(MM).has("fade") is True and reg.capabilities(MG).has("instrumental_switch") is True
     assert reg.capabilities(XL).has("instrumental") is None  # content not established

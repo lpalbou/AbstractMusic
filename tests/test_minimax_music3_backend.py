@@ -3897,3 +3897,82 @@ def test_two_complete_snapshots_without_a_ref_are_ambiguous_for_both(hermetic_av
     (repo / "refs" / "main").write_text("b" * 40)
     assert is_model_cached("MiniMaxAI/MiniMax-Music3", snapshot_check=check) is True
     assert resolve_snapshot("MiniMaxAI/MiniMax-Music3", local_files_only=True) == second
+
+
+# --- pre-quantized MLX packages ---------------------------------------------------------
+
+PACKAGE_8BIT = "AbstractFramework/minimax-music3-8bit"
+PACKAGE_4BIT = "AbstractFramework/minimax-music3-4bit"
+
+
+@pytest.mark.unit
+def test_package_ids_are_accepted_and_refuse_what_contradicts_them():
+    from abstractmusic.backends.minimax_music3 import MiniMaxMusic3BackendConfig as Config
+
+    assert Config(model_id=PACKAGE_8BIT).model_id == PACKAGE_8BIT
+    assert Config(model_id="minimax-music3-4bit", runtime="mlx", dtype="bfloat16").model_id == PACKAGE_4BIT
+    with pytest.raises(ValueError, match="pre-quantized package for the MLX runtime.*runtime='torch'"):
+        Config(model_id=PACKAGE_8BIT, runtime="torch")
+    with pytest.raises(ValueError, match="device='cpu' needs the torch runtime"):
+        Config(model_id=PACKAGE_8BIT, device="cpu")
+    with pytest.raises(ValueError, match="lm_bits=8 does not apply"):
+        Config(model_id=PACKAGE_4BIT, lm_bits=8)
+    with pytest.raises(ValueError, match="dtype='float32' does not apply"):
+        Config(model_id=PACKAGE_4BIT, dtype="float32")
+    with pytest.raises(ValueError, match="its MLX packages"):
+        Config(model_id="someone/minimax-music3-8bit")
+
+
+@pytest.mark.unit
+def test_a_package_reports_its_own_id_and_the_published_models_capabilities():
+    from abstractmusic.backends.minimax_music3 import MiniMaxMusic3Backend, MiniMaxMusic3BackendConfig
+    from abstractmusic.model_capabilities import default_registry
+
+    backend = MiniMaxMusic3Backend(config=MiniMaxMusic3BackendConfig(model_id=PACKAGE_8BIT))
+    caps = backend.get_capabilities()
+    assert caps.model_id == PACKAGE_8BIT and "pre-quantized MLX package (~12.6 GB" in caps.preferred_precision
+    (model,) = backend.list_provider_models()
+    assert model.id == PACKAGE_8BIT and model.raw["runtimes"] == {"mlx": ["apple-gpu"]}
+    assert model.raw["download_gb"] == 12.6 and model.raw["quantized_package_of"] == "MiniMaxAI/MiniMax-Music3"
+    reg = default_registry()
+    parent, package = reg.get("MiniMaxAI/MiniMax-Music3"), reg.get(PACKAGE_4BIT)
+    assert package.default_for_backend is False and parent.default_for_backend is True
+    assert package.status == "validated-apple-silicon-mlx" and package.provider == "AbstractFramework"
+    theirs, ours = parent.capabilities.to_dict(), package.capabilities.to_dict()
+    assert ours["runtime"]["runtimes"] == {"mlx": ["apple-gpu"]} and ours["runtime"]["download_gb"] == 9.6
+    for section in ("tasks", "inputs", "content", "output", "controls", "limits", "licence"):
+        assert ours[section] == theirs[section], section  # the same model: stated once in the registry
+
+
+@pytest.mark.unit
+def test_the_weights_on_disk_must_match_what_was_asked(tmp_path):
+    """A package runs on MLX only (also when it is a local directory), and a package id whose
+    files are the published layout is refused: checked before any runtime is built."""
+
+    import json
+
+    from abstractmusic.backends.minimax_music3 import MiniMaxMusic3Backend, MiniMaxMusic3BackendConfig, MiniMaxMusic3RequestError
+    from abstractmusic.errors import AbstractMusicError
+    from abstractmusic.runtimes.minimax_music3.contract import PACKAGE_KEY
+    from abstractmusic.runtimes.minimax_music3.weights import package_record
+
+    def snapshot(name, record):
+        root = tmp_path / name
+        (root / "language_model").mkdir(parents=True)
+        (root / "language_model" / "config.json").write_text(json.dumps({PACKAGE_KEY: record} if record else {}))
+        return root
+
+    built = []
+    factory = lambda *a, **k: built.append(k) or object()  # noqa: E731
+    packaged, published = snapshot("pkg", {"format": 1, "recipe": "8bit"}), snapshot("src", None)
+    assert package_record(packaged)["recipe"] == "8bit" and package_record(published) is None
+
+    backend = MiniMaxMusic3Backend(config=MiniMaxMusic3BackendConfig(runtime="torch", runtime_factory=factory))
+    backend._snapshot_dir = packaged  # a local package directory configured as the model
+    with pytest.raises(MiniMaxMusic3RequestError, match="pre-quantized package for the MLX runtime"):
+        backend._check_package(packaged)
+    backend = MiniMaxMusic3Backend(config=MiniMaxMusic3BackendConfig(model_id=PACKAGE_8BIT, runtime_factory=factory))
+    with pytest.raises(AbstractMusicError, match="are not a pre-quantized package"):
+        backend._check_package(published)
+    backend._check_package(packaged)  # the package, on the MLX runtime: accepted
+    assert built == []

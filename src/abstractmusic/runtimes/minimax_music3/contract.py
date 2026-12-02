@@ -25,6 +25,12 @@ from typing import Any, Callable, Dict, List, Optional, Protocol, Sequence, Tupl
 
 MODEL_ID = "MiniMaxAI/MiniMax-Music3"
 
+#: Pre-quantized packages of MODEL_ID for the MLX runtime (written by `mlx_package`): the
+#: language model and the flow transformer stored quantized, the rest as published.
+PACKAGE_MODEL_IDS = ("AbstractFramework/minimax-music3-8bit", "AbstractFramework/minimax-music3-4bit")
+#: Key in a component's `config.json` that marks such a package.
+PACKAGE_KEY = "abstractmusic_mlx_package"
+
 # --- special tokens -----------------------------------------------------------------
 
 IM_START = "<|im_start|>"

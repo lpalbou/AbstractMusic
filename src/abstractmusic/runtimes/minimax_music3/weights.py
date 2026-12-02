@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from ...errors import OptionalDependencyMissingError
-from .contract import COMPONENT_FOLDERS, MODEL_ID, SNAPSHOT_ALLOW_PATTERNS, verify_tokenizer
+from .contract import COMPONENT_FOLDERS, MODEL_ID, PACKAGE_KEY, SNAPSHOT_ALLOW_PATTERNS, verify_tokenizer
 
 _INSTALL_HINT = (
     "Install via: pip install 'abstractmusic[minimax-music3]' (torch) "
@@ -106,6 +106,17 @@ def component_config(snapshot_dir: Any, component: str) -> Dict[str, Any]:
     path = Path(str(snapshot_dir)) / component / "config.json"
     with path.open("r", encoding="utf-8") as handle:
         return dict(json.load(handle))
+
+
+def package_record(snapshot_dir: Any) -> Optional[Dict[str, Any]]:
+    """The record of a pre-quantized MLX package (`language_model/config.json[PACKAGE_KEY]`),
+    or None for the published weights. Reads one small JSON file; never raises."""
+
+    try:
+        record = component_config(snapshot_dir, "language_model").get(PACKAGE_KEY)
+    except (OSError, ValueError):
+        return None
+    return dict(record) if isinstance(record, dict) else None
 
 
 def component_weight_files(snapshot_dir: Any, component: str) -> List[Path]:

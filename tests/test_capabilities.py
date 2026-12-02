@@ -189,6 +189,8 @@ def test_the_owner_question_has_a_true_answer():
     # 10 to 600 s; MiniMax-Music3: French measured, key written into the caption.
     assert {spec.id for spec in found} == {
         "MiniMaxAI/MiniMax-Music3",
+        "AbstractFramework/minimax-music3-8bit",  # its pre-quantized MLX packages: the same model, the same capabilities
+        "AbstractFramework/minimax-music3-4bit",
         "ACE-Step/acestep-v15-xl-turbo-diffusers",
         "ACE-Step/acestep-v15-xl-sft-diffusers",
         "ACE-Step/acestep-v15-xl-base-diffusers",
@@ -220,12 +222,14 @@ def test_query_filters():
     assert set(ids(location="remote", include_unrunnable=True)) == {"acemusic/ace-step-api", "elevenlabs/music_v1"}
     assert ids(format="flac") == [] and ids(format="flac", include_unrunnable=True) == ["acemusic/ace-step-api"]
     assert ids(format="FLAC", include_unrunnable=True) == ["acemusic/ace-step-api"]  # format names fold case
-    assert set(ids(device="apple-gpu")) == {"MiniMaxAI/MiniMax-Music3"}
+    assert set(ids(device="apple-gpu")) == {"MiniMaxAI/MiniMax-Music3", "AbstractFramework/minimax-music3-8bit", "AbstractFramework/minimax-music3-4bit"}
     assert "facebook/musicgen-small" not in ids(commercial=True) and "MiniMaxAI/MiniMax-Music3" not in ids(commercial=True)
     assert "MiniMaxAI/MiniMax-Music3" in ids(commercial="conditional") and "facebook/musicgen-small" in ids(commercial=False)
     assert set(ids(needs="negative_prompt")) == {"elevenlabs/music_v1"}
     assert set(ids(exact_duration=True, min_duration_s=120)) == {
         "MiniMaxAI/MiniMax-Music3",
+        "AbstractFramework/minimax-music3-8bit",
+        "AbstractFramework/minimax-music3-4bit",
         "ACE-Step/acestep-v15-xl-turbo-diffusers",
         "ACE-Step/acestep-v15-xl-sft-diffusers",
         "ACE-Step/acestep-v15-xl-base-diffusers",
@@ -646,6 +650,8 @@ def test_cli_models_answers_the_owner_question(capsys):
     rows = out.strip().splitlines()
     assert rows[0].startswith("model") and {r.split()[0] for r in rows[1:]} == {
         "MiniMaxAI/MiniMax-Music3",
+        "AbstractFramework/minimax-music3-8bit",
+        "AbstractFramework/minimax-music3-4bit",
         "ACE-Step/acestep-v15-xl-turbo-diffusers",
         "ACE-Step/acestep-v15-xl-sft-diffusers",
         "ACE-Step/acestep-v15-xl-base-diffusers",
@@ -657,7 +663,7 @@ def test_cli_models_json_is_the_typed_block(capsys):
     code, out, _err = _cli(["--json", "--needs", "lyrics", "--needs", "instrumental"], capsys)
     assert code == 0
     payload = json.loads(out)
-    assert {item["model_id"] for item in payload} == {"elevenlabs/music_v1", "MiniMaxAI/MiniMax-Music3"}
+    assert {item["model_id"] for item in payload} == {"elevenlabs/music_v1", "MiniMaxAI/MiniMax-Music3", "AbstractFramework/minimax-music3-8bit", "AbstractFramework/minimax-music3-4bit"}
     code, out, _err = _cli(["--json", "--needs", "lyrics", "--runnable"], capsys)
     runnable = {item["model_id"] for item in json.loads(out)}
     assert "MiniMaxAI/MiniMax-Music3" in runnable

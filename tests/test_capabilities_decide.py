@@ -319,7 +319,8 @@ def test_lyrics_to_music_is_derived_the_same_way_in_find_models_and_decide_reque
     reg = default_registry()
     found = {s.id for s in reg.find_models(task="lyrics_to_music")}
     assert found == {
-        "elevenlabs/music_v1", "MiniMaxAI/MiniMax-Music3", "ACE-Step/acestep-v15-xl-turbo-diffusers",
+        "elevenlabs/music_v1", "MiniMaxAI/MiniMax-Music3", "AbstractFramework/minimax-music3-8bit", "AbstractFramework/minimax-music3-4bit",
+        "ACE-Step/acestep-v15-xl-turbo-diffusers",
         "ACE-Step/acestep-v15-xl-sft-diffusers", "ACE-Step/acestep-v15-xl-base-diffusers",
     }
     for spec in reg.find_models():

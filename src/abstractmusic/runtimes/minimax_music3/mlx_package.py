@@ -40,11 +40,18 @@ KEEP_FLOAT = {
     "transformer": (r"^proj_in$", r"^time_embed\.", r"^preprocess$", r"^proj_out$", r"^postprocess$"),
 }
 
-#: Built-in recipes. "8bit": every linear of the language-model blocks and of the flow
-#: blocks, and the token embedding, at 8 bits (group 64).
+#: Built-in recipes.
+#: "8bit": every linear of the language-model blocks and of the flow blocks, and the token
+#: embedding, at 8 bits (group 64).
+#: "4bit": the language-model blocks at 4 bits (group 32); the token embedding and the flow
+#: blocks stay at 8 bits (4 bits there would save 1.6 GB of a 9.4 GB package).
 RECIPES: Dict[str, Dict[str, List[Rule]]] = {
     "8bit": {
         "language_model": [(r"^embed_tokens$", 8, 64), (r"^layers\.", 8, 64)],
+        "transformer": [(r"^blocks\.", 8, 64)],
+    },
+    "4bit": {
+        "language_model": [(r"^embed_tokens$", 8, 64), (r"^layers\.", 4, 32)],
         "transformer": [(r"^blocks\.", 8, 64)],
     },
 }

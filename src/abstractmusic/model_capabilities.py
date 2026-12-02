@@ -316,7 +316,7 @@ class MusicModelCapabilitiesRegistry:
             for kind, block in generic.items()
         }
         parsed: Dict[str, MusicModelSpec] = {}
-        for raw in raw_models:
+        for raw in _with_packages(raw_models):
             spec = _parse_model(raw)
             if spec.id in parsed:
                 raise ValueError(f"duplicate model id in registry: {spec.id}")
@@ -453,6 +453,39 @@ def is_runnable_status(status: Any) -> bool:
     is refused when the registry loads, so it never reaches here as runnable)."""
 
     return _status_kind(str(status or "")) == "runnable"
+
+
+def _with_packages(raw_models: Sequence[Any]) -> List[Any]:
+    """Expand each record's `packages` into records of their own.
+
+    A package is the same model in another weight format (for example a pre-quantized
+    build): it has the parent's capabilities, so the registry states them once. A package
+    entry gives an `id`, any record keys that differ, and `runtime`: keys that replace the
+    parent's `capabilities.runtime` keys (download size, memory, runtimes).
+    """
+
+    import copy
+
+    expanded: List[Any] = []
+    for raw in raw_models:
+        if not isinstance(raw, dict) or "packages" not in raw:
+            expanded.append(raw)
+            continue
+        parent = {key: value for key, value in raw.items() if key != "packages"}
+        expanded.append(parent)
+        packages = raw["packages"]
+        if not isinstance(packages, list) or not all(isinstance(entry, dict) and entry.get("id") for entry in packages):
+            raise ValueError(f"model {raw.get('id')!r}: packages must be a list of objects with an id")
+        for entry in packages:
+            record = copy.deepcopy(parent)
+            runtime = entry.get("runtime") or {}
+            if not isinstance(runtime, dict):
+                raise ValueError(f"package {entry['id']!r}: runtime must be an object")
+            record.update({key: value for key, value in entry.items() if key != "runtime"})
+            record["default_for_backend"] = bool(entry.get("default_for_backend", False))
+            record["capabilities"]["runtime"].update(copy.deepcopy(runtime))
+            expanded.append(record)
+    return expanded
 
 
 @functools.lru_cache(maxsize=1)

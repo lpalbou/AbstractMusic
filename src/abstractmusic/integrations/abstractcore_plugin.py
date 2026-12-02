@@ -174,9 +174,11 @@ def _minimax_music3_snapshot_problem(snapshot_dir: Path) -> str:
 
 
 # Models whose completeness only their own loader can judge (see availability.SnapshotCheck).
-_SNAPSHOT_CHECKS = {_MINIMAX_MUSIC3_MODEL_ID: _minimax_music3_snapshot_complete}
+_MINIMAX_MUSIC3_PACKAGE_IDS = ("AbstractFramework/minimax-music3-8bit", "AbstractFramework/minimax-music3-4bit")
+_MINIMAX_MUSIC3_IDS = (_MINIMAX_MUSIC3_MODEL_ID, *_MINIMAX_MUSIC3_PACKAGE_IDS)
+_SNAPSHOT_CHECKS = {model_id: _minimax_music3_snapshot_complete for model_id in _MINIMAX_MUSIC3_IDS}
 # And the explanation for provider_details when such a model is present but not runnable.
-_SNAPSHOT_PROBLEMS = {_MINIMAX_MUSIC3_MODEL_ID: _minimax_music3_snapshot_problem}
+_SNAPSHOT_PROBLEMS = {model_id: _minimax_music3_snapshot_problem for model_id in _MINIMAX_MUSIC3_IDS}
 
 
 def _snapshot_problems(model_ids: Any, present: FrozenSet[str]) -> List[str]:
@@ -795,7 +797,7 @@ def _music_plan_json_schema() -> Dict[str, Any]:
 def _targets_minimax_music3(request_dict: Dict[str, Any]) -> bool:
     backend = str(request_dict.get("backend") or "").strip().lower()
     model_id = str(request_dict.get("model_id") or "").strip().lower()
-    return backend.endswith("minimax-music3") or model_id == _MINIMAX_MUSIC3_MODEL_ID.lower()
+    return backend.endswith("minimax-music3") or model_id in {known.lower() for known in _MINIMAX_MUSIC3_IDS}
 
 
 _MINIMAX_PLANNER_RULES = (

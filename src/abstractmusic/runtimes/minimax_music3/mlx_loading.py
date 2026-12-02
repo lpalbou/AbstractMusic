@@ -21,7 +21,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple, Union
 import mlx.core as mx
 import mlx.nn as nn
 
-from .contract import AUDIO_CODE_OFFSET, AUDIO_END_TOKEN_ID, SEMANTIC_VOCAB_SIZE
+from .contract import AUDIO_CODE_OFFSET, AUDIO_END_TOKEN_ID, PACKAGE_KEY, SEMANTIC_VOCAB_SIZE
 from .mlx_models import ConditionEncoder, DepthDecoder, FlowTransformer, GlobalLM, Vocoder
 from .weights import component_config, component_weight_files
 
@@ -33,8 +33,6 @@ END_INDEX = SEMANTIC_VOCAB_SIZE
 
 DTYPES: Dict[str, mx.Dtype] = {"float32": mx.float32, "bfloat16": mx.bfloat16, "float16": mx.float16}
 
-#: Key in a component's `config.json` marking weights written by `mlx_package.save_package`.
-PACKAGE_KEY = "abstractmusic_mlx_package"
 #: The package layout this loader reads.
 PACKAGE_FORMAT = 1
 #: Components a package may store quantized; the others are the published files, unchanged.

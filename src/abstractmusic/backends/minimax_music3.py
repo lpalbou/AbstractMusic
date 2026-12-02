@@ -33,6 +33,8 @@ from .base_backend import registry_block as _registry_block
 from ..types import AudioGenerationRequest, GeneratedAsset, MusicBackendCapabilities, ProviderModelInfo
 
 MODEL_ID = contract.MODEL_ID
+#: Pre-quantized MLX packages of MODEL_ID this backend also runs (MLX runtime only).
+PACKAGE_MODEL_IDS = contract.PACKAGE_MODEL_IDS
 BACKEND_ID = "abstractmusic:minimax-music3"
 
 LICENSE_NAME = "MiniMax-Music3 Community License"
@@ -55,6 +57,8 @@ LICENSE_CONDITIONS: Tuple[str, ...] = (
 COMMERCIAL_ALLOWED = False
 
 DOWNLOAD_GB = 28.6
+#: Download size of each pre-quantized MLX package.
+PACKAGE_DOWNLOAD_GB = {"AbstractFramework/minimax-music3-8bit": 12.6, "AbstractFramework/minimax-music3-4bit": 9.6}
 #: Lyrics guidance measured on real weights: three lines of lyrics in a 60 s request were
 #: sung in the first ~35 s, then the model filled the rest with wordless syllables.
 LYRICS_GUIDANCE = "Size lyrics to the requested duration: roughly 1.5 to 2.5 sung words per second."
@@ -95,6 +99,8 @@ _MODEL_ALIASES = {
     "minimax": MODEL_ID,
     "music3": MODEL_ID,
     MODEL_ID.lower(): MODEL_ID,
+    **{package.lower(): package for package in PACKAGE_MODEL_IDS},
+    **{package.split("/", 1)[1].lower(): package for package in PACKAGE_MODEL_IDS},
 }
 
 _INSTALL_HINT = (
@@ -696,9 +702,29 @@ def _canonical_model_id(value: Any) -> str:
     repo_id = require_hf_repo_id(raw, field_name="model_id")
     if repo_id != MODEL_ID:
         raise ValueError(
-            f"MiniMaxMusic3Backend runs {MODEL_ID} (or a local directory holding its component folders); got {repo_id!r}."
+            f"MiniMaxMusic3Backend runs {MODEL_ID}, its MLX packages {', '.join(PACKAGE_MODEL_IDS)}, or a local "
+            f"directory holding the component folders; got {repo_id!r}."
         )
     return repo_id
+
+
+def _refuse_for_package(what: str, *, runtime: str, device: str, dtype: str, lm_bits: Any) -> None:
+    """A pre-quantized MLX package fixes its runtime, widths and dtype: refuse what contradicts it."""
+
+    if runtime == "torch" or device not in {"auto", "mlx"}:
+        named = f"runtime={runtime!r}" if runtime == "torch" else f"device={device!r}"
+        raise ValueError(
+            f"{what} is a pre-quantized package for the MLX runtime (Apple silicon); {named} needs the torch "
+            f"runtime, which reads the published weights only. Use runtime='mlx' (CLI: --runtime mlx), or "
+            f"model {MODEL_ID} for torch."
+        )
+    if lm_bits is not None:
+        raise ValueError(f"lm_bits={lm_bits!r} does not apply to {what}: the package's widths are fixed. Omit lm_bits.")
+    if dtype not in {"auto", "bfloat16"}:
+        raise ValueError(
+            f"dtype={dtype!r} does not apply to {what}: the package computes in bfloat16. Use auto or bfloat16, "
+            f"or model {MODEL_ID} for another dtype."
+        )
 
 
 def _hf_token() -> Optional[str]:
@@ -807,6 +833,8 @@ class MiniMaxMusic3BackendConfig:
                 f"lm_bits must be None or 8, got {self.lm_bits!r} (4-bit language-model weights measured a 21% "
                 "logit error)."
             )
+        if self.model_id in PACKAGE_MODEL_IDS:
+            _refuse_for_package(self.model_id, runtime=runtime, device=device, dtype=dtype, lm_bits=self.lm_bits)
         mode = str(self.memory_mode or "auto").strip().lower()
         if mode not in MEMORY_MODES:
             raise ValueError(f"memory_mode must be one of {', '.join(MEMORY_MODES)}; got {self.memory_mode!r}.")
@@ -878,15 +906,17 @@ class MiniMaxMusic3Backend:
             supports_video=False,
             max_duration_s=float(MAX_DURATION_S),
             sample_rates_hz=(int(SAMPLE_RATE_HZ),),
-            model_id=MODEL_ID,
+            model_id=self._registry_id(),
             license=LICENSE_NAME,
             commercial_allowed=COMMERCIAL_ALLOWED,
             official_8bit_available=False,
             preferred_precision=(
-                "bfloat16 weights (~28.6 GB download); measured peak memory 22 to 29 GB resident, ~17 GB staged; "
+                f"pre-quantized MLX package (~{self._download_gb():g} GB download), bfloat16 compute; Apple silicon only"
+                if self._registry_id() != MODEL_ID
+                else "bfloat16 weights (~28.6 GB download); measured peak memory 22 to 29 GB resident, ~17 GB staged; "
                 "MLX on Apple silicon, torch on CUDA/MPS, CPU float32 is slow"
             ),
-            model_capabilities=_registry_block(MODEL_ID),
+            model_capabilities=_registry_block(self._registry_id()),
             # Emitted by generate_audio itself, with the measured rate.
             own_request_notes=("tempo_request_is_a_hint",),
         )
@@ -894,11 +924,12 @@ class MiniMaxMusic3Backend:
     def list_provider_models(self, *, task: Optional[str] = None) -> Sequence[ProviderModelInfo]:
         if task is not None and task != "text_to_music":
             return ()
+        packaged = self._registry_id() != MODEL_ID
         return (
             ProviderModelInfo(
-                id=MODEL_ID,
+                id=self._registry_id(),
                 object="model",
-                owned_by="MiniMaxAI",
+                owned_by="AbstractFramework" if packaged else "MiniMaxAI",
                 capabilities=("text_to_music",),
                 raw={
                     "backend": self.backend_id,
@@ -912,9 +943,15 @@ class MiniMaxMusic3Backend:
                     "supports_lyrics": True,
                     "supports_vocals": True,
                     "supports_instrumental": True,
-                    "download_gb": DOWNLOAD_GB,
-                    "memory_gb": {"resident_mlx": 29, "resident_torch_mps": 22, "staged": 17, "cpu_float32": 51},
-                    "runtimes": {"mlx": ["apple-gpu"], "torch": ["cuda", "mps", "cpu"]},
+                    "download_gb": self._download_gb(),
+                    **(
+                        {"runtimes": {"mlx": ["apple-gpu"]}, "quantized_package_of": MODEL_ID}
+                        if packaged
+                        else {
+                            "memory_gb": {"resident_mlx": 29, "resident_torch_mps": 22, "staged": 17, "cpu_float32": 51},
+                            "runtimes": {"mlx": ["apple-gpu"], "torch": ["cuda", "mps", "cpu"]},
+                        }
+                    ),
                 },
             ),
         )
@@ -961,7 +998,7 @@ class MiniMaxMusic3Backend:
         except FileNotFoundError as e:  # includes huggingface_hub's LocalEntryNotFoundError
             if cfg.local_files_only:
                 hint = (
-                    f"Downloading them is ~{DOWNLOAD_GB:g} GB into {self._cache_location()} and happens only when "
+                    f"Downloading them is ~{self._download_gb():g} GB into {self._cache_location()} and happens only when "
                     "asked: CLI `--download`, Python `MiniMaxMusic3BackendConfig(local_files_only=False)`."
                 )
             else:
@@ -971,6 +1008,42 @@ class MiniMaxMusic3Backend:
             ) from e
         self._snapshot_dir = Path(path)
         return self._snapshot_dir
+
+    def _registry_id(self) -> str:
+        """The registry model this backend is configured for: a package id, else the published model
+        (a local directory is reported as the published model; its runtime details say what it holds)."""
+
+        return self._config.model_id if self._config.model_id in PACKAGE_MODEL_IDS else MODEL_ID
+
+    def _download_gb(self) -> float:
+        return PACKAGE_DOWNLOAD_GB.get(self._config.model_id, DOWNLOAD_GB)
+
+    def _check_package(self, snapshot: Path) -> None:
+        """What the weights on disk are must match what was asked: a package runs on MLX only,
+        and a package id whose files are the published layout is not that package."""
+
+        from ..runtimes.minimax_music3 import select_runtime
+        from ..runtimes.minimax_music3.weights import package_record
+
+        cfg = self._config
+        record = package_record(snapshot)
+        if record is None:
+            if cfg.model_id in PACKAGE_MODEL_IDS:
+                raise AbstractMusicError(
+                    f"The files for {cfg.model_id} at {snapshot} are not a pre-quantized package "
+                    "(language_model/config.json carries no package record). Download the package again."
+                )
+            return
+        what = cfg.model_id if cfg.model_id in PACKAGE_MODEL_IDS else f"the package at {snapshot}"
+        try:
+            _refuse_for_package(what, runtime=cfg.runtime, device=cfg.device, dtype=cfg.dtype, lm_bits=cfg.lm_bits)
+            if cfg.runtime_factory is None and select_runtime(cfg.runtime, cfg.device)[0] != "mlx":
+                raise ValueError(
+                    f"{what} is a pre-quantized package for the MLX runtime, which is not available here (it needs "
+                    f"an Apple silicon Mac with 'abstractmusic[minimax-music3-mlx]'). Use model {MODEL_ID} with torch."
+                )
+        except ValueError as exc:
+            raise MiniMaxMusic3RequestError(str(exc)) from exc
 
     def _runtime_options(self) -> Dict[str, Any]:
         cfg = self._config
@@ -986,6 +1059,7 @@ class MiniMaxMusic3Backend:
         cfg = self._config
         self._check_runtime_installed()
         snapshot = self._resolve_snapshot()
+        self._check_package(snapshot)
         factory = cfg.runtime_factory or _create_runtime
         options = self._runtime_options()
         if cfg.runtime_factory is None and self._tokenizer is not None:
@@ -1046,7 +1120,7 @@ class MiniMaxMusic3Backend:
                 if isinstance(exc, FileNotFoundError):
                     raise MiniMaxMusic3RuntimeError(
                         f"MiniMax-Music3 weight files are missing or unreadable: {exc}. The download may be "
-                        f"incomplete: re-run with downloads allowed (CLI: --download, ~{DOWNLOAD_GB:g} GB into "
+                        f"incomplete: re-run with downloads allowed (CLI: --download, ~{backend._download_gb():g} GB into "
                         f"{backend._cache_location()})."
                     ) from exc
                 if isinstance(exc, MemoryError) or (
@@ -1469,7 +1543,7 @@ class MiniMaxMusic3Backend:
         timings.setdefault("backend_wall", float(wall_s))
         metadata: Dict[str, Any] = {
             "backend": self.backend_id,
-            "model_id": MODEL_ID,
+            "model_id": self._registry_id(),
             # WAV is this backend's only format; when the request named none it is the default.
             "format": "wav",
             "format_source": "request" if request.format else "backend_default",
