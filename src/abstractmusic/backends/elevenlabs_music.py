@@ -187,7 +187,7 @@ def _request(
         if int(exc.code) == 402 and "limited_access" in detail:
             detail = (
                 f"{detail.rstrip('.')}. ElevenLabs Music API access is not available on this account tier; "
-                "use a Music-enabled paid plan, ACE Music, or a local backend."
+                "use a Music-enabled paid plan, or a local engine (abstractmusic models lists them)."
             )
         raise AbstractMusicError(f"ElevenLabs Music API request failed with HTTP {exc.code}: {detail}") from exc
     except urllib.error.URLError as exc:

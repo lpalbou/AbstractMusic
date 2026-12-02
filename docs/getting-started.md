@@ -97,8 +97,11 @@ What the CLI does with a command:
 
 - **Format and output path.** The format defaults to the model's own (WAV for the local models, MP3
   for ElevenLabs); `--out` defaults to `out.<format>`. A format the model does not write is an error.
-- **Duration.** `--duration` defaults to 10 s, and to 30 s for `minimax-music3`. Local models return
-  exactly the requested length. A duration outside a model's limits is an error.
+- **Duration.** `--duration` defaults to the model's own default length: 10 s for ACE-Step and MusicGen, 30 s
+  for MiniMax-Music3 and the Stable Audio 3 music checkpoints, 5 s for
+  `stabilityai/stable-audio-3-small-sfx`, 11 s for Stable Audio Open Small, and 10 s where the
+  registry states none (ElevenLabs, an ACE-Step API server, an unlisted Diffusers checkpoint).
+  Local models return exactly the requested length. A duration outside a model's limits is an error.
 - **Task.** A model that does only sound effects (Stable Audio 3 Small SFX, Stable Audio Open Small)
   gets `text_to_audio` when you do not pass `--task`, and the CLI says so on stderr. A task the model
   does not do is an error.
@@ -114,8 +117,9 @@ What the CLI does with a command:
 - **Lyrics.** `--lyrics` reads the two characters `\n` as a line break; `--lyrics-file PATH` reads a
   UTF-8 file, one sung line per line. `--lyrics auto` (or `--auto-lyrics`) writes simple template
   lyrics in English for a model that sings.
-- **Downloads.** Local engines download missing Hugging Face weights unless you pass
-  `--no-download`; `minimax-music3` downloads only with an explicit `--download`.
+- **Downloads.** Local engines download missing Hugging Face weights. `acestep` does not when you
+  pass `--no-download`; `minimax-music3` downloads only with an explicit `--download`. The other
+  engines do not read these two options and refuse them.
 
 `t2m` prints the output path on stdout and a one-line run summary on stderr (backend, model,
 runtime, device, dtype, audio length, sample rate and channels, wall time, seed, and stage timings

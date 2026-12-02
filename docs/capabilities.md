@@ -47,7 +47,7 @@ Every input and every control has the same cell shape:
 | `range` | `[min, max]` of accepted values. |
 | `default` | The value used when the request gives none. |
 | `values` | The established values (a list, or `"any"`). |
-| `adherence` | How often it was followed when measured: `rate` over `n` clips, read as `metric` (`share_of_clips` or `median_word_recall`), with a note. |
+| `adherence` | How often it was followed when measured: a list of records, one per measured `condition`, each with a `rate` over `n` clips, read as `metric` (`share_of_clips` or `median_word_recall`), and a note. The first record is the default request and is the one the matrix shows. |
 | `requires` | It is honoured only when the request also uses one of these capabilities. |
 | `excludes` | A request that also uses one of these is refused. |
 | `model_supports` | The provider documents that the model can do it (the note names the source). |
@@ -124,7 +124,8 @@ for spec in registry.find_models(needs=("lyrics", "key"), language="fr", duratio
     print(spec.id)
 
 caps = registry.capabilities("MiniMaxAI/MiniMax-Music3")
-print(caps.controls.tempo.support, caps.controls.tempo.range, caps.controls.tempo.adherence.rate)
+tempo = caps.controls.tempo
+print(tempo.support, tempo.range, tempo.adherence[0].rate, tempo.adherence[0].n)
 print(caps.output.formats, caps.output.max_duration_s, caps.output.duration_semantics)
 print(caps.licence.commercial_use)
 ```
@@ -136,7 +137,7 @@ ACE-Step/acestep-v15-xl-turbo-diffusers
 ACE-Step/acestep-v15-xl-base-diffusers
 ACE-Step/acestep-v15-xl-sft-diffusers
 MiniMaxAI/MiniMax-Music3
-prompt (20.0, 300.0) 0.12
+prompt (20.0, 300.0) 0.1 20
 ('wav',) 360.0 exact
 conditional
 ```
@@ -174,7 +175,7 @@ Output:
 ```text
 refuse
 facebook/musicgen-small has no lyrics input: lyrics would not be sung. Remove them, or choose a model that sings lyrics (abstractmusic models --needs lyrics).
-accept (('tempo_request_is_a_hint', 'MiniMaxAI/MiniMax-Music3 treats a tempo request as a hint: in measurements it was followed on 12% of 25 clips. If it matters, generate several seeds and keep the one that fits.'),)
+accept (('tempo_request_is_a_hint', 'MiniMaxAI/MiniMax-Music3 treats a tempo request as a hint: in measurements it was followed on 10% of 20 clips. If it matters, generate several seeds and keep the one that fits.'),)
 ```
 
 `RequestDecision` has `verdict` (`accept`, `refuse` or `unknown`), `refusals` (the manager raises
@@ -233,7 +234,7 @@ remote model. The `evidence` column lists the labels of each group.
 | ACE-Step/acestep-v15-xl-base-diffusers | local | text_to_music | native | yes | ? | en,zh,ja,ko,fr,de,es,it,pt,ru | 600 | exact | 48000 | wav | native | native | native | native | native | native | no | no | ? | prompt | no | no | no | not implemented here | not implemented here | ? | MIT | yes | tasks=code; inputs=code+documented; content=code+documented; output=code+documented; controls=code+documented; limits=code+documented; runtime=code+measured+documented; licence=documented |
 | ACE-Step/acestep-v15-xl-sft-diffusers | local | text_to_music | native | yes | ? | en,zh,ja,ko,fr,de,es,it,pt,ru | 600 | exact | 48000 | wav | native | native | native | native | native | native | no | no | ? | prompt | no | no | no | not implemented here | not implemented here | ? | MIT | yes | tasks=code; inputs=code+documented; content=code+documented; output=code+documented; controls=code+documented; limits=code+documented; runtime=code+measured+documented; licence=documented |
 | facebook/musicgen-small | local | text_to_music | no | no | yes | no | 30 | exact | 32000 | wav | native | no | native | no | no | no | no | no | no | inherent | no | no | no | no | not implemented here | ? | CC-BY-NC-4.0 | no | tasks=code; inputs=code+documented; content=documented; output=code+documented; controls=code; limits=code+documented; runtime=code+documented; licence=documented |
-| MiniMaxAI/MiniMax-Music3 | local | text_to_music | native (median recall 77%, n=14) | yes | yes | en,zh,es,fr,ja | 360 | exact | 44100 | wav | native | native | native | prompt (12% of 25) | prompt (68% of 25) | prompt | prompt | no | native | native | native | post | no | no | no | 17.5-51 | MiniMax-Music3 Community License | conditional | tasks=code; inputs=code+measured; content=code+documented; output=code; controls=code+measured; limits=code+measured; runtime=code+measured; licence=documented |
+| MiniMaxAI/MiniMax-Music3 | local | text_to_music | native (median recall 55%, n=28) | yes | yes | en,zh,es,fr,ja | 360 | exact | 44100 | wav | native | native | native | prompt (10% of 20) | prompt (75% of 8) | prompt | prompt | no | native | native (50% of 14) | native | post | no | no | no | 17.5-51 | MiniMax-Music3 Community License | conditional | tasks=code; inputs=code+measured; content=code+documented; output=code; controls=code+measured; limits=code+measured; runtime=code+measured; licence=documented |
 | stabilityai/stable-audio-3-medium | local | text_to_audio,text_to_music | no | no | yes | no | 380 | exact | 44100 | wav | native | native | native | not implemented here | no | no | no | no | no | no | no | no | no | no | not implemented here | 5.07-6.52 | Stability AI Community License | conditional | tasks=code; inputs=code+documented; content=documented; output=code+documented; controls=code+documented; limits=code; runtime=code+documented; licence=documented |
 | stabilityai/stable-audio-3-small-music | local | text_to_audio,text_to_music | no | no | yes | no | 120 | exact | 44100 | wav | native | native | native | not implemented here | no | no | no | no | no | no | no | no | no | no | not implemented here | 1.69-2.4 | Stability AI Community License | conditional | tasks=code; inputs=code+documented; content=documented; output=code+documented; controls=code+documented; limits=code; runtime=code+documented; licence=documented |
 | stabilityai/stable-audio-3-small-sfx | local | text_to_audio | no | no | no | no | 120 | exact | 44100 | wav | native | native | native | no | no | no | no | no | no | no | no | no | no | no | not implemented here | 1.69-2.4 | Stability AI Community License | conditional | tasks=code; inputs=code+documented; content=documented; output=code+documented; controls=code+documented; limits=code; runtime=code+documented; licence=documented |

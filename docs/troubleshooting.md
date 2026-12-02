@@ -103,11 +103,14 @@ CLI, a checkpoint alias such as `--backend stable-audio-3-medium` together with 
 ## The hosted ACE Music endpoint is retired
 
 ```text
-ERROR: The ACE Music endpoint at https://api.acemusic.ai has retired this API (https://api.acemusic.ai/v1/chat/completions answered that it is retired). This backend speaks the ACE-Step chat-completions protocol (/v1/chat/completions, /v1/models) served by self-hosted ACE-Step API servers; the hosted ACE Music service's task API (/v1/tasks) is not implemented in this version. Set base_url to an ACE-Step API server, or use another engine.
+ERROR: The hosted ACE Music API (https://api.acemusic.ai) is retired (HTTP 410): pass --acemusic-base-url with the URL of a self-hosted ACE-Step API server. (see: abstractmusic t2m --help)
 ```
 
-The hosted service at `https://api.acemusic.ai` has retired this API. Point the backend at a
-self-hosted ACE-Step API server, or use another engine:
+The hosted service at `https://api.acemusic.ai` has retired the API the `acemusic` backend speaks
+(the ACE-Step chat-completions protocol); its task API is not implemented here. `--backend
+acemusic` without `--acemusic-base-url`, or with the hosted URL, is refused before any request is
+sent (exit status 2). Point the backend at a self-hosted ACE-Step API server, or use another
+engine:
 
 ```bash
 export ACEMUSIC_API_KEY=...   # the key of your ACE-Step API server
@@ -115,6 +118,8 @@ abstractmusic --backend acemusic --acemusic-base-url http://127.0.0.1:8001 t2m "
 ```
 
 In Python, `AceMusicBackendConfig(base_url=...)`; through AbstractCore, `music_acemusic_base_url`.
+A Python call that targets the hosted URL, or a server that answers that the API is retired, raises
+`AceMusicEndpointRetiredError`.
 `ERROR: Missing ACE Music API key. Set ACEMUSIC_API_KEY to a key for the ACE-Step API server at ...`
 means the key is not set. `ERROR: ACE Music API request failed: ...` means the server did not answer:
 check connectivity and the base URL.
@@ -322,8 +327,8 @@ The CLI reports an out-of-memory failure as one `ERROR:` line that names the nex
 `memory_mode=` shows which mode ran; `auto` stages below 48 GiB of memory, or on a CUDA device
 reporting less than 30 GiB): the two stages load in turn, which lowered the peak from 29.0 GB to
 17.5 GB for a 20 s song with MLX on an Apple M5 Max. With MLX you can also load the language model
-with 8-bit weights (`MiniMaxMusic3BackendConfig(lm_bits=8)`; plugin: `music_lm_bits=8`). The CPU
-path runs in float32 and needs about 51 GB of RAM. Close other GPU-heavy processes: memory is shared
+with 8-bit weights (`--lm-bits 8`; Python `MiniMaxMusic3BackendConfig(lm_bits=8)`; plugin
+`music_lm_bits=8`). The CPU path runs in float32 and needs about 51 GB of RAM. Close other GPU-heavy processes: memory is shared
 on Apple silicon.
 
 ### "Could not start the MiniMax-Music3 runtime"
@@ -353,8 +358,10 @@ instead), a `--format` other than `wav`, an unrecognised `--keyscale`, `--timesi
 `--vocal-language` (use an ISO 639-1 code such as `fr`, optionally with a region such as `fr-FR`,
 or an English language name), a `--bpm` that is not a whole number from 20 to 300, an empty
 `--lyrics-file`, `--lyrics auto` with a non-English `--vocal-language` (the built-in lyric
-templates are English only: write the lyrics or use a text planner), or a setting the model does
-not have. The message lists the accepted values. These checks run before any weights load.
+templates are English only: write the lyrics or use a text planner), `--instrumental` together with
+lyrics (pass one of the two), a negative `--seed` (omit it for a random seed), `--negative-style`
+(the model takes no composition plan), or a setting or request key the model does not have. The
+message lists the accepted values. These checks run before any weights load.
 
 ### "ERROR: <Type>: ... (rerun with --verbose for the traceback)"
 
@@ -405,29 +412,31 @@ audio was saved, the CLI prints a warning and exits 0: the WAV is complete.
 
 Put every section tag on its own line (`[verse]`, `[chorus]`, ...); check the text sent with
 `--print-plan` (the metadata's `lyrics_sent` shows the lyrics as sent, including any structure
-fill). Write the description as a structured caption (`Global Metadata`, `Vocal Details`,
-`Arrangement`; see [Writing the description and the lyrics](minimax-music3.md#writing-the-description-and-the-lyrics)):
-in the measurements, lyrics under a structured caption were sung with a median of 97% of the words
-recognised, against 55% under a one-line description. Lyrics much shorter than the duration are
-sung early, and the rest of the song is instrumental. Adherence varies with the seed: try a few.
-Read the
+fill). How much of the lyrics is sung varies with the seed: on 28 measured 30 s clips with a
+one-line caption, the median share of the requested words recognized by speech recognition (a
+lower bound) was 0.55, from 0.00 to 1.00. When the words matter, generate several seeds and keep
+the best take. Lyrics much shorter than the duration are sung early, and the rest of the song is
+instrumental. See
+[How closely requests are followed](minimax-music3.md#how-closely-requests-are-followed). Read the
 `NOTE:` lines printed before generation:
 
 - "the prompt asks for a voice but no lyrics were given": without lyrics the request is
   instrumental; pass `--lyrics`, `--lyrics-file` or `--auto-lyrics`.
 - "the lyrics contain no words to sing": the lyrics hold only tags or cues in parentheses.
-- "both lyrics and instrumental": `--instrumental` wins; drop it to sing the lyrics.
+- `--instrumental` together with lyrics is an error, not a note: drop `--instrumental` to sing the
+  lyrics.
 - If the description says "instrumental" while you pass lyrics, the lyrics are still sung
   (warning `prompt_mentions_instrumental_explicit_lyrics_kept`).
 
 ### The tempo or key is not what I asked for
 
-`--bpm` is written into the caption, but the model does not follow tempo requests (within 10% of
-the request on 5 of 20 measured clips; `--guidance-scale 2.5` did not fix it). Generate several
+`--bpm` is written into the caption, but the model does not follow tempo requests: the tempo was
+within 5% of the request on 2 of 20 measured clips and within 10% on 5 of 20. Generate several
 seeds on short clips, measure or listen, and render the closest at full length: a longer request
-with the same seed starts with the same music. `--keyscale` is followed in most cases (6 of 8
-measured clips); a key written only as words in a one-sentence description was not (0 of 6). If a
-take is off, try another seed. See
+with the same seed starts with the same music. `--keyscale` gave the exact key on 6 of 8 measured
+clips and a related key on the other 2. A key written only as words in a short caption was exact on
+0 of 6 clips, and on 3 of 6 when written in a structured caption: pass `--keyscale`. If a take is
+off, try another seed. See
 [How closely requests are followed](minimax-music3.md#how-closely-requests-are-followed).
 
 ### A NOTE says the prompt and an option disagree
@@ -439,8 +448,9 @@ option's value is added, so the model receives both. Remove one of them for a cl
 ### An instrumental piece contains vocal sounds
 
 Say in the description that the piece is instrumental (for example "instrumental, no vocals", or a
-`Vocal Details` section that says there are no vocals). The model can still add vocal sounds: on
-14 measured instrumental clips, 7 had none and 3 had 4 s or more. Try another seed.
+`Vocal Details` section that says there are no vocals). The model can still add vocal sounds: of
+14 measured instrumental clips, 7 had no recognizable singing and 3 had 4 s or more. Try another
+seed.
 
 ### "non-finite audio" or a numerical error
 
@@ -449,7 +459,8 @@ No audio is written for such a run. Retry with `--dtype float32`, or on another 
 
 ### Generation is very slow
 
-Check the run line: `device=cpu` means the torch runtime fell back to the processor (about 32
+Check the run line: `device=cpu` means the torch runtime ran on the processor because `--device
+auto` found no GPU it can use (about 32
 minutes for a 30 s song, extrapolated from a measured 8 s run on an Apple M5 Max). On Apple
 silicon, install `abstractmusic[minimax-music3-mlx]` or pass `--device mps`. On NVIDIA, check that
 your PyTorch build sees CUDA (`python -c "import torch; print(torch.cuda.is_available())"`); the

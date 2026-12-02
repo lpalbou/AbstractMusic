@@ -25,6 +25,10 @@ python -m twine check dist/*
 mkdocs build --strict
 ```
 
+The unit tests include the checks on the capability records (`tests/test_capabilities_schema.py`,
+`tests/test_capabilities.py`): every block is complete and consistent, and no shipped file cites a
+scratch path. `mkdocs build --strict` fails on a broken link or anchor in `docs/`.
+
 When workflow files change, also run a workflow syntax checker such as `actionlint` if available.
 
 The release order matters for the AbstractFramework install profiles: publish AbstractMusic before
@@ -58,7 +62,10 @@ capability block's evidence (`measured`, with what it was measured on) in the sa
 
 Update these in the release change itself:
 
-- `CHANGELOG.md`: a dated `## [<version>] - <YYYY-MM-DD>` section; fold `Unreleased` into it.
+- `CHANGELOG.md`: a dated `## [<version>] - <YYYY-MM-DD>` section; fold `Unreleased` into it. When a
+  call that used to succeed now raises or behaves differently, add a `Migrating from <previous
+  version>` subsection that lists each such call with what to pass instead. The README links to the
+  section's anchor (for 0.2.0: `CHANGELOG.md#020---2026-12-02`); update that link.
 - `docs/README.md` and `mkdocs.yml` `nav`: list every page added or renamed.
 - `llms.txt` and `llms-full.txt`: there is no generator for them. Edit both by hand from the
   updated docs: `llms.txt` is the curated link index, `llms-full.txt` the aggregated summary of each
@@ -68,6 +75,9 @@ Update these in the release change itself:
 - `docs/capabilities.md`: the capability matrix between the `<!-- capability-matrix:begin -->` and
   `<!-- capability-matrix:end -->` markers must equal `abstractmusic models --markdown`; regenerate
   it whenever the registry changes.
+- Measured figures: a figure stated in the docs (adherence, memory, timings) must equal the one in
+  the model's capability record, with the same sample size and conditions. State what was not
+  measured as not measured; state no result for it.
 
 ## Rehearsal
 

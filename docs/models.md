@@ -54,8 +54,8 @@ keeps `license`, `license_url`, `license_conditions` and `commercial_allowed` (t
   checkpoint that does not match the model is an error. Text-to-music only here; LoRA, inpainting,
   continuation and audio-to-audio are not implemented.
 - `stabilityai/stable-audio-3-small-sfx` (engine `stable-audio-3`, local, gated): sound effects
-  (`text_to_audio`, its only task), up to 120 s, 5 s when no length is requested through Python or
-  AbstractCore. Model-card settings: 8 steps, `cfg_scale` 1.0, `pingpong` sampler, no negative
+  (`text_to_audio`, its only task), up to 120 s, 5 s when no length is requested (on the CLI, in
+  Python and through AbstractCore). Model-card settings: 8 steps, `cfg_scale` 1.0, `pingpong` sampler, no negative
   prompt.
 - `stabilityai/stable-audio-3-medium` (engine `stable-audio-3`, local, gated): up to 380 s,
   heavier and GPU-oriented; not recommended.

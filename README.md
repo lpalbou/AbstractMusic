@@ -116,8 +116,11 @@ abstractmusic --backend acestep repl
 - `--lyrics` reads the two characters `\n` as a line break; `--lyrics-file PATH` reads a UTF-8 file.
 - `--out` defaults to `out.<format>`, and the format defaults to the model's own (WAV for the local
   models, MP3 for ElevenLabs). A format the model does not write is an error.
-- `--duration` defaults to 10 s, and to 30 s for `minimax-music3`. Local models return exactly the
-  requested length; a duration outside a model's limits is an error (Stable Audio Open Small makes
+- `--duration` defaults to the model's own default length: 10 s for ACE-Step and MusicGen, 30 s
+  for MiniMax-Music3 and the Stable Audio 3 music checkpoints, 5 s for
+  `stabilityai/stable-audio-3-small-sfx`, 11 s for Stable Audio Open Small, and 10 s where the
+  registry states none (ElevenLabs, an ACE-Step API server, an unlisted Diffusers checkpoint).
+  Local models return exactly the requested length; a duration outside a model's limits is an error (Stable Audio Open Small makes
   at most 11 s, ACE-Step 10 to 600 s, ElevenLabs 3 to 600 s).
 - An option the selected engine does not read (for example `--runtime` with `acestep`) is an error,
   and so is a request field the model cannot honour (lyrics to a model that does not sing, `--bpm`
@@ -223,8 +226,9 @@ local backend ranks above the remote ones), so it never leaves the machine. See 
   strict loading, refusals) is covered by tests with stand-in pipelines and real checkpoint headers,
   not by new real generations. MiniMax-Music3 was run on Apple silicon (see its page); NVIDIA CUDA,
   Linux and Windows runs of it have not been made.
-- Weights come from the default Hugging Face cache. Local backends download missing weights unless
-  you pass `--no-download`; `minimax-music3` downloads only with `--download`. On the CLI,
+- Weights come from the default Hugging Face cache. Local backends download missing weights;
+  `acestep` does not when you pass `--no-download`, and `minimax-music3` downloads only with
+  `--download` (the other engines refuse these two options). On the CLI,
   `--model-id` must be a Hugging Face repo id.
 - On Apple silicon, `--device auto` uses MPS where the backend supports it; a failure on MPS is an
   error. `--allow-cpu-retry` (ACE-Step, Stable Audio, Diffusers) opts into one CPU retry, recorded in

@@ -1,36 +1,39 @@
 # AbstractMusic
 
-> Model-agnostic remote and local music and audio generation for the Abstract ecosystem: one CLI (`abstractmusic`) and one Python facade (`MusicManager`) over remote backends (ACE Music, ElevenLabs Music) and local Hugging Face backends (ACE-Step, Stable Audio 3, Stable Audio Open Small, MusicGen, and MiniMax-Music3 for songs with sung vocals).
+> Model-agnostic remote and local music and audio generation for the Abstract ecosystem: one CLI (`abstractmusic`) and one Python facade (`MusicManager`) over remote backends (ElevenLabs Music, self-hosted ACE-Step API servers) and local Hugging Face backends (ACE-Step, MiniMax-Music3 for songs with sung vocals, Stable Audio 3, Stable Audio Open Small, MusicGen, generic Diffusers), with one typed capability record per model that decides every request.
 
-Use this index to find the canonical docs for installing AbstractMusic, choosing a backend,
-generating music, songs with lyrics, instrumentals and sound effects from the CLI or Python,
-integrating with AbstractCore, and releasing the package. The linked files are the source of
-truth; `llms-full.txt` aggregates them in one file.
+Use this index to find the canonical docs for installing AbstractMusic, choosing a model from its
+capabilities, generating music, songs with lyrics, instrumentals and sound effects from the CLI or
+Python, integrating with AbstractCore, and releasing the package. Three rules hold in 0.2.0: what
+you name is what runs or the call fails (no default engine, no silent fallback); environment
+variables carry credentials only; one capability record per model decides every request. The
+linked files are the source of truth; `llms-full.txt` aggregates them in one file.
 
 ## Core Docs
 
-- [README.md](README.md): project overview, install profiles and extras, quick starts (remote, local, MiniMax-Music3 songs, AbstractCore), CLI examples and the run summary line, text planning boundary, licensing notes, and Apple MLX/MPS notes.
+- [README.md](README.md): project overview, the three behaviour rules, install extras, choosing a model (`abstractmusic models`), CLI and Python quick starts, the run summary line, MiniMax-Music3 songs, AbstractCore integration, limits of this release, and licensing notes.
 - [docs/README.md](docs/README.md): documentation index for users, contributors, and tools.
-- [docs/getting-started.md](docs/getting-started.md): install commands, first generations, a first song with vocals, CLI and REPL usage, download defaults, and real-model smoke tests.
-- [docs/repl.md](docs/repl.md): REPL guide: engines vs models, discovery commands, switching rules, downloads toggle, MiniMax-Music3 commands (`/runtime`, `/memory-mode`, `/early-end`, `/lyrics-file`), duration defaults, and duration limits.
-- [docs/architecture.md](docs/architecture.md): component, runtimes-layer, and discovery diagrams; provider, text planning, discovery, and dependency boundaries; precision policy.
-- [docs/api.md](docs/api.md): `MusicManager`, `instrumental=True`, text planner injection, request fields, model registry and licence fields, `MiniMaxMusic3BackendConfig` and request mapping, AbstractCore plugin keys, CLI output (duration line, notes, run line, `--metadata-out`, exit statuses) and error contract (`MusicRequestError`), built-in backend kinds.
-- [docs/models.md](docs/models.md): reviewed model catalog, validation status, licence notes, and precision rules.
-- [docs/faq.md](docs/faq.md): recurring questions: defaults, which backend sings, why generation takes minutes, MiniMax-Music3 licence and song length, prompt rewriting, 8-bit models.
-- [docs/troubleshooting.md](docs/troubleshooting.md): symptoms and fixes: API keys, provider availability, Hugging Face downloads, MPS, noise output, repetition, Stable Audio gating, MiniMax-Music3 (weights, runtimes, memory, refused requests, length, lyrics, instrumentals, numerical errors, speed), and release failures.
-- [docs/release.md](docs/release.md): version source, local preflight, documentation files to update, release rehearsal, PyPI publishing, and GitHub Pages setup.
+- [docs/getting-started.md](docs/getting-started.md): install commands, credentials, choosing an engine and a model, first generations from the CLI and Python, what the CLI does with a command (format, duration, task, planner, lyrics, downloads), a first song with vocals, and the REPL.
+- [docs/capabilities.md](docs/capabilities.md): the capability object (`MusicModelCapabilities`: tasks, inputs, content, output, controls, limits, runtime, licence, evidence), the cell and its `support` values, querying from the command line (`abstractmusic models` and its filters) and from Python (`find_models`, `decide_request`), evidence labels, the block through AbstractCore, and the generated capability matrix.
+- [docs/repl.md](docs/repl.md): REPL guide: starting with an engine, engines vs models, discovery commands, switching rules, refused requests, downloads toggle, MiniMax-Music3 commands (`/runtime`, `/memory-mode`, `/early-end`, `/lyrics-file`), duration defaults, and duration limits.
+- [docs/architecture.md](docs/architecture.md): components, the capability layer, the request lifecycle, the runtimes layer, discovery; provider, text planning, configuration, discovery, and dependency boundaries; precision and device policy.
+- [docs/api.md](docs/api.md): `MusicManager` and the steps of a request, request fields, the model registry, text planner injection, styles and composition plans, the AbstractCore plugin (priorities, config keys, discovery statuses, `GeneratedAudioBytes`), audio quality analysis, `MiniMaxMusic3BackendConfig`, CLI output (run line, `--metadata-out`, exit statuses) and the error contract (`MusicRequestError`), built-in backend kinds.
+- [docs/models.md](docs/models.md): each model in prose (runnable models and catalogue entries this package cannot run), licence fields, and precision rules.
+- [docs/faq.md](docs/faq.md): recurring questions: why there is no default engine, why a command that used to run now fails, environment variables, which backend sings, why generation takes minutes, MiniMax-Music3 licence, song length, tempo and key, the retired hosted ACE Music API, provider availability, prompt rewriting, 8-bit models.
+- [docs/troubleshooting.md](docs/troubleshooting.md): refusals and errors with their fixes: no engine selected, an option of another engine, a field the model cannot honour, formats, durations, over-long text, the retired ACE Music endpoint, ignored environment variables, ElevenLabs refusals, provider availability, MPS failures, noise output, Stable Audio gating, MiniMax-Music3 (weights, runtimes, memory, refused requests, length, lyrics, tempo and key, instrumentals, numerical errors, speed), and release failures.
+- [docs/release.md](docs/release.md): version source, local preflight, real-model checks, documentation files to update, release rehearsal, PyPI publishing, and GitHub Pages setup.
 
 ## Topic Deep Dives
 
-- [docs/minimax-music3.md](docs/minimax-music3.md): MiniMax-Music3 songs with sung vocals or instrumentals up to 360 s: install, opt-in weight download, first song (CLI and Python), writing descriptions and lyrics (what each option writes into the caption), instrumental pieces, duration and `--allow-early-end`, short lyrics and the end of the song (structure fill, silence after the end, fade at the cut), notes before generation (`MiniMaxMusic3Warning`), seeds, settings, runtimes and devices with validation status, memory modes, measured performance on Apple M5 Max, listening-check results, metadata, limits, and licence conditions.
+- [docs/minimax-music3.md](docs/minimax-music3.md): MiniMax-Music3 songs with sung vocals or instrumentals up to 360 s: install, opt-in weight download, first song (CLI and Python), writing descriptions and lyrics (what each option writes into the caption), instrumental pieces, duration and `--allow-early-end`, short lyrics and the end of the song (structure fill, silence after the end, fade at the cut), seeds, settings, runtimes and devices with what was run, memory modes, measured performance on Apple M5 Max, how closely requests are followed (what was measured and what was not), metadata, notes before generation (`MiniMaxMusic3Warning`), limits, and licence conditions.
 
 ## Agent Skill
 
-- [skills/abstractmusic/SKILL.md](skills/abstractmusic/SKILL.md): agent skill that teaches agents to choose a backend, install it, and generate music, songs and sound effects with AbstractMusic.
+- [skills/abstractmusic/SKILL.md](skills/abstractmusic/SKILL.md): agent skill that teaches agents to choose a model from its capabilities, name an engine, install it, and generate music, songs and sound effects with AbstractMusic.
 
 ## Project Process
 
-- [CHANGELOG.md](CHANGELOG.md): user-visible release history.
+- [CHANGELOG.md](CHANGELOG.md): user-visible release history; the 0.2.0 section lists every call that now raises or behaves differently, with what to pass instead.
 - [CONTRIBUTING.md](CONTRIBUTING.md): local development setup, test commands, backend contribution rules, and backlog process.
 - [SECURITY.md](SECURITY.md): vulnerability reporting policy.
 - [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md): contributor behavior expectations.

@@ -12,7 +12,10 @@ abstractmusic --engine minimax-music3 cli --duration 30 --out-dir renders
 abstractmusic repl --model-id stabilityai/stable-audio-3-small-sfx --out-dir sfx
 ```
 
-Without an engine, the REPL exits with status 2 and lists the engines usable on this machine. See
+Without an engine, the REPL exits with status 2 and lists the engines and which of them are usable
+on this machine. Settings are startup flags or REPL commands; environment variables carry
+credentials only (`ELEVENLABS_API_KEY`, `ACEMUSIC_API_KEY`, the Hugging Face token). The `acemusic`
+engine needs `--acemusic-base-url` of a self-hosted ACE-Step API server. See
 [Getting started](getting-started.md) for the engines and [Capabilities](capabilities.md) for what
 each model can do.
 
@@ -73,7 +76,8 @@ Use `/model <id>` when you know which model you want. It will:
 
 - set the model id
 - auto-switch the engine if the model is known
-- auto-clamp `/duration` if the model has a max duration (ex: Stable Audio Open Small)
+- lower `/duration` to the model's maximum when the current value exceeds it (for example Stable
+  Audio Open Small, 11 s), and say so
 
 Use `/engine <name>` when you want to force a backend implementation. If the current explicit model
 belongs to a different engine, the REPL clears it back to that engine’s default to avoid accidental
@@ -82,14 +86,16 @@ mismatches.
 ## Requests the model cannot honour
 
 The REPL applies the same capability rules as `t2m`. A `/run` whose request the model cannot honour
-(lyrics to a model that does not sing, a duration beyond its maximum, a format it does not write)
-prints one `ERROR:` line with the reason and the REPL stays open: change the setting (for example
-`/lyrics clear`) and `/run` again.
+(lyrics to a model that does not sing, `/instrumental on` together with lyrics, a duration outside
+its limits, a format it does not write, a tempo or key on a model without that control) prints one
+`ERROR:` line with the reason and the REPL stays open: change the setting (for example
+`/lyrics clear`) and `/run` again. Nothing is dropped or replaced to make a request pass.
 
 ## Downloads / offline mode
 
-Local engines load Hugging Face weights and download missing ones by default (`--no-download` at
-startup requires the cache). Within a REPL session, use:
+Local engines load Hugging Face weights and download missing ones by default. At startup,
+`--no-download` (read by `acestep` and `minimax-music3`) requires the cache. Within a REPL session,
+use:
 
 ```text
 /download off
@@ -147,12 +153,14 @@ runtime, device, dtype, audio length, wall time, seed, stage timings).
 - `minimax-music3` supports up to 360s; the result is as long as the duration unless `/early-end on`
   lets the model end the song itself.
 
-Without `/duration` (or `--duration` at startup), the REPL uses the engine default: 30 s for
-`minimax-music3`, 10 s for the other engines.
-`/duration default` returns to it, and `/status` and `/params` mark it "(engine default)".
+Without `/duration` (or `--duration` at startup), the REPL uses the model's own default length:
+30 s for `minimax-music3` and the Stable Audio 3 music checkpoints, 5 s for
+`stabilityai/stable-audio-3-small-sfx`, 11 s for Stable Audio Open Small, 10 s for the other
+engines. `/duration default` returns to it, and `/status` and `/params` mark it "(engine default)".
 
-If you request too long a duration for a model, `/model` may auto-adjust the current `/duration`
-down to the model maximum.
+When you switch models with `/model` and the current `/duration` exceeds the new model's maximum,
+the REPL lowers it to that maximum and prints the new value. A duration outside a model's limits
+at `/run` is an error.
 
 ## Common commands
 
@@ -178,6 +186,11 @@ down to the model maximum.
 /silence-after-end <on|off>
 /fade-out <seconds|default>
 /download <on|off>
+/bpm, /keyscale, /timesignature, /vocal-language <value>
+/instrumental, /auto-lyrics, /enhance-prompt, /structure-prompt, /print-plan <on|off>
+/text-planner <deterministic|auto|off>
+/guidance <value>
+/out-dir <directory>
 /engine <name>
 /model <id|default|clear>
 /models
