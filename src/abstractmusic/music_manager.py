@@ -13,9 +13,21 @@ from typing import Any, Dict, Optional, Union
 from .artifacts import MediaStore
 from .errors import BackendNotConfiguredError, CapabilityNotSupportedError
 from .model_capabilities import MusicModelCapabilitiesRegistry
-from .prompt_planner import MusicPlanningRequest, create_music_prompt_plan, compile_music_prompt_plan, is_auto_lyrics_value
+from .capabilities import decide_request, request_features
+from .prompt_planner import (
+    MusicPlanningRequest,
+    MusicRequestError,
+    MusicRequestWarning,
+    compile_music_prompt_plan,
+    create_music_prompt_plan,
+    emit_request_warning,
+    is_auto_lyrics_value,
+)
 from .types import AudioGenerationRequest, GeneratedAsset
 from .backends.base_backend import MusicBackend
+
+
+_UNSET = object()
 
 
 @dataclass
@@ -52,20 +64,71 @@ class MusicManager:
         )
 
     def _require_model_support(self, task: str) -> None:
-        if not self.model_id:
-            return
+        if not self.model_id or task == "lyrics_to_music":
+            return  # (lyrics_to_music is decided by resolve_task from the block)
         reg = self.registry or MusicModelCapabilitiesRegistry()
         self.registry = reg
         reg.require_support(str(self.model_id), str(task))
 
-    def _require_backend_support(self, backend: MusicBackend, request: AudioGenerationRequest, task: str) -> None:
-        try:
-            caps = backend.get_capabilities()
-        except Exception:
-            caps = None
-        if caps is None:
+    def _model_capabilities(self, caps: Any) -> Any:
+        """The typed block of the model the backend runs; for a backend that reports none,
+        the registry block of the manager's own `model_id` (the model the caller named)."""
+
+        block = getattr(caps, "model_capabilities", None) if caps is not None else None
+        if block is None and self.model_id:
+            reg = self.registry or MusicModelCapabilitiesRegistry()
+            self.registry = reg
+            block = reg.get(str(self.model_id)).capabilities
+        return block
+
+    def _require_named_model(self, caps: Any) -> None:
+        """B11: the manager's `model_id` names the model the caller wants; a backend that
+        runs another one is an error, never a silent substitution."""
+
+        if not self.model_id or caps is None:
             return
-        if caps.supported_tasks is not None and str(task) not in {str(t) for t in caps.supported_tasks}:
+        running = getattr(caps, "model_id", None)
+        if not running or str(running) == str(self.model_id):
+            return
+        # A registry id and the backend's own short name for the same model (ElevenLabs:
+        # "elevenlabs/music_v1" and "music_v1") agree when they resolve to the same record.
+        reg = self.registry or MusicModelCapabilitiesRegistry()
+        self.registry = reg
+        try:
+            named_block = reg.get(str(self.model_id)).capabilities
+        except Exception:
+            named_block = None
+        backend_block = getattr(caps, "model_capabilities", None)
+        if named_block is not None and backend_block is not None and named_block == backend_block:
+            from .model_capabilities import default_registry
+
+            if default_registry().get(str(self.model_id)).capabilities is backend_block:
+                return
+        raise MusicRequestError(
+            f"MusicManager(model_id={self.model_id!r}) names a model this backend does not run: "
+            f"{getattr(self.backend, 'backend_id', type(self.backend).__name__)} runs {running!r}. "
+            "Build the backend for that model, or drop model_id."
+        )
+
+    def _require_backend_support(
+        self,
+        backend: MusicBackend,
+        request: AudioGenerationRequest,
+        task: str,
+        *,
+        planned: bool = False,
+        caps: Any = _UNSET,
+    ) -> None:
+        if caps is _UNSET:
+            caps = _backend_capabilities(backend)
+        block = self._model_capabilities(caps)
+        if block is not None or caps is None:
+            return  # a model block: `decide_request` decided in generate_audio
+        if (
+            block is None
+            and caps.supported_tasks is not None
+            and str(task) not in {str(t) for t in caps.supported_tasks}
+        ):
             raise CapabilityNotSupportedError(f"Backend does not support task {task!r}.")
         if request.lyrics and caps.supports_lyrics is False:
             raise CapabilityNotSupportedError("Backend does not support lyrics.")
@@ -102,7 +165,10 @@ class MusicManager:
 
     def generate_audio(self, prompt: str, **kwargs: Any) -> Union[GeneratedAsset, Dict[str, Any]]:
         backend = self._require_backend()
-        task = "text_to_music"
+        caps = _backend_capabilities(backend)
+        self._require_named_model(caps)
+        block = self._model_capabilities(caps)
+        task, task_source = resolve_task(kwargs.pop("task", None), block, caps)
         request_metadata = kwargs.pop("metadata", None)
         extra_request_metadata = kwargs.pop("request_metadata", None)
         if request_metadata is None:
@@ -111,19 +177,13 @@ class MusicManager:
             request_metadata = {**request_metadata, **extra_request_metadata}
 
         planning_value = kwargs.pop("planning", kwargs.pop("plan_text", False))
-        planning_enabled = bool(planning_value) and str(planning_value).strip().lower() not in {
-            "0",
-            "false",
-            "no",
-            "none",
-            "off",
-        }
+        planning_enabled = parse_request_flag("planning", planning_value, default=False)
         text_planner = kwargs.pop("text_planner", None)
         text_planner_mode = str(kwargs.pop("text_planner_mode", self.text_planner_mode) or self.text_planner_mode)
-        instrumental = bool(kwargs.pop("instrumental", False))
-        enhance_prompt = bool(kwargs.pop("enhance_prompt", False))
-        structure_prompt = bool(kwargs.pop("structure_prompt", True))
-        auto_lyrics = bool(kwargs.pop("auto_lyrics", False))
+        instrumental = parse_request_flag("instrumental", kwargs.pop("instrumental", False), default=False)
+        enhance_prompt = parse_request_flag("enhance_prompt", kwargs.pop("enhance_prompt", False), default=False)
+        structure_prompt = parse_request_flag("structure_prompt", kwargs.pop("structure_prompt", True), default=True)
+        auto_lyrics = parse_request_flag("auto_lyrics", kwargs.pop("auto_lyrics", False), default=False)
 
         lyrics = kwargs.pop("lyrics", None)
         vocal_language = kwargs.pop("vocal_language", None)
@@ -132,19 +192,53 @@ class MusicManager:
         num_inference_steps = kwargs.pop("num_inference_steps", None)
         guidance_scale = kwargs.pop("guidance_scale", None)
         seed = kwargs.pop("seed", None)
-        output_format = str(kwargs.pop("format", "wav") or "wav")
+        # (e) No format named: the model's own first format (ElevenLabs returns MP3, never WAV).
+        output_format: Optional[str] = str(kwargs.pop("format", None) or "").strip().lower() or None
+        format_source: Optional[str] = "request"
+        if not output_format:
+            output_format = default_output_format(caps, block)
+            # None: the backend's own default, which it records (format_source "backend_default").
+            format_source = "model_default" if output_format else None
         sample_rate = kwargs.pop("sample_rate", None)
         composition_plan = kwargs.pop("composition_plan", None)
 
+        model_name = (getattr(caps, "model_id", None) if caps is not None else None) or self.model_id
+        if block is not None:
+            # One decision, shared with find_models: on what the CALLER asked, before any
+            # planning folds it away (lyrics a model does not sing, negative styles ...).
+            caller = AudioGenerationRequest(
+                prompt=str(prompt or ""),
+                lyrics=lyrics,
+                vocal_language=vocal_language,
+                negative_prompt=negative_prompt,
+                duration_s=duration_s,
+                num_inference_steps=num_inference_steps,
+                guidance_scale=guidance_scale,
+                seed=seed,
+                format=output_format,
+                sample_rate=sample_rate,
+                composition_plan=composition_plan,
+                extra=dict(kwargs),
+            )
+            features = request_features(caller)
+            features.update(task=task, instrumental=instrumental, auto_lyrics=auto_lyrics)
+            decision = decide_request(
+                block,
+                features,
+                planned=planning_enabled or auto_lyrics or is_auto_lyrics_value(lyrics),
+                own_notes=tuple(getattr(caps, "own_request_notes", ()) or ()),
+                model_id=model_name,
+            )
+            if decision.refused:
+                raise MusicRequestError(decision.refusals[0])
+            for code, message in decision.notes:
+                emit_request_warning(MusicRequestWarning(message, code))
         if not planning_enabled and (auto_lyrics or is_auto_lyrics_value(lyrics)):
             # Generated lyrics are written by the planning step: asking for them runs it,
             # rather than sending the word "auto" to be sung or dropping the request.
             planning_enabled = True
+        not_sent: Dict[str, Any] = {}
         if planning_enabled:
-            try:
-                caps = backend.get_capabilities()
-            except Exception:
-                caps = None
             plan_request = MusicPlanningRequest(
                 prompt=str(prompt or ""),
                 lyrics=lyrics,
@@ -154,7 +248,7 @@ class MusicManager:
                 keyscale=kwargs.get("keyscale"),
                 timesignature=kwargs.get("timesignature"),
                 positive_styles=kwargs.get("positive_styles") or (),
-                negative_styles=kwargs.get("negative_styles") or (),
+                negative_styles=kwargs.pop("negative_styles", None) or (),
                 instrumental=instrumental,
                 enhance_prompt=enhance_prompt,
                 structure_prompt=structure_prompt,
@@ -166,7 +260,10 @@ class MusicManager:
                 model_id=(getattr(caps, "model_id", None) or self.model_id) if caps is not None else self.model_id,
             )
             plan = self.plan_text(plan_request, text_planner=text_planner, mode=text_planner_mode)
-            native_lyrics_supported = not (caps is not None and caps.supports_lyrics is False)
+            if block is not None:
+                native_lyrics_supported = block.inputs.lyrics.supported is not False
+            else:
+                native_lyrics_supported = not (caps is not None and caps.supports_lyrics is False)
             compiled = compile_music_prompt_plan(
                 plan,
                 backend=str(getattr(backend, "backend_id", "")),
@@ -174,20 +271,28 @@ class MusicManager:
             )
             prompt = compiled.prompt
             lyrics = compiled.lyrics
-            if composition_plan is None:
+            # (a) The planner consumed the styles: they stay only for a model with a style input.
+            if block is not None and not block.controls.style_tags.supported:
+                kwargs.pop("positive_styles", None)
+            # The compiled plan's content is already in the prompt and lyrics; the plan itself
+            # goes only to a model that takes one (a caller's plan is checked below).
+            if composition_plan is None and (block is None or block.inputs.composition_plan.supported):
                 composition_plan = compiled.composition_plan
-            vocal_language = compiled.metadata.get("vocal_language")
-            for key in ("bpm", "keyscale", "timesignature"):
-                value = compiled.metadata.get(key)
-                if value is not None:
-                    kwargs[key] = value
+            explicit = {"vocal_language": vocal_language, **{k: kwargs.get(k) for k in ("bpm", "keyscale", "timesignature")}}
+            send, not_sent = route_planned_values(block, explicit, compiled.metadata)
+            vocal_language = send.pop("vocal_language", None)
+            kwargs.update({k: v for k, v in send.items() if v is not None})
+            plan_meta = {k: v for k, v in compiled.metadata.items() if k not in not_sent}
+            if not_sent:
+                plan_meta["planner_values_not_sent"] = dict(not_sent)
             if isinstance(request_metadata, dict):
-                request_metadata = {**compiled.metadata, **request_metadata}
+                request_metadata = {**plan_meta, **request_metadata}
             else:
-                request_metadata = dict(compiled.metadata)
+                request_metadata = plan_meta
 
-        if instrumental:
-            # Backends read the flag from `extra`; without this it only reached the planner.
+        if instrumental and not (block is not None and block.controls.instrumental_switch.support == "inherent"):
+            # Backends read the flag from `extra` (an "inherent" switch is satisfied by
+            # construction and is not sent).
             kwargs["instrumental"] = True
 
         req = AudioGenerationRequest(
@@ -205,13 +310,28 @@ class MusicManager:
             extra=dict(kwargs),
         )
         self._require_model_support(task)
-        self._require_backend_support(backend, req, task)
+        self._require_backend_support(backend, req, task, planned=planning_enabled, caps=caps)
         asset = backend.generate_audio(req)
+        backend_meta = dict(asset.metadata or {})
+        merged: Dict[str, Any] = {}
         if isinstance(request_metadata, dict) and request_metadata:
-            asset = replace(asset, metadata={**dict(asset.metadata or {}), **dict(request_metadata)})
-        return self._maybe_store(
-            asset, tags={"kind": "generated_media", "modality": "audio", "task": "text_to_music"}
-        )
+            # F13: what the backend reports about the run wins; request and planner values
+            # fill only the keys it did not set, and all of them stay under their own key.
+            merged.update(request_metadata)
+            merged["request_metadata"] = dict(request_metadata)
+        merged.update(backend_meta)
+        for key in not_sent:
+            if merged.get(key) == not_sent[key] and key not in backend_meta:
+                merged.pop(key, None)  # B1: a planned value that was not sent is not reported as sent
+        merged["capability_check"] = _capability_check_label(caps, block)
+        if output_format:
+            merged.setdefault("format", output_format)
+        if format_source:
+            merged["format_source"] = format_source
+        merged["task"] = task
+        merged["task_source"] = task_source
+        asset = replace(asset, metadata=merged)
+        return self._maybe_store(asset, tags={"kind": "generated_media", "modality": "audio", "task": task})
 
     def t2m(self, prompt: str, **kwargs: Any) -> bytes:
         """Convenience: generate audio bytes directly (library-mode)."""
@@ -220,3 +340,109 @@ class MusicManager:
             # In library-mode, store is usually None; if configured, return stored content is up to caller.
             raise TypeError("MusicManager.t2m returned an artifact ref dict; use generate_audio(...) to handle stores.")
         return bytes(out.data)
+
+
+# --------------------------------------------------------------------------- #
+# Uniform request checks against the typed capability block
+# --------------------------------------------------------------------------- #
+
+def _backend_capabilities(backend: Any) -> Any:
+    """The backend's capabilities. Every backend this package ships has
+    `get_capabilities()`; a third-party backend may lack it (the MusicBackend protocol's
+    default is None), and the result metadata then says no capability check was possible.
+    When the method exists it must work: a failure is raised, never read as "no limits"."""
+
+    getter = getattr(backend, "get_capabilities", None)
+    if not callable(getter):
+        if type(backend).__module__.startswith("abstractmusic."):
+            raise TypeError(f"{type(backend).__name__} must implement get_capabilities() (every shipped backend does).")
+        return None
+    return getter()
+
+
+#: Planned value -> (the block feature that must take it, its group).
+_PLANNED_VALUES = (
+    ("vocal_language", "vocal_language", "inputs"),
+    ("bpm", "tempo", "controls"),
+    ("keyscale", "key", "controls"),
+    ("timesignature", "time_signature", "controls"),
+)
+
+
+def route_planned_values(block: Any, explicit: Dict[str, Any], planned: Dict[str, Any]) -> tuple:
+    """B1: (values to send, planner values not sent).
+
+    A value the caller gave is sent (the checks then refuse it where the model cannot take
+    it). A value the planner chose is sent only to a model that has that input or control,
+    or when the model's capabilities are not established; otherwise it is not sent and is
+    reported as such, never as a request value."""
+
+    send: Dict[str, Any] = {}
+    not_sent: Dict[str, Any] = {}
+    for key, feature, group in _PLANNED_VALUES:
+        if explicit.get(key) is not None:
+            send[key] = planned.get(key) if planned.get(key) is not None else explicit[key]
+            continue
+        value = planned.get(key)
+        if value is None:
+            continue
+        if block is None or getattr(getattr(block, group), feature).supported:
+            send[key] = value
+        else:
+            not_sent[key] = value
+    return send, not_sent
+
+
+def resolve_task(named: Any, block: Any, caps: Any) -> tuple:
+    """(task, source): the named task, or the model's own when none is named (text_to_music
+    when it lists it, else its only task). Whether the model does it is `decide_request`'s
+    decision (with a block) or the backend capabilities' (without one)."""
+
+    tasks = tuple(block.tasks) if block is not None else tuple(getattr(caps, "supported_tasks", None) or ())
+    text = str(named or "").strip()
+    if text:
+        return text, "request"
+    if not tasks or "text_to_music" in tasks:
+        return "text_to_music", "default"
+    if len(tasks) == 1:
+        return str(tasks[0]), "model_default"
+    return "", "none"  # several tasks and none named: refused by decide_request
+
+
+def default_output_format(caps: Any, block: Any) -> Optional[str]:
+    """The format a request without one gets: the model's first format (block, else the
+    backend's capabilities); None for a backend that reports none (it uses its own)."""
+
+    if block is not None and block.output.formats:
+        return str(block.output.formats[0]).lower()
+    formats = getattr(caps, "output_formats", None) if caps is not None else None
+    if formats:
+        return str(tuple(formats)[0]).lower()
+    return None
+
+
+def _capability_check_label(caps: Any, block: Any) -> str:
+    if block is not None:
+        return "model capabilities"
+    if caps is not None:
+        return "backend capabilities only (the registry does not list this model)"
+    return "none: the backend reports no capabilities"
+
+
+def parse_request_flag(name: str, value: Any, *, default: bool) -> bool:
+    """A request switch: True/False, 1/0, or yes/no, true/false, on/off text (any case).
+    Anything else is an error naming the key; None means the default."""
+
+    if value is None:
+        return bool(default)
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int) and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text in {"1", "true", "yes", "on"}:
+            return True
+        if text in {"0", "false", "no", "off", "none", ""}:
+            return False
+    raise MusicRequestError(f"{name} must be true or false (yes/no, on/off, 1/0); got {value!r}.")

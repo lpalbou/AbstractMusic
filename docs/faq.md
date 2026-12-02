@@ -1,16 +1,42 @@
 # FAQ
 
+## Why is there no default engine?
+
+Because every model does different things, and a command that silently ran one you did not choose
+would also silently decide what happens to your lyrics, duration and format. Name an engine with
+`--backend`, or a model with `--model-id` (its engine is then used). `abstractmusic models` lists
+what each model can do, and the error you get without an engine lists the engines usable on your
+machine with an example command.
+
+## Why does a command that used to run now fail?
+
+Because AbstractMusic no longer drops, replaces or cuts what you ask for. A value a model cannot
+honour (lyrics to a model that does not sing, a tempo to a model without a tempo control, a format
+it does not write, a duration beyond its maximum, an option the engine does not read) is refused
+before anything loads or is sent, with an error that names the value and what is accepted. The
+[changelog](https://github.com/lpalbou/AbstractMusic/blob/main/CHANGELOG.md) lists every such change
+with what to write instead; [Troubleshooting](troubleshooting.md) gives the fixes.
+
+## Do environment variables still configure AbstractMusic?
+
+Only credentials: `ELEVENLABS_API_KEY`, `ACEMUSIC_API_KEY`, and the Hugging Face token variables.
+Every setting is a CLI flag, a Python argument or an AbstractCore host config key. A configuration
+variable from an earlier version changes nothing and never makes a command fail; the CLI names it
+once on stderr with the flag to use.
+
 ## Does the fast test suite prove real music generation works?
 
-No. The unit tests mostly validate abstraction and tensor plumbing with fakes or small random
-checkpoints. Real model smoke tests are opt-in because checkpoints are large (see
-[Getting started](getting-started.md#real-model-smoke-tests)).
+No. The unit tests validate the request rules, the capability decisions and the tensor plumbing with
+stand-in pipelines, real checkpoint headers or small random checkpoints. Real-model checks are
+opt-in because checkpoints are large (see [Release process](release.md#real-model-checks)).
 
 ## Which backend sings lyrics locally?
 
 `minimax-music3`. It generates songs with sung vocals in several languages, or instrumentals, up to
 6 minutes, from lyrics and a music description, on Apple silicon (MLX or PyTorch MPS) or the CPU;
-its NVIDIA CUDA path is implemented and has not been run yet. ACE-Step (`acestep`) also accepts lyrics. See [MiniMax-Music3](minimax-music3.md).
+its NVIDIA CUDA path is implemented and has not been run yet. ACE-Step (`acestep`) also sings
+lyrics. `abstractmusic models --needs lyrics` lists every model that does. See
+[MiniMax-Music3](minimax-music3.md).
 
 ## Why does MiniMax-Music3 take minutes per song?
 
@@ -27,8 +53,9 @@ commercial product must display "MiniMax-Music3" in its user interface; above US
 revenue you need a separate authorization from MiniMax; hosted services that let others generate
 must implement safeguards; the acceptable-use policy, notice retention and indemnification apply.
 The [LICENSE file](https://huggingface.co/MiniMaxAI/MiniMax-Music3/blob/main/LICENSE) is the
-authority. The registry's `commercial_allowed` is `false` for it because not every user may use it
-commercially without a separate agreement; the conditions are in `license_conditions`.
+authority. Its capability block records `commercial_use: conditional` and lists the conditions;
+the flat `commercial_allowed` is `false` because not every user may use it commercially without a
+separate agreement.
 
 ## How long is a MiniMax-Music3 song?
 
@@ -49,23 +76,34 @@ To let the model end the song where it decides the song is over, pass `--allow-e
 
 ## Does MiniMax-Music3 follow the tempo and key I ask for?
 
-The key mostly: measured on 8 clips, 6 were in the requested key. The tempo rarely: measured on
-12 clips at 70, 100, 130 and 160 bpm, only 1 was within 5% of the request and 2 within 10%, and
-the tempos stayed between about 80 and 165 bpm whatever was asked. Treat `--bpm` as a hint: when
+The key mostly: exact on 17 of 25 measured clips (with 5 more a relative, parallel or fifth away).
+The tempo rarely: within 5% of the request on 3 of 25 clips and within 10% on 9 of 25; a separate
+set at 70, 100, 130 and 160 bpm stayed between about 80 and 165 bpm whatever was asked. The backend
+says so in a note when you request a tempo. Treat `--bpm` as a hint: when
 the tempo matters, generate several seeds on short clips (a longer request with the same seed
 starts with the same music) and render the one that fits at full length. See
 [How closely requests are followed](minimax-music3.md#how-closely-requests-are-followed).
 
-## Which model should be the default?
+## Which model should I use?
 
-The base default is `acemusic`, a lightweight remote ACE Music API backend, because the default
-package profile should not install local ML runtimes. For local generation, ACE-Step Diffusers XL
-Turbo through `acestep` is the supported Apple/GPU path that passed the current 30-second
-reference-floor smoke.
+The one whose capabilities match your request: `abstractmusic models --needs ...` answers it. As a
+starting point, ElevenLabs Music (`--backend elevenlabs`, paid API) needs no local runtime;
+ACE-Step XL Turbo (`--backend acestep`) is the recommended local model for music with or without
+lyrics; MiniMax-Music3 (`--backend minimax-music3`) sings full songs up to 6 minutes; Stable Audio 3
+Small SFX (`--model-id stabilityai/stable-audio-3-small-sfx`) makes sound effects.
 
-`elevenlabs` is the second supported remote backend, but it is explicit rather than the default.
-Two remote endpoints are enough for the lightweight package profile; new provider work should now
-focus on local/open-weight engines unless a remote endpoint unlocks a missing abstraction.
+## Can I still use the hosted ACE Music API?
+
+No. `api.acemusic.ai` has retired the API the `acemusic` backend speaks (it answers HTTP 410), and
+the backend raises `AceMusicEndpointRetiredError` there. The backend works with a self-hosted
+ACE-Step API server (`--acemusic-base-url`). The hosted service's newer task API is not implemented
+in this version.
+
+## What happens when ElevenLabs removes `music_v1`?
+
+ElevenLabs has deprecated `music_v1` and will remove it on 2027-01-31 (replacement `music_v2_5`).
+Results from `music_v1` carry a `deprecation` entry with the date and replacement. `music_v2_5` is not
+yet supported by this package.
 
 ## Does AbstractMusic use Suno, OpenAI, or Anthropic by default?
 
@@ -81,13 +119,15 @@ and voice cloning belong in AbstractVoice.
 
 ## How do I specify instruments or vocalist traits?
 
-Use plain text in the prompt (for example: “jazz with saxophone and brushed drums”) or set
-provider-neutral style tags:
+Write them in the prompt (for example: "jazz with saxophone and brushed drums"). With planning on
+(the CLI default), style tags are written into the prompt too:
 
 - CLI: `--style "saxophone, brushed drums, female vocalist"`
 - REPL: `/style saxophone, brushed drums, female vocalist`
 
-This nudges the model, but it is not a guaranteed identity selector (no voice cloning here).
+This nudges the model, but it is not a guaranteed identity selector (no voice cloning here). With
+ElevenLabs, style tags become a composition plan, which cannot be combined with a prompt; on the CLI
+write the styles into the prompt instead.
 
 ## Can HeartMuLa generate music?
 
@@ -106,13 +146,15 @@ generation.
 By checking what can run right now, without loading a model. A local provider is available when its
 runtime extra is installed and at least one of its models already has weights in the Hugging Face
 cache. A remote provider is available when an API key is configured and its endpoint answers a
-probe; all remote providers are probed in parallel under a 5-second deadline.
+probe with a success status (a retired endpoint, a missing one or a rate limit is not available);
+all remote providers are probed in parallel under a 5-second deadline.
 
 `available_providers(...)` therefore lists only what you can generate with immediately. To see the
 full picture, including providers you could enable and models you could download, use
 `provider_details(...)`, which reports every provider with a `usable` flag and the reason it is not.
-The packaged registry remains the complete catalog: `abstractmusic repl` then `/models` lists every
-known model regardless of what is installed.
+On the command line, `abstractmusic models --usable` answers the same question for this machine
+without any network request (a remote engine counts when its key is set), and
+`abstractmusic models --all` lists the whole catalogue.
 
 ## When does AbstractMusic rewrite my prompt?
 
@@ -138,10 +180,10 @@ description, unless the prompt already states the same value in a recognised for
 `92 bpm` or `in the key of A minor`; a `NOTE:` names any disagreement between such a statement and
 an option.
 
-## Do we use 8-bit models?
+## Does AbstractMusic use 8-bit models?
 
-When official 8-bit model artifacts exist, they should be preferred. If no official 8-bit artifact
-exists, use the smallest official 16-bit path. The registry records whether a reviewed model has an
+When official 8-bit model artifacts exist, they are preferred; otherwise the smallest official
+16-bit path. The registry records whether a reviewed model has an
 official 8-bit source. MiniMax-Music3 has none; its MLX runtime can optionally load the language
 model with 8-bit weights (`lm_bits=8`), which lowered peak memory from 29.0 GB to 22.5 GB and time
 from 111 s to 92 s for a 20 s song on an Apple M5 Max.

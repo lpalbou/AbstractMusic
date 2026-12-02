@@ -206,6 +206,47 @@ def snapshot_dirs(model_id: str, *, cache_root: Optional[Path] = None) -> List[P
     return _snapshots_to_check(repo_dir)
 
 
+def resolve_cached_snapshot(
+    model_id: str,
+    *,
+    check: SnapshotCheck,
+    cache_root: Optional[Path] = None,
+) -> Path:
+    """The one local snapshot of `model_id` to load, by the rule discovery and the loader share.
+
+    ``refs/main`` decides when its snapshot passes `check`. Otherwise (no ref, a stale ref,
+    a snapshot folder copied from another machine) the single snapshot that passes is used;
+    several that pass with no usable ref is ambiguous and raises. Raises FileNotFoundError
+    naming what was found when nothing passes.
+    """
+
+    repo_id = str(model_id or "").strip()
+    repo_dir = (cache_root if cache_root is not None else hf_cache_root()) / _repo_dir_name(repo_id)
+    main_ref = repo_dir / "refs" / "main"
+    referenced: Optional[Path] = None
+    try:
+        commit = main_ref.read_text(encoding="utf-8").strip()
+        referenced = repo_dir / "snapshots" / commit if commit else None
+    except (OSError, ValueError, UnicodeDecodeError):
+        referenced = None
+    if referenced is not None and referenced.is_dir() and _snapshot_passes(check, referenced):
+        return referenced
+    passing = [
+        Path(entry.path)
+        for entry in _scandir(repo_dir / "snapshots")
+        if entry.is_dir(follow_symlinks=False) and _snapshot_passes(check, Path(entry.path))
+    ]
+    if len(passing) == 1:
+        return passing[0]
+    if len(passing) > 1:
+        raise FileNotFoundError(
+            f"{repo_id}: {len(passing)} complete snapshots ({', '.join(sorted(p.name[:12] for p in passing))}) and no "
+            "refs/main pointing at one of them; pass the revision to choose."
+        )
+    ref_state = "no refs/main" if referenced is None else f"refs/main -> {referenced.name[:12]} (missing or incomplete)"
+    raise FileNotFoundError(f"{repo_id}: no complete snapshot in {repo_dir / 'snapshots'} ({ref_state})")
+
+
 def is_model_cached(
     model_id: str,
     *,
@@ -229,7 +270,12 @@ def is_model_cached(
         return False
     repo_dir = (cache_root if cache_root is not None else hf_cache_root()) / _repo_dir_name(repo_id)
     if snapshot_check is not None:
-        return any(_snapshot_passes(snapshot_check, snapshot) for snapshot in _snapshots_to_check(repo_dir))
+        # The loader's own rule (resolve_cached_snapshot): present exactly when it would load.
+        try:
+            resolve_cached_snapshot(repo_id, check=snapshot_check, cache_root=repo_dir.parent)
+        except FileNotFoundError:
+            return False
+        return True
     return any(_snapshot_has_weights(snapshot) for snapshot in _snapshots_to_check(repo_dir))
 
 
@@ -272,7 +318,7 @@ class RemoteEndpoint:
 class RemoteProbe:
     """Outcome of a single remote endpoint probe."""
 
-    status: str  # available | unauthorized | unavailable | unreachable
+    status: str  # available | unauthorized | retired | unavailable | unreachable
     detail: str = ""
     latency_ms: Optional[int] = None
 
@@ -282,15 +328,24 @@ class RemoteProbe:
 
 
 def _classify(code: int) -> Tuple[str, str]:
+    """Only a success answer proves the API we speak is there. An error status is an
+    answer, but not that one: 410 means the endpoint was retired, 404 that it does not
+    exist (both happen when a provider drops an API), anything else that it cannot
+    serve this request now."""
+
     if code < 400:
         return "available", ""
     if code in (401, 403):
         return "unauthorized", f"HTTP {code}: credentials rejected"
+    if code == 410:
+        return "retired", "HTTP 410: the provider retired this API endpoint"
+    if code == 404:
+        return "unavailable", "HTTP 404: the API endpoint does not exist at this base URL"
+    if code == 429:
+        return "unavailable", "HTTP 429: rate limited"
     if code >= 500:
         return "unavailable", f"HTTP {code}: provider error"
-    # Any other 4xx means the server answered and accepted our credentials; the
-    # endpoint shape is not our business here.
-    return "available", f"HTTP {code}"
+    return "unavailable", f"HTTP {code}: the API endpoint did not answer as expected"
 
 
 def probe_endpoint(endpoint: RemoteEndpoint, *, timeout_s: float = REMOTE_PROBE_TIMEOUT_S) -> RemoteProbe:

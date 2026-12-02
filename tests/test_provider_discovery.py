@@ -126,8 +126,7 @@ def test_configured_model_id_cannot_resurrect_an_incompatible_checkpoint(
     generic diffusers provider: no Diffusers pipeline can load it either."""
 
     cache_model("ACE-Step/Ace-Step1.5")
-    monkeypatch.setenv("ABSTRACTMUSIC_MODEL_ID", "ACE-Step/Ace-Step1.5")
-    capability = _capability("abstractmusic:diffusers")
+    capability = _capability("abstractmusic:diffusers", {"music_model_id": "ACE-Step/Ace-Step1.5"})
 
     assert capability.available_providers(task="text_to_music") == []
     assert capability.list_models(task="text_to_music") == []
@@ -148,8 +147,7 @@ def test_missing_runtime_hides_a_provider_with_weights(monkeypatch, cache_model)
 
 @pytest.mark.unit
 def test_configured_diffusers_model_needs_its_weights(monkeypatch, all_runtimes_installed, cache_model):
-    monkeypatch.setenv("ABSTRACTMUSIC_MODEL_ID", "someone/custom-audio-model")
-    capability = _capability("abstractmusic:diffusers")
+    capability = _capability("abstractmusic:diffusers", {"music_model_id": "someone/custom-audio-model"})
     assert capability.available_providers(task="text_to_audio") == []
 
     cache_model("someone/custom-audio-model")
@@ -223,7 +221,8 @@ def test_remote_provider_is_available_when_its_api_answers(monkeypatch):
         availability, "probe_endpoint", lambda endpoint, timeout_s=0.0: RemoteProbe(status="available")
     )
 
-    providers = _capability("abstractmusic:acemusic").available_providers(task="text_to_music")
+    # The hosted ACE Music API is retired: a self-hosted ACE-Step API server is configured.
+    providers = _capability("abstractmusic:acemusic", config={"music_acemusic_base_url": "http://ace-step.local:8001"}).available_providers(task="text_to_music")
     assert [item["provider_id"] for item in providers] == ["acemusic"]
     assert providers[0]["remote"] is True
     assert providers[0]["installed"] is True
@@ -235,7 +234,7 @@ def test_remote_provider_is_available_when_its_api_answers(monkeypatch):
 def test_remote_provider_that_cannot_serve_is_not_available(monkeypatch, status):
     monkeypatch.setenv("ACEMUSIC_API_KEY", "key")
     monkeypatch.setattr(availability, "probe_endpoint", lambda endpoint, timeout_s=0.0: RemoteProbe(status=status))
-    assert _capability("abstractmusic:acemusic").available_providers(task="text_to_music") == []
+    assert _capability("abstractmusic:acemusic", config={"music_acemusic_base_url": "http://ace-step.local:8001"}).available_providers(task="text_to_music") == []
 
 
 @pytest.mark.unit
@@ -273,7 +272,7 @@ def test_both_remote_providers_are_probed_in_one_round(monkeypatch):
         lambda endpoint, timeout_s=0.0: seen.append(endpoint.url) or RemoteProbe(status="available"),
     )
 
-    providers = _capability("abstractmusic:acemusic").available_providers(task="text_to_music")
+    providers = _capability("abstractmusic:acemusic", config={"music_acemusic_base_url": "http://ace-step.local:8001"}).available_providers(task="text_to_music")
     assert {item["provider_id"] for item in providers} == {"acemusic", "elevenlabs-music"}
     assert len(seen) == 2
 
@@ -305,7 +304,7 @@ def test_provider_details_explains_every_provider_that_is_missing(monkeypatch, c
         ),
     )
 
-    capability = _capability()
+    capability = _capability(config={"music_acemusic_base_url": "http://ace-step.local:8001"})
     assert capability.available_providers(task="text_to_music") == []
 
     details = {item["provider_id"]: item for item in capability.provider_details(task="text_to_music")}
@@ -355,7 +354,7 @@ def test_catalog_probes_remote_providers_once(monkeypatch):
         or availability.RemoteProbe(status="available"),
     )
 
-    catalog = _capability("abstractmusic:acemusic").capability_catalog(task="text_to_music")
+    catalog = _capability("abstractmusic:acemusic", config={"music_acemusic_base_url": "http://ace-step.local:8001"}).capability_catalog(task="text_to_music")
     assert len(calls) == 1, f"catalog fired {len(calls)} probe rounds"
     assert [item["provider_id"] for item in catalog["providers"]] == ["acemusic"]
     assert catalog["provider_details"]
@@ -368,7 +367,8 @@ def test_catalog_probes_remote_providers_once(monkeypatch):
 
 
 @pytest.mark.unit
-def test_discovery_never_imports_a_model_runtime(tmp_path):
+@pytest.mark.parametrize("slow_import", [None, "1"], ids=["DIFFUSERS_SLOW_IMPORT-unset", "DIFFUSERS_SLOW_IMPORT=1"])
+def test_discovery_never_imports_a_model_runtime(tmp_path, slow_import):
     """The regression this whole path exists for: listing must not import torch.
 
     MiniMax-Music3 is discovered from a complete (fake) snapshot in the cache, so
@@ -425,6 +425,24 @@ print(json.dumps(sorted(heavy & set(sys.modules))))
         "HF_HUB_CACHE": str(cache),
         "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src"),
     }
+    if slow_import is not None:
+        # diffusers' own switch (eager imports when diffusers IS imported): AbstractMusic no
+        # longer rewrites it, and discovery never imports diffusers either way.
+        env["DIFFUSERS_SLOW_IMPORT"] = slow_import
     result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, env=env, timeout=60)
     assert result.returncode == 0, f"discovery crashed:\n{result.stderr}"
     assert json.loads(result.stdout.strip()) == [], "discovery imported a model runtime"
+
+
+@pytest.mark.unit
+def test_the_hosted_ace_music_endpoint_is_retired_never_probed_never_usable(monkeypatch):
+    monkeypatch.setenv("ACEMUSIC_API_KEY", "key")
+    probed = []
+    monkeypatch.setattr(
+        availability, "probe_endpoint", lambda endpoint, timeout_s=0.0: probed.append(endpoint.url) or RemoteProbe(status="available")
+    )
+    capability = _capability("abstractmusic:acemusic")
+    assert "acemusic" not in {p["provider_id"] for p in capability.available_providers(task="text_to_music")}
+    ace = {d["provider_id"]: d for d in capability.provider_details(task="text_to_music")}["acemusic"]
+    assert (ace["usable"], ace["status"]) == (False, "retired") and "HTTP 410" in ace["metadata"]["reason"]
+    assert not [url for url in probed if "acemusic" in url], "the retired hosted endpoint is not probed"

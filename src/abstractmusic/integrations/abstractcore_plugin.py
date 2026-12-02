@@ -32,7 +32,7 @@ from typing import Any, Dict, FrozenSet, List, Optional, Tuple
 
 from ..artifacts import RuntimeArtifactStoreAdapter
 from ..availability import RemoteEndpoint, cached_model_ids, is_model_cached, probe_endpoints, snapshot_dirs
-from ..errors import AbstractMusicError, CapabilityNotSupportedError
+from ..errors import AbstractMusicError, CapabilityNotSupportedError, MusicConfigError
 from ..huggingface import require_hf_repo_id
 from ..model_capabilities import MusicModelCapabilitiesRegistry, MusicModelSpec
 from ..music_manager import MusicManager
@@ -69,9 +69,22 @@ _BACKEND_KIND_TO_ID = {kind: backend_id for backend_id, kind in _BACKEND_ID_TO_K
 # backend cannot load (e.g. native-runtime ACE-Step checkpoints without a
 # Diffusers model_index.json). They stay in the registry as provider knowledge
 # but must never be offered as runnable.
-_NON_RUNNABLE_MODEL_STATUS_PREFIXES = ("planned", "research", "incompatible")
 
 _REMOTE_BACKEND_KINDS = frozenset({"acemusic", "elevenlabs"})
+
+#: The hosted ACE Music service retired the API the `acemusic` backend speaks (HTTP 410 on
+#: /v1/chat/completions and /v1/models, 2026-12-02); the protocol lives on in self-hosted
+#: ACE-Step API servers. Its priority is below every other music backend.
+ACEMUSIC_PRIORITY = -10
+#: Remote capabilities rank below every local one: a request that names no backend never
+#: leaves the machine (AbstractCore picks the highest priority when the host states none).
+ELEVENLABS_PRIORITY = -5
+from ..backends.acemusic import _DEFAULT_BASE_URL as ACEMUSIC_HOSTED_BASE_URL  # the one source  # noqa: E402
+
+ACEMUSIC_NOTE = (
+    f"The hosted ACE Music endpoint ({ACEMUSIC_HOSTED_BASE_URL}) has retired this API (HTTP 410); usable only with a "
+    "self-hosted ACE-Step API server configured as music_acemusic_base_url (CLI: --acemusic-base-url)."
+)
 
 # Where `diffusers` keeps `AceStepPipeline`, relative to the package root.
 _ACESTEP_PIPELINE_MODULE = ("pipelines", "ace_step")
@@ -80,8 +93,8 @@ _ACESTEP_PIPELINE_MODULE = ("pipelines", "ace_step")
 _DEFAULT_DEPENDENCY_EXTRA = {"diffusers": "diffusers"}
 
 
-# Owner-config prefix per remote backend kind. The environment variables behind
-# each provider stay owned by its own `BackendConfig.from_env()`.
+# Owner-config prefix per remote backend kind (its API key may also come from the
+# credential environment variable; nothing else does).
 _REMOTE_CONFIG_PREFIX = {"acemusic": "music_acemusic", "elevenlabs": "music_elevenlabs"}
 
 
@@ -219,14 +232,209 @@ def _owner_cfg_any(owner: Any, key: str) -> Any:
     return None
 
 
-def _require_model_id(owner: Any) -> str:
-    model_id = _owner_cfg(owner, "music_model_id") or _env("ABSTRACTMUSIC_MODEL_ID")
+def _require_model_id(owner: Any, kind: Optional[str] = None) -> str:
+    if kind is None:
+        model_id, source = _owner_cfg(owner, "music_model_id"), "config key music_model_id"
+    else:
+        model_id, source = _setting(owner, kind, "model_id")
     if not model_id:
         return ""
     try:
-        return require_hf_repo_id(str(model_id), field_name="music_model_id / ABSTRACTMUSIC_MODEL_ID")
+        return require_hf_repo_id(str(model_id), field_name=str(source))
     except ValueError as e:
-        raise AbstractMusicError(str(e)) from e
+        raise MusicConfigError(str(e)) from e
+
+
+# --------------------------------------------------------------------------- #
+# Host configuration: strict parsing, per-backend keys (F6, F7, N2)
+# --------------------------------------------------------------------------- #
+
+#: Per-backend key prefix: `music_<prefix>_<name>` applies to that backend only and wins over
+#: the shared `music_<name>`. Host config only: environment variables configure nothing
+#: (credentials excepted; see abstractmusic._retired_env).
+_BACKEND_PREFIX = {
+    "acemusic": "acemusic",
+    "elevenlabs": "elevenlabs",
+    "acestep": "acestep",
+    "diffusers": "diffusers",
+    "stable-audio": "stable_audio",
+    "stable-audio-3": "stable_audio_3",
+    "minimax-music3": "minimax",
+}
+
+
+def _blank(value: Any) -> bool:
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
+def _setting(owner: Any, kind: str, name: str, *, generic: bool = True) -> Tuple[Any, Optional[str]]:
+    """(value, where it came from) for one setting of one backend; (None, None) when unset."""
+
+    prefix = _BACKEND_PREFIX[kind]
+    keys = [f"music_{prefix}_{name}"] + ([f"music_{name}"] if generic else [])
+    for key in keys:
+        value = _owner_cfg_any(owner, key)
+        if not _blank(value):
+            return value, f"config key {key}"
+    return None, None
+
+
+def _config_error(source: str, value: Any, expected: str) -> MusicConfigError:
+    return MusicConfigError(f"{source} must be {expected}; got {value!r}.")
+
+
+def _int_setting(owner: Any, kind: str, name: str, default: Optional[int], *, minimum: int = 1, **kw: Any) -> Optional[int]:
+    value, source = _setting(owner, kind, name, **kw)
+    if value is None:
+        return default
+    if isinstance(value, bool) or (isinstance(value, float) and not value.is_integer()):
+        raise _config_error(source, value, f"a whole number of at least {minimum}")
+    try:
+        number = int(str(value).strip()) if not isinstance(value, (int, float)) else int(value)
+    except ValueError:
+        raise _config_error(source, value, f"a whole number of at least {minimum}") from None
+    if number < minimum:
+        raise _config_error(source, value, f"a whole number of at least {minimum}")
+    return number
+
+
+def _float_setting(
+    owner: Any, kind: str, name: str, default: Optional[float], *, minimum: Optional[float] = None, **kw: Any
+) -> Optional[float]:
+    value, source = _setting(owner, kind, name, **kw)
+    if value is None:
+        return default
+    expected = "a positive number" if minimum is None else f"a number of at least {minimum:g}"
+    if isinstance(value, bool):
+        raise _config_error(source, value, expected)
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        raise _config_error(source, value, expected) from None
+    if not math.isfinite(number) or (number <= 0 if minimum is None else number < minimum):
+        raise _config_error(source, value, expected)
+    return number
+
+
+def _bool_setting(owner: Any, kind: str, name: str, default: bool, **kw: Any) -> bool:
+    value, source = _setting(owner, kind, name, **kw)
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    text = str(value).strip().lower()
+    if text in {"1", "true", "yes", "on"}:
+        return True
+    if text in {"0", "false", "no", "off"}:
+        return False
+    raise _config_error(source, value, "true or false (yes/no, on/off, 1/0)")
+
+
+def _text_setting(owner: Any, kind: str, name: str, default: Optional[str], **kw: Any) -> Optional[str]:
+    value, _source = _setting(owner, kind, name, **kw)
+    return default if value is None else str(value).strip()
+
+
+def _choice_setting(owner: Any, kind: str, name: str, default: str, choices: Tuple[str, ...], **kw: Any) -> str:
+    value, source = _setting(owner, kind, name, **kw)
+    if value is None:
+        return default
+    text = str(value).strip().lower()
+    if text not in choices:
+        raise _config_error(source, value, "one of " + ", ".join(choices))
+    return text
+
+
+_SHARED_SETTINGS = (
+    "model_id", "device", "torch_dtype", "num_inference_steps", "guidance_scale", "duration_s", "runtime",
+    "memory_mode", "lm_bits", "allow_early_end", "structure_fill", "silence_after_song_end", "fade_out_s",
+)
+
+
+def _settings_hint(owner: Any, kind: str) -> str:
+    """N2: name the configuration keys a refused value may come from."""
+
+    found = []
+    for name in _SHARED_SETTINGS:
+        value, source = _setting(owner, kind, name)
+        if source is not None:
+            found.append(f"{source}={value!r}")
+    return f" [settings used: {', '.join(found)}]" if found else ""
+
+
+_LOCAL_COMMON = ("model_id", "device", "torch_dtype", "num_inference_steps", "guidance_scale", "duration_s")
+#: The settings each backend's builder reads: (name, shared key honoured, environment honoured).
+_BACKEND_SETTINGS: Dict[str, Tuple[Tuple[str, bool], ...]] = {
+    "acemusic": (("base_url", False), ("model", False), ("timeout_s", False)),
+    "elevenlabs": (("base_url", False), ("model", False), ("output_format", False), ("timeout_s", False),
+                   ("composition_mode", True)),
+    "diffusers": tuple((n, True) for n in (*_LOCAL_COMMON, "pipeline_class", "allow_cpu_retry")),
+    "acestep": tuple((n, True) for n in (*_LOCAL_COMMON, "revision", "shift", "allow_cpu_retry") if n != "guidance_scale"),
+    "stable-audio-3": tuple((n, True) for n in (*_LOCAL_COMMON, "allow_cpu_retry", "torch_compile")),
+    "stable-audio": tuple((n, True) for n in (*_LOCAL_COMMON, "allow_cpu_retry", "torch_compile") if n != "torch_dtype"),
+    "minimax-music3": tuple(
+        (n, True)
+        for n in (*_LOCAL_COMMON, "revision", "runtime", "memory_mode", "lm_bits", "allow_early_end", "structure_fill",
+                  "silence_after_song_end", "fade_out_s")
+    ),
+}
+#: Request keywords that set one of those settings for one generation.
+_REQUEST_SETTING = {"model": "model_id", "model_id": "model_id", "seconds": "duration_s"}
+
+
+def _ignored_environment_field() -> Dict[str, Any]:
+    from .._retired_env import ignored_environment
+
+    ignored = ignored_environment("plugin")
+    return {"ignored_environment": ignored} if ignored else {}
+
+
+def _settings_sources(owner: Any, kind: str, request_keys: Any) -> Dict[str, str]:
+    """F7: where each generation setting came from: "request", "per-backend key <key>",
+    "shared key <key>" (a key that applies to every backend), or "backend default"."""
+
+    cfg = getattr(owner, "config", None)
+    if isinstance(cfg, dict) and (cfg.get("music_backend_instance") is not None or callable(cfg.get("music_backend_factory"))):
+        return {"backend": "injected by the host: its settings are the host's"}
+    prefix = _BACKEND_PREFIX.get(kind)
+    requested = {_REQUEST_SETTING.get(str(k), str(k)) for k in request_keys}
+    out: Dict[str, str] = {}
+    for name, generic in _BACKEND_SETTINGS.get(kind, ()):
+        if name in requested:
+            out[name] = "request"
+            continue
+        _value, source = _setting(owner, kind, name, generic=generic)
+        if source is None:
+            out[name] = "backend default"
+        else:
+            where = source.split(" ", 2)[-1]
+            scoped = f"music_{prefix}_" in where
+            out[name] = f"{'per-backend' if scoped else 'shared'} {source}"
+    return out
+
+
+def _registry_spec_or_none(model_id: str) -> Optional[MusicModelSpec]:
+    from ..errors import UnknownModelError
+    from ..model_capabilities import default_registry
+
+    try:
+        return default_registry().get(str(model_id))
+    except UnknownModelError:
+        return None
+
+
+def _model_elsewhere_error(backend_id: str, model_id: str, spec: Optional[MusicModelSpec], running: Any = None) -> Exception:
+    """F2: a capability asked to run a model it does not run names the capability that does."""
+
+    from ..prompt_planner import MusicRequestError
+
+    where = ""
+    if spec is not None:
+        owner_backend = _backend_id_for_spec(spec)
+        if owner_backend:
+            where = f" {spec.id} runs on {owner_backend} (provider {owner_backend.split(':', 1)[-1]!r})."
+    runs = f" (it runs {running})" if running else ""
+    return MusicRequestError(f"This request names model {model_id!r}, which {backend_id} does not run{runs}.{where}")
 
 
 def _lookup_key_or_attr(value: Any, *names: str) -> Any:
@@ -388,10 +596,11 @@ def _provider_filter_backend_kind(value: Any) -> Optional[str]:
 
 
 def _model_status_is_runnable(value: Any) -> bool:
-    status = str(value or "").strip().lower()
-    if not status:
-        return False
-    return not any(status.startswith(prefix) for prefix in _NON_RUNNABLE_MODEL_STATUS_PREFIXES)
+    """The registry's own rule (planned / research / incompatible / retired are not runnable)."""
+
+    from ..model_capabilities import is_runnable_status
+
+    return is_runnable_status(value)
 
 
 def _package_ships_module(package: str, *relative_parts: str) -> bool:
@@ -463,6 +672,7 @@ def _model_record_from_spec(
     remote = bool(spec.raw.get("remote", False))
     local = bool(spec.raw.get("local", not remote))
     routed_backend_id = _backend_id_for_spec(spec)
+    capabilities = _capabilities_dict(spec)
     return {
         "model_id": spec.id,
         "provider_id": provider_id,
@@ -476,26 +686,43 @@ def _model_record_from_spec(
         "routed_model": spec.id,
         "formats": list(spec.output_formats),
         "source": spec.source_url,
-        "recommended": bool(spec.recommended),
+        "recommended": spec.recommended,
         "license": spec.license,
         "commercial_allowed": spec.commercial_allowed,
         "license_conditions": list(spec.license_conditions),
+        # The typed capability block (abstractmusic.capabilities.MusicModelCapabilities.to_dict()).
+        "capabilities": capabilities,
         "metadata": {
+            # Repeated here: AbstractCore keeps only `metadata` (as raw_metadata) of a model record.
+            "capabilities": capabilities,
             "provider": spec.provider,
             "backend_kind": backend_kind,
             "backend_kinds": list(spec.backend_kinds),
             "dependency_extra": spec.dependency_extra,
             "installed": installed,
             "cached": cached,
-            "supports_lyrics": bool(spec.supports_lyrics),
-            "supports_negative_prompt": bool(spec.supports_negative_prompt),
-            "supports_guidance_scale": bool(spec.supports_guidance_scale),
+            # Unknown stays None (null), never False: from the registry's derived view of the block.
+            "supports_lyrics": spec.raw.get("supports_lyrics"),
+            "supports_negative_prompt": spec.raw.get("supports_negative_prompt"),
+            "supports_guidance_scale": spec.raw.get("supports_guidance_scale"),
             "max_duration_s": spec.max_duration_s,
             "sample_rate_hz": spec.sample_rate_hz,
             "official_8bit_available": bool(spec.official_8bit_available),
             "preferred_precision": spec.preferred_precision,
         },
     }
+
+
+def _spec_tasks(spec: MusicModelSpec) -> List[str]:
+    tasks = list(spec.capabilities.tasks) if spec.capabilities is not None else list(spec.tasks)
+    lyrics = spec.capabilities.inputs.lyrics.support if spec.capabilities is not None else None
+    if "text_to_music" in tasks and lyrics == "native" and "lyrics_to_music" not in tasks:
+        tasks.append("lyrics_to_music")  # the rule MusicManager.resolve_task applies
+    return tasks
+
+
+def _capabilities_dict(spec: MusicModelSpec) -> Optional[Dict[str, Any]]:
+    return spec.capabilities.to_dict() if spec.capabilities is not None else None
 
 
 def _configured_diffusers_model_record(
@@ -506,10 +733,12 @@ def _configured_diffusers_model_record(
     installed: Optional[bool],
     cached: Optional[bool],
 ) -> Optional[Dict[str, Any]]:
-    model_id = _owner_cfg(owner, "music_model_id") or _env("ABSTRACTMUSIC_MODEL_ID")
+    model_id = _owner_cfg(owner, "music_model_id")
     if not model_id:
         return None
     task_s = _normalize_task(task) or "text_to_audio"
+    # The generic Diffusers backend's own block: what its code does with any checkpoint.
+    capabilities = MusicModelCapabilitiesRegistry().generic_capabilities("diffusers").to_dict()
     return {
         "model_id": str(model_id),
         "provider_id": "diffusers",
@@ -521,10 +750,12 @@ def _configured_diffusers_model_record(
         "status": "configured",
         "backend_id": backend_id,
         "routed_model": str(model_id),
-        "formats": ["wav"],
+        "formats": list(capabilities["output"]["formats"]),
         "source": f"https://huggingface.co/{model_id}" if "/" in str(model_id) else None,
         "recommended": False,
+        "capabilities": capabilities,
         "metadata": {
+            "capabilities": capabilities,
             "provider": "diffusers",
             "backend_kind": "diffusers",
             "backend_kinds": ["diffusers"],
@@ -700,6 +931,11 @@ class _CoreTextServiceMusicPlanner:
                 structured_error = exc
 
         generate_text = getattr(self._service, "generate_text", None)
+        retry_note = (
+            [f"host_structured_planning_failed:{type(structured_error).__name__}; planned with generate_text"]
+            if structured_error is not None
+            else []
+        )
         if not callable(generate_text):
             if structured_error is not None:
                 raise structured_error
@@ -716,7 +952,11 @@ class _CoreTextServiceMusicPlanner:
             },
         )
         mapping = _parse_json_object_text(_extract_text_result_text(value))
-        return self._finalize_mapping(mapping, value)
+        out = self._finalize_mapping(mapping, value)
+        if retry_note:
+            # The same host planner through its other method: recorded, never silent.
+            out["warnings"] = [*list(out.get("warnings") or ()), *retry_note]
+        return out
 
     @staticmethod
     def _finalize_mapping(mapping: Dict[str, Any], raw_value: Any) -> Dict[str, Any]:
@@ -769,11 +1009,71 @@ def _requested_seconds(duration_s: Any, seconds: Any) -> Optional[float]:
     return values[0] if values else None
 
 
+class GeneratedAudioBytes(bytes):
+    """The audio as `bytes` (what AbstractCore's MusicCapability.t2m returns without an
+    artifact store) that also says what ran: `.metadata` (backend, model_id, device,
+    notes, ...) and `.mime_type`."""
+
+    def __new__(cls, data: bytes, *, metadata: Optional[Dict[str, Any]] = None, mime_type: str = "audio/wav"):
+        obj = super().__new__(cls, bytes(data))
+        obj.metadata = dict(metadata or {})
+        obj.mime_type = str(mime_type or "")
+        return obj
+
+
+def _backend_named_by(name: str) -> Optional[str]:
+    """The AbstractMusic backend id a preference names: a backend id or kind (any case,
+    `_`/`-`, spaces, with or without `abstractmusic:`), a CLI alias (minimax, music3, ...),
+    or a registry model id (its backend). None when it names none of ours."""
+
+    text = str(name or "").strip()
+    if not text:
+        return None
+    spec = None
+    from ..model_capabilities import default_registry
+
+    for candidate in default_registry().list_models():
+        if candidate.id.lower() == text.lower():
+            spec = candidate
+            break
+    if spec is not None:
+        return _backend_id_for_spec(spec)
+    key = text.lower().replace("_", "-")
+    if key.startswith("abstractmusic:"):
+        key = key.split(":", 1)[1].strip()
+    if f"abstractmusic:{key}" in _BACKEND_ID_TO_KIND:
+        return f"abstractmusic:{key}"
+    from ..cli import BACKEND_ALIASES
+
+    kind = BACKEND_ALIASES.get(key, key)
+    return _BACKEND_KIND_TO_ID.get(kind)
+
+
+def _same_model(requested: str, running: Optional[str], kind: str) -> bool:
+    """The request names the model this capability runs (its id, or the registry id of it)."""
+
+    if not running:
+        return False
+    if requested == running:
+        return True
+    spec = _registry_spec_or_none(requested)
+    if spec is None or kind not in {str(k) for k in spec.backend_kinds}:
+        return False
+    # Remote APIs report their own short name ("music_v1" for elevenlabs/music_v1).
+    return spec.id.split("/", 1)[-1] == running
+
+
 class _AbstractMusicCapabilityBase:
     """Shared capability wrapper (handles ArtifactStore persistence)."""
 
-    def __init__(self, owner: Any) -> None:
+    #: Metadata of the last generation (backend, model, device, notes): see F4.
+    last_metadata: Optional[Dict[str, Any]] = None
+
+    def __init__(self, owner: Any, *, registry: Any = None) -> None:
         self._owner = owner
+        # The AbstractCore registry that built this capability (None when built directly):
+        # read only for the host's stated music preference (see _refuse_unresolved_preference).
+        self._core_registry = registry
         self._backend = None
         self._text_planner = None
         self._state_lock = threading.RLock()
@@ -790,14 +1090,11 @@ class _AbstractMusicCapabilityBase:
         caps = None
         get_caps = getattr(backend, "get_capabilities", None)
         if callable(get_caps):
-            try:
-                caps = get_caps()
-            except Exception:
-                caps = None
+            caps = get_caps()  # a failure is an error, never "no model"
         model_id = getattr(caps, "model_id", None) if caps is not None else None
         if isinstance(model_id, str) and model_id.strip():
             return model_id.strip()
-        configured = _owner_cfg(self._owner, "music_model_id") or _env("ABSTRACTMUSIC_MODEL_ID")
+        configured = _owner_cfg(self._owner, "music_model_id")
         if isinstance(configured, str) and configured.strip():
             return configured.strip()
         return None
@@ -992,20 +1289,18 @@ class _AbstractMusicCapabilityBase:
         if self._backend is not None:
             return self._backend
 
-        # Injection hook (tests / advanced embedding).
-        try:
-            cfg = getattr(self._owner, "config", None)
-            if isinstance(cfg, dict):
-                inst = cfg.get("music_backend_instance")
-                if inst is not None:
-                    self._backend = inst
-                    return self._backend
-                factory = cfg.get("music_backend_factory")
-                if callable(factory):
-                    self._backend = factory(self._owner)
-                    return self._backend
-        except Exception:
-            pass
+        # Injection hook (tests / advanced embedding). A host factory that fails is an
+        # error: the package's own backend (a remote one for ACE Music) never stands in.
+        cfg = getattr(self._owner, "config", None)
+        if isinstance(cfg, dict):
+            inst = cfg.get("music_backend_instance")
+            if inst is not None:
+                self._backend = inst
+                return self._backend
+            factory = cfg.get("music_backend_factory")
+            if callable(factory):
+                self._backend = factory(self._owner)
+                return self._backend
 
         raise NotImplementedError
 
@@ -1015,38 +1310,29 @@ class _AbstractMusicCapabilityBase:
         mode = self._get_text_planner_mode().strip().lower()
         if mode in {"0", "false", "no", "none", "off", "raw"}:
             return None
-        try:
-            cfg = getattr(self._owner, "config", None)
-            if isinstance(cfg, dict):
-                inst = cfg.get("music_text_planner")
-                if inst is None:
-                    inst = cfg.get("music_text_planner_instance")
-                if inst is not None:
-                    self._text_planner = inst
-                    return self._text_planner
-                factory = cfg.get("music_text_planner_factory")
-                if callable(factory):
-                    try:
-                        self._text_planner = factory(self._owner)
-                        return self._text_planner
-                    except Exception:
-                        if self._get_text_planner_mode().strip().lower() == "required":
-                            raise
-                        return None
-            service = _get_host_text_generation_service(self._owner)
-            if service is not None:
-                self._text_planner = _CoreTextServiceMusicPlanner(service)
+        # F8: a configured planner that cannot be built is an error in every mode; only
+        # "no planner configured" lets `auto` choose the deterministic one.
+        cfg = getattr(self._owner, "config", None)
+        if isinstance(cfg, dict):
+            inst = cfg.get("music_text_planner")
+            if inst is None:
+                inst = cfg.get("music_text_planner_instance")
+            if inst is not None:
+                self._text_planner = inst
                 return self._text_planner
-        except Exception:
-            if mode == "required":
-                raise
-            return None
+            factory = cfg.get("music_text_planner_factory")
+            if callable(factory):
+                self._text_planner = factory(self._owner)
+                return self._text_planner
+        service = _get_host_text_generation_service(self._owner)
+        if service is not None:
+            self._text_planner = _CoreTextServiceMusicPlanner(service)
+            return self._text_planner
         return None
 
     def _get_text_planner_mode(self) -> str:
         return (
             _owner_cfg(self._owner, "music_text_planner_mode")
-            or _env("ABSTRACTMUSIC_TEXT_PLANNER")
             or "auto"
         )
 
@@ -1060,12 +1346,22 @@ class _AbstractMusicCapabilityBase:
             text_planner_mode=self._get_text_planner_mode(),
         )
 
+    def _remote_self_hosted(self, backend_kind: str) -> bool:
+        """The host configured its own server for a remote API (not the retired hosted URL)."""
+
+        prefix = _REMOTE_CONFIG_PREFIX.get(str(backend_kind or "").strip())
+        base_url = _owner_cfg(self._owner, f"{prefix}_base_url") if prefix else None
+        if not base_url:
+            return False
+        hosted = ACEMUSIC_HOSTED_BASE_URL if backend_kind == "acemusic" else None
+        return hosted is None or base_url.rstrip("/") != hosted.rstrip("/")
+
     def _remote_health_endpoint(self, backend_kind: str) -> Optional[RemoteEndpoint]:
         """Return the probe endpoint for a remote provider, or None when unconfigured.
 
         Discovery reads configuration, never a backend instance: it answers for
-        every provider, not just the selected one. Environment resolution is left
-        to each backend's own `from_env()`; only owner config is layered on top.
+        every provider, not just the selected one. Host config gives the base URL;
+        the API key is host config or the credential environment variable.
         """
 
         kind = str(backend_kind or "").strip()
@@ -1074,18 +1370,17 @@ class _AbstractMusicCapabilityBase:
             return None
         if kind == "acemusic":
             from ..backends.acemusic import AceMusicBackendConfig as ConfigClass
+
+            credential = "ACEMUSIC_API_KEY"
         else:
             from ..backends.elevenlabs_music import ElevenLabsMusicBackendConfig as ConfigClass
 
-        config = ConfigClass.from_env()
-        overrides: Dict[str, Any] = {}
-        for field_name in ("base_url", "api_key"):
-            value = _owner_cfg(self._owner, f"{prefix}_{field_name}")
-            if value:
-                overrides[field_name] = value
-        if overrides:
-            config = replace(config, **overrides)
-        return config.health_endpoint()
+            credential = "ELEVENLABS_API_KEY"
+        settings: Dict[str, Any] = {"api_key": _owner_cfg(self._owner, f"{prefix}_api_key") or _env(credential)}
+        base_url = _owner_cfg(self._owner, f"{prefix}_base_url")
+        if base_url:
+            settings["base_url"] = base_url
+        return ConfigClass(**settings).health_endpoint()
 
     def _provider_states(self, *, task: Optional[str] = None) -> Dict[str, _ProviderState]:
         """Resolve what every provider can do on this machine, right now.
@@ -1108,6 +1403,16 @@ class _AbstractMusicCapabilityBase:
                 # never offered as runnable.
                 unrunnable_by_kind.setdefault(backend_kind, []).append(spec)
 
+        retired: Dict[str, List[MusicModelSpec]] = {}
+        for kind in [k for k in unrunnable_by_kind if k in _REMOTE_BACKEND_KINDS and k not in specs_by_kind]:
+            # A remote API whose hosted endpoint is retired (ACE Music): the record still
+            # describes the protocol, so a self-hosted server the host configured is probed
+            # like any provider; the hosted URL is reported retired, never probed or usable.
+            if self._remote_self_hosted(kind):
+                specs_by_kind[kind] = list(unrunnable_by_kind.pop(kind))
+            else:
+                retired[kind] = list(unrunnable_by_kind.pop(kind))
+
         endpoints: Dict[str, RemoteEndpoint] = {}
         for kind in specs_by_kind:
             if kind not in _REMOTE_BACKEND_KINDS:
@@ -1125,6 +1430,21 @@ class _AbstractMusicCapabilityBase:
                 states[kind] = self._local_provider_state(
                     kind, specs, unrunnable=unrunnable_by_kind.get(kind, [])
                 )
+
+        for kind, specs in retired.items():
+            states[kind] = _ProviderState(
+                backend_kind=kind,
+                provider_id=_provider_id_for_backend_kind(kind),
+                backend_id=str(_BACKEND_KIND_TO_ID.get(kind) or ""),
+                remote=True,
+                installed=True,
+                configured=False,
+                usable=False,
+                status="retired",
+                detail=ACEMUSIC_NOTE if kind == "acemusic" else "the hosted endpoint is retired",
+                models=(),
+                known_models=tuple(specs),
+            )
 
         if "diffusers" not in states:
             # A user-configured checkpoint has no registry entry; a registry-derived
@@ -1225,7 +1545,7 @@ class _AbstractMusicCapabilityBase:
     def _configured_diffusers_state(self) -> Optional[_ProviderState]:
         """State for a user-configured Diffusers checkpoint, which has no registry entry."""
 
-        model_id = _owner_cfg(self._owner, "music_model_id") or _env("ABSTRACTMUSIC_MODEL_ID")
+        model_id = _owner_cfg(self._owner, "music_model_id")
         if not model_id:
             return None
         # A configured id the registry knows to be non-runnable (e.g. a
@@ -1275,10 +1595,8 @@ class _AbstractMusicCapabilityBase:
         return list(MusicModelCapabilitiesRegistry().list_models(task=_normalize_task(task)))
 
     def _registry_spec(self, model_id: str) -> Optional[MusicModelSpec]:
-        try:
-            return MusicModelCapabilitiesRegistry().get(model_id)
-        except Exception:
-            return None
+        # Only "not in the registry" means None; an unreadable registry is an error.
+        return _registry_spec_or_none(model_id)
 
     def available_providers(
         self,
@@ -1355,6 +1673,12 @@ class _AbstractMusicCapabilityBase:
         if not tasks and task:
             tasks = [task]
 
+        capabilities: Dict[str, Any] = {spec.id: _capabilities_dict(spec) for spec in specs}
+        if state.configured_model_id and state.configured_model_id not in capabilities:
+            capabilities[state.configured_model_id] = (
+                MusicModelCapabilitiesRegistry().generic_capabilities("diffusers").to_dict()
+            )
+
         extras = _dedupe_strings([spec.dependency_extra for spec in specs])
         if not extras:
             default_extra = _DEFAULT_DEPENDENCY_EXTRA.get(state.backend_kind)
@@ -1378,6 +1702,10 @@ class _AbstractMusicCapabilityBase:
                 "backend_kinds": [state.backend_kind],
                 "dependency_extras": extras,
                 "detail": state.detail,
+                # model id -> typed capability block, for every model listed above.
+                "capabilities": capabilities,
+                **({"note": ACEMUSIC_NOTE} if state.backend_kind == "acemusic" else {}),
+                **_ignored_environment_field(),
             },
         }
 
@@ -1436,7 +1764,12 @@ class _AbstractMusicCapabilityBase:
 
     def list_operations(self, *, task: Optional[str] = None) -> List[Dict[str, Any]]:
         task_s = _normalize_task(task)
-        tasks = sorted({t for spec in self._registry_models(task=task_s) for t in spec.tasks})
+        # S3: only the tasks a runnable model of THIS backend does (lyrics_to_music where a
+        # model has a native lyrics input), not every task in the registry.
+        tasks = sorted({t for spec in self._own_runnable_specs() for t in _spec_tasks(spec)})
+        if _selected_backend_kind(str(getattr(self, "backend_id", ""))) == "diffusers":
+            # Any configured checkpoint: the generic backend's own block.
+            tasks = sorted(MusicModelCapabilitiesRegistry().generic_capabilities("diffusers").tasks)
         if task_s is not None:
             if task_s not in tasks:
                 return []
@@ -1482,12 +1815,31 @@ class _AbstractMusicCapabilityBase:
             for current_task in tasks
         ]
 
+    def _own_runnable_specs(self) -> List[MusicModelSpec]:
+        kind = _selected_backend_kind(str(getattr(self, "backend_id", "")))
+        # A remote API's record describes its protocol: a retired hosted endpoint does not
+        # change what a (self-hosted) server of that API takes.
+        remote = kind in _REMOTE_BACKEND_KINDS
+        return [
+            spec
+            for spec in self._registry_models()
+            if kind in {str(k) for k in spec.backend_kinds}
+            and (remote or _model_status_is_runnable(spec.status))
+            and spec.capabilities is not None
+        ]
+
     def _supported_output_formats(self) -> List[str]:
-        if _selected_backend_kind(str(getattr(self, "backend_id", ""))) == "acemusic":
-            return ["wav", "mp3", "flac"]
-        if _selected_backend_kind(str(getattr(self, "backend_id", ""))) == "elevenlabs":
-            return ["wav", "mp3"]
-        return ["wav"]
+        """The formats the runnable models of this backend write (from their blocks)."""
+
+        formats: List[str] = []
+        for spec in self._own_runnable_specs():
+            for fmt in spec.capabilities.output.formats:
+                if fmt not in formats:
+                    formats.append(fmt)
+        if not formats and _selected_backend_kind(str(getattr(self, "backend_id", ""))) == "diffusers":
+            # The generic Diffusers backend: its own block's formats.
+            formats = list(MusicModelCapabilitiesRegistry().generic_capabilities("diffusers").output.formats)
+        return formats
 
     def capability_catalog(self, *, task: Optional[str] = None) -> Dict[str, Any]:
         # Resolve availability once: probing remote providers per sub-call would
@@ -1509,6 +1861,110 @@ class _AbstractMusicCapabilityBase:
 
         return self.t2m(prompt, task=task, **kwargs)
 
+    def _runs_model(self, model_id: str) -> bool:
+        """This capability can run `model_id`: a registry model of its own backend, or (local
+        engines that load any checkpoint they are given) an id the registry does not list."""
+
+        kind = self._residency_kind()
+        spec = _registry_spec_or_none(str(model_id).strip())
+        if spec is not None:
+            return kind in {str(k) for k in spec.backend_kinds}
+        if kind in _REMOTE_BACKEND_KINDS:
+            return False  # a remote API runs its own model only
+        canonical = getattr(self, "_canonical_model", None)
+        if callable(canonical):
+            try:
+                canonical(str(model_id))
+            except (ValueError, AbstractMusicError):
+                return False
+        return True
+
+    def _refuse_configured_model_elsewhere(self) -> None:
+        """(b) A model id in the host config (music_<backend>_model_id or the shared
+        music_model_id) that this capability does not run is refused at generation time,
+        naming the capability that runs it, exactly as t2m(model=...)."""
+
+        cfg = getattr(self._owner, "config", None)
+        if isinstance(cfg, dict) and (cfg.get("music_backend_instance") is not None or callable(cfg.get("music_backend_factory"))):
+            return  # an injected backend runs the host's own model
+        kind = self._residency_kind()
+        value, source = _setting(self._owner, kind, "model_id")
+        if value is None or _same_model(str(value), self._residency_model_id_quiet(), kind) or self._runs_model(str(value)):
+            return
+        error = _model_elsewhere_error(self.backend_id, str(value), _registry_spec_or_none(str(value)))
+        raise type(error)(f"{source} = {value!r}: {error}")
+
+    def _residency_model_id_quiet(self) -> Optional[str]:
+        """The model this capability runs by default, without building a backend."""
+
+        kind = self._residency_kind()
+        if kind == "acemusic":
+            return _owner_cfg(self._owner, "music_acemusic_model") or "acemusic/ace-step-api"
+        if kind == "elevenlabs":
+            return _owner_cfg(self._owner, "music_elevenlabs_model") or "music_v1"
+        return None
+
+    def _stated_music_preference(self) -> Tuple[Optional[str], str]:
+        """(preference, where): the host's stated music backend, where this capability can see
+        it: owner.config `music_backend`, owner.config `capabilities_preferred_backends["music"]`,
+        or the AbstractCore registry that built this capability (its constructor's
+        `preferred_backends`; a private attribute, read defensively)."""
+
+        cfg = getattr(self._owner, "config", None)
+        if isinstance(cfg, dict):
+            value = cfg.get("music_backend")
+            if isinstance(value, str) and value.strip():
+                return value, "config key music_backend"
+            prefs = cfg.get("capabilities_preferred_backends")
+            if isinstance(prefs, dict) and isinstance(prefs.get("music"), str) and prefs["music"].strip():
+                return prefs["music"], "config key capabilities_preferred_backends['music']"
+        prefs = getattr(self._core_registry, "_preferred_backends", None)
+        if isinstance(prefs, dict) and isinstance(prefs.get("music"), str) and prefs["music"].strip():
+            return prefs["music"], "the registry's preferred_backends['music']"
+        return None, ""
+
+    def _refuse_unresolved_preference(self) -> None:
+        """(c) Defence against an AbstractCore that falls back to the highest priority when a
+        stated preference names no registered backend exactly (2.41.0 does: "minimax-music3",
+        "minimax", "MiniMaxAI/MiniMax-Music3" or a name with stray spaces select nothing).
+
+        Covers: a preference this capability can see (owner.config `music_backend`,
+        `capabilities_preferred_backends["music"]`, or the building registry's
+        `preferred_backends`) that AbstractCore did NOT resolve, and that names another
+        backend than this one: refused, naming the full id to use.
+        Cannot cover: a preference held somewhere this capability cannot see (a host that
+        resolves backends itself and calls a capability directly). A per-request
+        `provider=` is removed by AbstractCore before the call, so it is invisible too: the
+        guard therefore stays out of the way whenever AbstractCore resolves the stated
+        preference exactly (then a different capability here can only mean `provider=`
+        chose it). Without AbstractCore's selector module, the guard does nothing.
+        """
+
+        preference, where = self._stated_music_preference()
+        if not preference:
+            return
+        try:
+            from abstractcore.capabilities.music_selectors import resolve_music_backend_id  # type: ignore
+        except Exception:
+            return  # an AbstractCore without the selector module: nothing to ask
+        resolved = resolve_music_backend_id(preference)
+        registered = self._core_registry is None or preference in (
+            (getattr(self._core_registry, "_registrations", None) or {}).get("music") or {}
+        )
+        # AbstractCore selects a preference only when it is exactly a registered id.
+        if resolved is not None and resolved == preference and registered:
+            return
+        wanted = _backend_named_by(preference)
+        if wanted is None or wanted == self.backend_id:
+            return
+        from ..prompt_planner import MusicRequestError
+
+        raise MusicRequestError(
+            f"The host asked for music backend {preference!r} ({where}); this capability is {self.backend_id}. "
+            f"This AbstractCore version did not resolve that name and fell back to another backend: use the "
+            f"full id {wanted!r}."
+        )
+
     def _use_requested_model(self, model: Any) -> None:
         """Run THIS request on the checkpoint it names (the route's model).
 
@@ -1518,25 +1974,28 @@ class _AbstractMusicCapabilityBase:
         different one replaces it (the previous one is unloaded first)."""
 
         model_s = str(model or "").strip()
-        build = getattr(self, "_build_backend_for_model", None)
-        if not model_s or not callable(build):
+        if not model_s:
             return
+        build = getattr(self, "_build_backend_for_model", None)
         with self._state_lock:
             current = self._get_backend()
-            current_id = str(getattr(getattr(current, "_config", None), "model_id", "") or "")
+            running = self._residency_model_id()
+            if _same_model(model_s, running, self._residency_kind()):
+                return
             canonical = getattr(self, "_canonical_model", None)
-            wanted_id = canonical(model_s) if callable(canonical) else model_s  # refuses unknown ids
-            if wanted_id == current_id:
+            if not callable(build) or not callable(canonical):
+                # F2: this capability runs one configured model; another name is an error.
+                raise _model_elsewhere_error(self.backend_id, model_s, _registry_spec_or_none(model_s), running)
+            wanted_id = canonical(model_s)  # refuses ids this capability cannot run
+            if wanted_id == running:
                 return
             candidate = build(wanted_id)  # loads nothing; weights load on first use
             if type(current) is not type(candidate):
-                return  # an injected backend (music_backend_instance/factory) stays in charge
+                # An injected backend (music_backend_instance/factory) runs its own model.
+                raise _model_elsewhere_error(self.backend_id, model_s, _registry_spec_or_none(model_s), running)
             unload = getattr(current, "unload", None)
             if callable(unload):
-                try:
-                    unload()
-                except Exception:
-                    pass
+                unload()  # a failed unload is an error: two checkpoints would stay resident
             self._loaded_models.clear()
             self._backend = candidate
 
@@ -1545,7 +2004,7 @@ class _AbstractMusicCapabilityBase:
         prompt: str,
         *,
         lyrics: Optional[str] = None,
-        format: str = "wav",
+        format: Optional[str] = None,
         artifact_store: Any = None,
         run_id: Optional[str] = None,
         tags: Optional[Dict[str, str]] = None,
@@ -1553,20 +2012,25 @@ class _AbstractMusicCapabilityBase:
         task: Optional[str] = None,
         **kwargs: Any,
     ):
-        fmt = str(format or "wav").strip().lower() or "wav"
-        allowed_formats = set(self._supported_output_formats())
-        if fmt not in allowed_formats:
+        # (e) No format named: the model's own (MusicManager picks it and records format_source).
+        fmt = str(format or "").strip().lower() or None
+        if fmt is not None and fmt not in set(self._supported_output_formats()):
             raise CapabilityNotSupportedError(
-                f"format={fmt!r} is not supported by this backend; supported formats: {sorted(allowed_formats)}"
+                f"format={fmt!r} is not supported by this backend; supported formats: {self._supported_output_formats()}"
             )
-
-        task_s = _normalize_task(task) or "text_to_music"
+        task_s = _normalize_task(task)
         sound_effect = task_s == "text_to_audio"
+        self._refuse_unresolved_preference()
+        request_keys = [k for k, v in kwargs.items() if v is not None]  # before any default is filled in
         kwargs["duration_s"] = _requested_seconds(kwargs.pop("duration_s", None), kwargs.pop("seconds", None))
-        if kwargs["duration_s"] is None and sound_effect:
+        task_default_duration = kwargs["duration_s"] is None and sound_effect
+        if task_default_duration:
             kwargs["duration_s"] = SOUND_EFFECT_DEFAULT_SECONDS
-        requested_model = kwargs.pop("model", None) or kwargs.pop("model_id", None)
+        requested_model = kwargs.pop("model", None) or kwargs.pop("model_id", None) or kwargs.pop("music_model_id", None)
         kwargs.pop("model_id", None)
+        kwargs.pop("music_model_id", None)
+        if not requested_model:
+            self._refuse_configured_model_elsewhere()
         self._use_requested_model(requested_model)
 
         mm = self._make_manager()
@@ -1579,15 +2043,29 @@ class _AbstractMusicCapabilityBase:
             kwargs["planning"] = str(planner_mode or "").strip().lower() not in {"0", "false", "no", "none", "off"}
         if "text_planner_mode" not in kwargs:
             kwargs["text_planner_mode"] = planner_mode
-        out = mm.generate_audio(str(prompt or ""), lyrics=lyrics, format=fmt, **kwargs)
+        out = mm.generate_audio(str(prompt or ""), lyrics=lyrics, format=fmt, task=task_s, **kwargs)
+        fmt = str((out.metadata or {}).get("format") or fmt or "") if not isinstance(out, dict) else fmt
 
         if isinstance(out, dict):
             # MusicManager should not return artifact refs here (store=None). Defensive check.
             raise TypeError("Unexpected artifact-ref output; AbstractMusic capability expects bytes output before storage.")
 
-        audio_bytes = bytes(out.data)
+        self.last_metadata = dict(out.metadata or {})
+        sources = _settings_sources(self._owner, self._residency_kind(), request_keys)
+        if task_default_duration and "duration_s" in sources:
+            sources["duration_s"] = f"task default (text_to_audio: {SOUND_EFFECT_DEFAULT_SECONDS:g} s)"
+        self.last_metadata["settings_sources"] = sources
+        from .._retired_env import ignored_environment
+
+        ignored = ignored_environment("plugin")
+        if ignored:
+            # A stray variable changes nothing and fails nothing: recorded, never printed.
+            self.last_metadata["ignored_environment"] = ignored
+        out = replace(out, metadata=self.last_metadata)
         if artifact_store is None:
-            return audio_bytes
+            # F4: still `bytes` (AbstractCore's contract), carrying what ran.
+            return GeneratedAudioBytes(out.data, metadata=self.last_metadata, mime_type=out.mime_type)
+        audio_bytes = bytes(out.data)
 
         # Store with AbstractCore-style tags for durability.
         store = RuntimeArtifactStoreAdapter(artifact_store)
@@ -1596,15 +2074,18 @@ class _AbstractMusicCapabilityBase:
             merged_tags.update({str(k): str(v) for k, v in tags.items()})
 
         merged_metadata: Dict[str, Any] = {}
+        if isinstance(metadata, dict) and metadata:
+            # The caller's values fill gaps and stay under their own key; what the backend
+            # reports about the run (backend, model, device ...) is never overwritten.
+            merged_metadata.update(metadata)
+            merged_metadata["caller_metadata"] = dict(metadata)
         if isinstance(out.metadata, dict):
             merged_metadata.update(out.metadata)
-        if isinstance(metadata, dict):
-            merged_metadata.update(metadata)
 
         return store.store_bytes(
             audio_bytes,
-            content_type=str(out.mime_type or ("audio/wav" if fmt == "wav" else "application/octet-stream")),
-            filename=f"music.{fmt}",
+            content_type=str(out.mime_type or "application/octet-stream"),
+            filename=f"music.{fmt}" if fmt else "music",
             run_id=str(run_id) if run_id else None,
             tags=merged_tags,
             metadata=merged_metadata or None,
@@ -1627,8 +2108,7 @@ class _AbstractMusicAceMusicCapability(_AbstractMusicCapabilityBase):
 
         base_url = (
             _owner_cfg(self._owner, "music_acemusic_base_url")
-            or _env("ACEMUSIC_BASE_URL")
-            or "https://api.acemusic.ai"
+            or ACEMUSIC_HOSTED_BASE_URL
         )
         api_key = (
             _owner_cfg(self._owner, "music_acemusic_api_key")
@@ -1637,21 +2117,14 @@ class _AbstractMusicAceMusicCapability(_AbstractMusicCapabilityBase):
         model = (
             _owner_cfg(self._owner, "music_acemusic_model")
         )
-        timeout_s = _owner_cfg_any(self._owner, "music_acemusic_timeout_s")
-
-        def _to_float(v: Any, default: float) -> float:
-            try:
-                return float(v)
-            except Exception:
-                return float(default)
 
         from ..backends.acemusic import AceMusicBackend, AceMusicBackendConfig
 
         cfg = AceMusicBackendConfig(
-            base_url=str(base_url or "https://api.acemusic.ai"),
+            base_url=str(base_url or ACEMUSIC_HOSTED_BASE_URL),
             api_key=str(api_key) if api_key is not None else None,
             model=str(model).strip() if isinstance(model, str) and model.strip() else None,
-            timeout_s=_to_float(timeout_s, 600.0),
+            timeout_s=_float_setting(self._owner, "acemusic", "timeout_s", 600.0, generic=False),
         )
         self._backend = AceMusicBackend(config=cfg)
         return self._backend
@@ -1673,7 +2146,6 @@ class _AbstractMusicElevenLabsMusicCapability(_AbstractMusicCapabilityBase):
 
         base_url = (
             _owner_cfg(self._owner, "music_elevenlabs_base_url")
-            or _env("ELEVENLABS_BASE_URL")
             or "https://api.elevenlabs.io"
         )
         api_key = (
@@ -1682,14 +2154,9 @@ class _AbstractMusicElevenLabsMusicCapability(_AbstractMusicCapabilityBase):
         )
         model = _owner_cfg(self._owner, "music_elevenlabs_model") or "music_v1"
         output_format = _owner_cfg(self._owner, "music_elevenlabs_output_format")
-        composition_mode = _owner_cfg(self._owner, "music_composition_mode") or "auto"
-        timeout_s = _owner_cfg_any(self._owner, "music_elevenlabs_timeout_s")
-
-        def _to_float(v: Any, default: float) -> float:
-            try:
-                return float(v)
-            except Exception:
-                return float(default)
+        composition_mode = _choice_setting(
+            self._owner, "elevenlabs", "composition_mode", "auto", ("auto", "prompt", "plan")
+        )
 
         from ..backends.elevenlabs_music import ElevenLabsMusicBackend, ElevenLabsMusicBackendConfig
 
@@ -1697,9 +2164,9 @@ class _AbstractMusicElevenLabsMusicCapability(_AbstractMusicCapabilityBase):
             base_url=str(base_url or "https://api.elevenlabs.io"),
             api_key=str(api_key) if api_key is not None else None,
             model=str(model or "music_v1"),
-            timeout_s=_to_float(timeout_s, 600.0),
+            timeout_s=_float_setting(self._owner, "elevenlabs", "timeout_s", 600.0, generic=False),
             output_format=str(output_format).strip() if isinstance(output_format, str) and output_format.strip() else None,
-            composition_mode=str(composition_mode or "auto"),
+            composition_mode=composition_mode,
         )
         self._backend = ElevenLabsMusicBackend(config=cfg)
         return self._backend
@@ -1720,46 +2187,27 @@ class _AbstractMusicDiffusersCapability(_AbstractMusicCapabilityBase):
         except NotImplementedError:
             pass
 
-        model_id = _require_model_id(self._owner)
+        model_id = _require_model_id(self._owner, "diffusers")
         if not model_id:
             raise AbstractMusicError(
-                "Missing music_model_id / ABSTRACTMUSIC_MODEL_ID. "
+                "Missing music_model_id. "
                 "Configure a local Diffusers audio model id (checkpoint license varies)."
             )
 
-        device = _owner_cfg(self._owner, "music_device") or _env("ABSTRACTMUSIC_DEVICE", "auto")
-        dtype = _owner_cfg(self._owner, "music_torch_dtype") or _env("ABSTRACTMUSIC_TORCH_DTYPE", "auto")
-        pipeline_class = _owner_cfg(self._owner, "music_pipeline_class") or _env("ABSTRACTMUSIC_PIPELINE_CLASS")
-
-        # Optional numeric config.
-        steps = _owner_cfg_any(self._owner, "music_num_inference_steps") or _env("ABSTRACTMUSIC_NUM_INFERENCE_STEPS")
-        duration_s = _owner_cfg_any(self._owner, "music_duration_s") or _env("ABSTRACTMUSIC_DURATION_S")
-        guidance_scale = _owner_cfg_any(self._owner, "music_guidance_scale") or _env("ABSTRACTMUSIC_GUIDANCE_SCALE")
-
-        def _to_int(v: Any, default: int) -> int:
-            try:
-                return int(v)
-            except Exception:
-                return int(default)
-
-        def _to_float_or_none(v: Any) -> Optional[float]:
-            if v is None:
-                return None
-            try:
-                return float(v)
-            except Exception:
-                return None
-
         from ..backends.diffusers_audio import DiffusersAudioBackend, DiffusersAudioBackendConfig
 
+        owner, kind = self._owner, "diffusers"
         cfg = DiffusersAudioBackendConfig(
             model_id=str(model_id),
-            device=str(device or "auto"),
-            torch_dtype=str(dtype or "auto"),
-            pipeline_class=str(pipeline_class).strip() if isinstance(pipeline_class, str) and pipeline_class.strip() else None,
-            num_inference_steps=_to_int(steps, 50),
-            duration_s=_to_float_or_none(duration_s) if duration_s is not None else 10.0,
-            guidance_scale=_to_float_or_none(guidance_scale),
+            device=_text_setting(owner, kind, "device", "auto"),
+            torch_dtype=_text_setting(owner, kind, "torch_dtype", "auto"),
+            pipeline_class=_text_setting(owner, kind, "pipeline_class", None),
+            num_inference_steps=_int_setting(owner, kind, "num_inference_steps", 50),
+            duration_s=_float_setting(owner, kind, "duration_s", 10.0),
+            guidance_scale=_float_setting(owner, kind, "guidance_scale", None, minimum=0.0),
+            # Opt-in only (key music_allow_cpu_retry, parsed strictly): one CPU retry after an MPS
+            # failure with device auto; recorded by the backend as device_fallback_from.
+            auto_retry_cpu_on_mps_error=_bool_setting(owner, kind, "allow_cpu_retry", False),
         )
         self._backend = DiffusersAudioBackend(config=cfg)
         return self._backend
@@ -1786,36 +2234,42 @@ class _AbstractMusicAceStepCapability(_AbstractMusicCapabilityBase):
         except NotImplementedError:
             pass
 
-        model_id = _require_model_id(self._owner) or "ACE-Step/acestep-v15-xl-turbo-diffusers"
-        device = _owner_cfg(self._owner, "music_device") or _env("ABSTRACTMUSIC_DEVICE", "auto")
-        dtype = _owner_cfg(self._owner, "music_torch_dtype") or _env("ABSTRACTMUSIC_TORCH_DTYPE", "auto")
+        self._backend = self._build_backend_for_model(
+            _require_model_id(self._owner, "acestep") or "ACE-Step/acestep-v15-xl-turbo-diffusers"
+        )
+        return self._backend
 
-        steps = _owner_cfg_any(self._owner, "music_num_inference_steps") or _env("ABSTRACTMUSIC_NUM_INFERENCE_STEPS")
-        duration_s = _owner_cfg_any(self._owner, "music_duration_s") or _env("ABSTRACTMUSIC_DURATION_S")
+    def _canonical_model(self, model_id: str) -> str:
+        """An AceStepPipeline checkpoint: a registry ACE-Step id, or another Hugging Face id
+        (loaded as named); a registry model of another backend is refused."""
 
-        def _to_int(v: Any, default: int) -> int:
-            try:
-                return int(v)
-            except Exception:
-                return int(default)
+        model = require_hf_repo_id(str(model_id), field_name="model")
+        spec = _registry_spec_or_none(model)
+        if spec is not None and "acestep" not in {str(k) for k in spec.backend_kinds}:
+            raise _model_elsewhere_error(self.backend_id, model, spec)
+        return model
 
-        def _to_float(v: Any, default: float) -> float:
-            try:
-                return float(v)
-            except Exception:
-                return float(default)
+    def _build_backend_for_model(self, model_id: str):
+        owner, kind = self._owner, "acestep"
+        steps = _int_setting(owner, kind, "num_inference_steps", None)
 
         from ..backends.acestep import AceStepBackend, AceStepBackendConfig
 
+        shift = _float_setting(owner, kind, "shift", None)
+        extra_cfg: Dict[str, Any] = {} if shift is None else {"shift": shift}
         cfg = AceStepBackendConfig(
+            **extra_cfg,
+            revision=_text_setting(owner, kind, "revision", None),
             model_id=str(model_id),
-            device=str(device or "auto"),
-            torch_dtype=str(dtype or "auto"),
-            num_inference_steps=_to_int(steps, 8) if steps is not None else None,
-            duration_s=_to_float(duration_s, 10.0),
+            device=_text_setting(owner, kind, "device", "auto"),
+            torch_dtype=_text_setting(owner, kind, "torch_dtype", "auto"),
+            num_inference_steps=steps,
+            duration_s=_float_setting(owner, kind, "duration_s", 10.0),
+            # Opt-in only (key music_allow_cpu_retry, parsed strictly): one CPU retry after an MPS
+            # failure with device auto; recorded by the backend as device_fallback_from.
+            auto_retry_cpu_on_mps_error=_bool_setting(owner, kind, "allow_cpu_retry", False),
         )
-        self._backend = AceStepBackend(config=cfg)
-        return self._backend
+        return AceStepBackend(config=cfg)
 
 
 class _AbstractMusicStableAudio3Capability(_AbstractMusicCapabilityBase):
@@ -1833,7 +2287,7 @@ class _AbstractMusicStableAudio3Capability(_AbstractMusicCapabilityBase):
             pass
 
         self._backend = self._build_backend_for_model(
-            _require_model_id(self._owner) or "stabilityai/stable-audio-3-small-music"
+            _require_model_id(self._owner, "stable-audio-3") or "stabilityai/stable-audio-3-small-music"
         )
         return self._backend
 
@@ -1845,41 +2299,22 @@ class _AbstractMusicStableAudio3Capability(_AbstractMusicCapabilityBase):
     def _build_backend_for_model(self, model_id: str):
         """A backend for one SA3 checkpoint (cheap: weights load on first use)."""
 
-        device = _owner_cfg(self._owner, "music_device") or _env("ABSTRACTMUSIC_DEVICE", "auto")
-        dtype = _owner_cfg(self._owner, "music_torch_dtype") or _env("ABSTRACTMUSIC_TORCH_DTYPE", "auto")
-        steps = _owner_cfg_any(self._owner, "music_num_inference_steps") or _env("ABSTRACTMUSIC_NUM_INFERENCE_STEPS")
-        duration_s = _owner_cfg_any(self._owner, "music_duration_s") or _env("ABSTRACTMUSIC_DURATION_S")
-        guidance_scale = _owner_cfg_any(self._owner, "music_guidance_scale") or _env("ABSTRACTMUSIC_GUIDANCE_SCALE")
-
-        def _to_int(v: Any, default: int) -> int:
-            try:
-                return int(v)
-            except Exception:
-                return int(default)
-
-        def _to_float(v: Any, default: float) -> float:
-            try:
-                return float(v)
-            except Exception:
-                return float(default)
-
-        def _to_float_or_none(v: Any) -> Optional[float]:
-            try:
-                return float(v)
-            except Exception:
-                return None
-
         from ..backends.stable_audio_3 import StableAudio3Backend, StableAudio3BackendConfig
 
+        owner, kind = self._owner, "stable-audio-3"
         cfg = StableAudio3BackendConfig(
+            torch_compile=_bool_setting(owner, kind, "torch_compile", False),
             model_id=str(model_id),
-            device=str(device or "auto"),
-            torch_dtype=str(dtype or "auto"),
+            device=_text_setting(owner, kind, "device", "auto"),
+            torch_dtype=_text_setting(owner, kind, "torch_dtype", "auto"),
             # Unset = the checkpoint's own default (5 s SFX, 30 s music).
-            duration_s=_to_float_or_none(duration_s) if duration_s is not None else None,
+            duration_s=_float_setting(owner, kind, "duration_s", None),
             # Model cards: 8 steps, cfg 1.0 (adversarially post-trained checkpoints).
-            num_inference_steps=_to_int(steps, 8),
-            guidance_scale=_to_float(guidance_scale, 1.0),
+            num_inference_steps=_int_setting(owner, kind, "num_inference_steps", 8),
+            guidance_scale=_float_setting(owner, kind, "guidance_scale", 1.0, minimum=0.0),
+            # Opt-in only (key music_allow_cpu_retry, parsed strictly): one CPU retry after an MPS
+            # failure with device auto; recorded by the backend as device_fallback_from.
+            auto_retry_cpu_on_mps_error=_bool_setting(owner, kind, "allow_cpu_retry", False),
         )
         return StableAudio3Backend(config=cfg)
 
@@ -1898,7 +2333,9 @@ class _AbstractMusicMiniMaxMusic3Capability(_AbstractMusicCapabilityBase):
         except NotImplementedError:
             pass
 
-        self._backend = self._build_backend_for_model(_require_model_id(self._owner) or _MINIMAX_MUSIC3_MODEL_ID)
+        self._backend = self._build_backend_for_model(
+            _require_model_id(self._owner, "minimax-music3") or _MINIMAX_MUSIC3_MODEL_ID
+        )
         return self._backend
 
     def _canonical_model(self, model_id: str) -> str:
@@ -1909,67 +2346,34 @@ class _AbstractMusicMiniMaxMusic3Capability(_AbstractMusicCapabilityBase):
     def _build_backend_for_model(self, model_id: str):
         """A MiniMax-Music3 backend (cheap: no runtime import, weights load on first use)."""
 
-        def _setting(key: str, env_key: str) -> Any:
-            value = _owner_cfg_any(self._owner, key)
-            if value is None or (isinstance(value, str) and not value.strip()):
-                value = _env(env_key)
-            return value
-
-        def _to_int(v: Any, default: int) -> int:
-            try:
-                return int(v)
-            except Exception:
-                return int(default)
-
-        def _to_float(v: Any, default: float) -> float:
-            try:
-                return float(v)
-            except Exception:
-                return float(default)
-
-        def _flag(v: Any, default: bool) -> bool:
-            if v is None or (isinstance(v, str) and not v.strip()):
-                return default
-            if isinstance(v, bool):
-                return v
-            return str(v).strip().lower() in {"1", "true", "yes", "on"}
-
         from ..backends.minimax_music3 import MiniMaxMusic3Backend, MiniMaxMusic3BackendConfig
 
+        owner, kind = self._owner, "minimax-music3"
         defaults = MiniMaxMusic3BackendConfig.__dataclass_fields__
-        lm_bits = _setting("music_lm_bits", "ABSTRACTMUSIC_LM_BITS")
-        cfg = MiniMaxMusic3BackendConfig(
+        lm_bits = _int_setting(owner, kind, "lm_bits", None)
+        settings = dict(
             model_id=str(model_id),
-            runtime=str(_setting("music_runtime", "ABSTRACTMUSIC_RUNTIME") or "auto"),
-            device=str(_setting("music_device", "ABSTRACTMUSIC_DEVICE") or "auto"),
-            dtype=str(_setting("music_torch_dtype", "ABSTRACTMUSIC_TORCH_DTYPE") or "auto"),
-            memory_mode=str(_setting("music_memory_mode", "ABSTRACTMUSIC_MEMORY_MODE") or "auto"),
-            duration_s=_to_float(_setting("music_duration_s", "ABSTRACTMUSIC_DURATION_S"), defaults["duration_s"].default),
-            num_inference_steps=_to_int(
-                _setting("music_num_inference_steps", "ABSTRACTMUSIC_NUM_INFERENCE_STEPS"),
-                defaults["num_inference_steps"].default,
-            ),
-            guidance_scale=_to_float(
-                _setting("music_guidance_scale", "ABSTRACTMUSIC_GUIDANCE_SCALE"), defaults["guidance_scale"].default
-            ),
-            lm_bits=_to_int(lm_bits, 0) or None,
-            allow_early_end=str(_setting("music_allow_early_end", "ABSTRACTMUSIC_ALLOW_EARLY_END") or "")
-            .strip()
-            .lower()
-            in {"1", "true", "yes", "on"},
-            structure_fill=_flag(_setting("music_structure_fill", "ABSTRACTMUSIC_STRUCTURE_FILL"), True),
-            silence_after_song_end=_flag(
-                _setting("music_silence_after_song_end", "ABSTRACTMUSIC_SILENCE_AFTER_SONG_END"), True
-            ),
-            fade_out_s=(
-                None
-                if _setting("music_fade_out_s", "ABSTRACTMUSIC_FADE_OUT_S") in (None, "")
-                else _to_float(_setting("music_fade_out_s", "ABSTRACTMUSIC_FADE_OUT_S"), 1.0)
-            ),
+            runtime=_choice_setting(owner, kind, "runtime", "auto", ("auto", "mlx", "torch")),
+            device=_text_setting(owner, kind, "device", "auto"),
+            dtype=_text_setting(owner, kind, "torch_dtype", "auto"),
+            memory_mode=_choice_setting(owner, kind, "memory_mode", "auto", ("auto", "resident", "staged")),
+            duration_s=_float_setting(owner, kind, "duration_s", defaults["duration_s"].default),
+            num_inference_steps=_int_setting(owner, kind, "num_inference_steps", defaults["num_inference_steps"].default),
+            guidance_scale=_float_setting(owner, kind, "guidance_scale", defaults["guidance_scale"].default, minimum=0.0),
+            lm_bits=lm_bits,
+            revision=_text_setting(owner, kind, "revision", None),
+            allow_early_end=_bool_setting(owner, kind, "allow_early_end", False),
+            structure_fill=_bool_setting(owner, kind, "structure_fill", True),
+            silence_after_song_end=_bool_setting(owner, kind, "silence_after_song_end", True),
+            fade_out_s=_float_setting(owner, kind, "fade_out_s", None, minimum=0.0),
             # Discovery only offers this model once its weights are cached; a ~28.6 GB
             # download never starts from inside a capability call.
             local_files_only=True,
         )
+        try:
+            cfg = MiniMaxMusic3BackendConfig(**settings)
+        except ValueError as e:
+            raise MusicConfigError(f"{e}{_settings_hint(owner, kind)}") from e
         return MiniMaxMusic3Backend(config=cfg)
 
 
@@ -1987,32 +2391,21 @@ class _AbstractMusicStableAudioCapability(_AbstractMusicCapabilityBase):
         except NotImplementedError:
             pass
 
-        model_id = _require_model_id(self._owner) or "stabilityai/stable-audio-open-small"
-        device = _owner_cfg(self._owner, "music_device") or _env("ABSTRACTMUSIC_DEVICE", "auto")
-        steps = _owner_cfg_any(self._owner, "music_num_inference_steps") or _env("ABSTRACTMUSIC_NUM_INFERENCE_STEPS")
-        duration_s = _owner_cfg_any(self._owner, "music_duration_s") or _env("ABSTRACTMUSIC_DURATION_S")
-        guidance_scale = _owner_cfg_any(self._owner, "music_guidance_scale") or _env("ABSTRACTMUSIC_GUIDANCE_SCALE")
-
-        def _to_int(v: Any, default: int) -> int:
-            try:
-                return int(v)
-            except Exception:
-                return int(default)
-
-        def _to_float(v: Any, default: float) -> float:
-            try:
-                return float(v)
-            except Exception:
-                return float(default)
+        model_id = _require_model_id(self._owner, "stable-audio") or "stabilityai/stable-audio-open-small"
 
         from ..backends.stable_audio import StableAudioBackend, StableAudioBackendConfig
 
+        owner, kind = self._owner, "stable-audio"
         cfg = StableAudioBackendConfig(
+            torch_compile=_bool_setting(owner, kind, "torch_compile", False),
             model_id=str(model_id),
-            device=str(device or "auto"),
-            duration_s=_to_float(duration_s, 11.0),
-            num_inference_steps=_to_int(steps, 8),
-            guidance_scale=_to_float(guidance_scale, 1.0),
+            device=_text_setting(owner, kind, "device", "auto"),
+            duration_s=_float_setting(owner, kind, "duration_s", 11.0),
+            num_inference_steps=_int_setting(owner, kind, "num_inference_steps", 8),
+            guidance_scale=_float_setting(owner, kind, "guidance_scale", 1.0, minimum=0.0),
+            # Opt-in only (key music_allow_cpu_retry, parsed strictly): one CPU retry after an MPS
+            # failure with device auto; recorded by the backend as device_fallback_from.
+            auto_retry_cpu_on_mps_error=_bool_setting(owner, kind, "allow_cpu_retry", False),
         )
         self._backend = StableAudioBackend(config=cfg)
         return self._backend
@@ -2023,21 +2416,24 @@ def register(registry: Any) -> None:
 
     registry.register_music_backend(
         backend_id=_AbstractMusicAceMusicCapability.backend_id,
-        factory=lambda owner: _AbstractMusicAceMusicCapability(owner),
-        priority=50,
-        description="AbstractMusic ACE Music remote API path (lightweight base install; no local model runtime).",
+        factory=lambda owner, _cls=_AbstractMusicAceMusicCapability: _cls(owner, registry=registry),
+        # Lowest: never what AbstractCore picks when the host states no preference.
+        priority=ACEMUSIC_PRIORITY,
+        description="AbstractMusic ACE Music remote API path (lightweight base install; no local model runtime). "
+        + ACEMUSIC_NOTE,
         config_hint="Set music_acemusic_api_key or ACEMUSIC_API_KEY. "
-        "Optional: set music_acemusic_base_url or ACEMUSIC_BASE_URL (default: https://api.acemusic.ai), "
+        f"Set music_acemusic_base_url to a self-hosted ACE-Step API server (the hosted "
+        f"{ACEMUSIC_HOSTED_BASE_URL} retired this API), "
         "and music_text_planner / music_text_planner_factory or a narrow host text service for text planning.",
     )
 
     registry.register_music_backend(
         backend_id=_AbstractMusicElevenLabsMusicCapability.backend_id,
-        factory=lambda owner: _AbstractMusicElevenLabsMusicCapability(owner),
-        priority=45,
+        factory=lambda owner, _cls=_AbstractMusicElevenLabsMusicCapability: _cls(owner, registry=registry),
+        priority=ELEVENLABS_PRIORITY,
         description="AbstractMusic ElevenLabs Music remote API path (music generation endpoints only).",
         config_hint="Set music_elevenlabs_api_key or ELEVENLABS_API_KEY. "
-        "Optional: set music_elevenlabs_base_url or ELEVENLABS_BASE_URL "
+        "Optional: set music_elevenlabs_base_url "
         "(default: https://api.elevenlabs.io), music_elevenlabs_model='music_v1', "
         "music_composition_mode='auto'/'prompt'/'plan', and a host text planner for richer composition plans. "
         "Voice/TTS endpoints are intentionally not exposed here; use AbstractVoice for voice.",
@@ -2045,7 +2441,7 @@ def register(registry: Any) -> None:
 
     registry.register_music_backend(
         backend_id=_AbstractMusicAceStepCapability.backend_id,
-        factory=lambda owner: _AbstractMusicAceStepCapability(owner),
+        factory=lambda owner, _cls=_AbstractMusicAceStepCapability: _cls(owner, registry=registry),
         priority=30,
         description="AbstractMusic ACE-Step path (in-process, package-owned AceStepPipeline adapter).",
         config_hint="Optional: set music_model_id to a HF repo id "
@@ -2057,7 +2453,7 @@ def register(registry: Any) -> None:
 
     registry.register_music_backend(
         backend_id=_AbstractMusicStableAudio3Capability.backend_id,
-        factory=lambda owner: _AbstractMusicStableAudio3Capability(owner),
+        factory=lambda owner, _cls=_AbstractMusicStableAudio3Capability: _cls(owner, registry=registry),
         priority=10,
         description="AbstractMusic Stable Audio 3 path (internal package-owned runtime; gated Hugging Face weights).",
         config_hint="Optional: set music_model_id to 'stabilityai/stable-audio-3-small-music' "
@@ -2068,7 +2464,7 @@ def register(registry: Any) -> None:
 
     registry.register_music_backend(
         backend_id=_AbstractMusicMiniMaxMusic3Capability.backend_id,
-        factory=lambda owner: _AbstractMusicMiniMaxMusic3Capability(owner),
+        factory=lambda owner, _cls=_AbstractMusicMiniMaxMusic3Capability: _cls(owner, registry=registry),
         priority=20,
         description="AbstractMusic MiniMax-Music3 path (package-owned runtimes: MLX on Apple silicon, "
         "torch on CUDA/MPS/CPU): lyrics + description to full songs with vocals, up to 6 minutes, 44.1 kHz stereo.",
@@ -2088,7 +2484,7 @@ def register(registry: Any) -> None:
 
     registry.register_music_backend(
         backend_id=_AbstractMusicStableAudioCapability.backend_id,
-        factory=lambda owner: _AbstractMusicStableAudioCapability(owner),
+        factory=lambda owner, _cls=_AbstractMusicStableAudioCapability: _cls(owner, registry=registry),
         priority=8,
         description="AbstractMusic Stable Audio Open Small path (stable-audio-tools; gated Hugging Face weights).",
         config_hint="Optional: set music_model_id to 'stabilityai/stable-audio-open-small'. "
@@ -2099,10 +2495,10 @@ def register(registry: Any) -> None:
 
     registry.register_music_backend(
         backend_id=_AbstractMusicDiffusersCapability.backend_id,
-        factory=lambda owner: _AbstractMusicDiffusersCapability(owner),
+        factory=lambda owner, _cls=_AbstractMusicDiffusersCapability: _cls(owner, registry=registry),
         priority=0,
         description="AbstractMusic local generation via Diffusers audio pipeline.",
-        config_hint="Set music_model_id (or ABSTRACTMUSIC_MODEL_ID) to a Diffusers audio model id "
+        config_hint="Set music_model_id to a Diffusers audio model id "
         "(checkpoint license varies). Local filesystem paths are rejected. "
         "Optionally set music_device='auto'/'cuda'/'mps'/'cpu' and "
         "music_text_planner / music_text_planner_factory or a narrow host text service for text planning.",

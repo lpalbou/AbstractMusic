@@ -16,8 +16,10 @@ import wave
 from dataclasses import dataclass, replace
 from typing import Any, Dict, Optional, Tuple
 
-from ..errors import CapabilityNotSupportedError, OptionalDependencyMissingError
+from ..errors import CapabilityNotSupportedError, OptionalDependencyMissingError, UnknownModelError
 from ..huggingface import require_hf_repo_id
+from .base_backend import generic_block as _generic_block
+from . import _request_checks as _checks
 from ..types import AudioGenerationRequest, GeneratedAsset, MusicBackendCapabilities
 
 
@@ -70,25 +72,43 @@ def _resolve_device(torch_mod: Any, device: str) -> str:
     return "cpu"
 
 
-def _resolve_dtype(torch_mod: Any, dtype: str, *, device: str) -> Any:
-    d = str(dtype or "").strip().lower() or "float32"
+_BACKEND_NAME = "Diffusers (abstractmusic:diffusers)"
+_DTYPE_NAMES = {"auto": "auto", "float16": "float16", "fp16": "float16", "half": "float16", "bfloat16": "bfloat16",
+                "bf16": "bfloat16", "float32": "float32", "fp32": "float32", "float": "float32"}
+#: Pipeline arguments the backend fills from request fields; an `extra` key may not set them.
+_MAPPED_PIPELINE_ARGS = frozenset({
+    "prompt", "num_inference_steps", "guidance_scale", "negative_prompt", "generator", "audio_length_in_s",
+    "audio_end_in_s",
+})
+#: Keys the CLI forwards to every engine with a value meaning "no choice".
+_NEUTRAL_EXTRA = {"composition_mode": ("auto",), "instrumental": (False,)}
+
+
+def resolve_dtype_name(dtype: Any, *, device: str, backend: str = _BACKEND_NAME) -> str:
+    """The dtype to load: `auto` chooses (float16 on CUDA/MPS, float32 on CPU); an explicit
+    dtype the device cannot run raises. Never substituted."""
+
+    raw = str(dtype or "").strip().lower() or "auto"
+    d = _DTYPE_NAMES.get(raw)
     dev = str(device or "").strip().lower() or "cpu"
-
+    if d is None:
+        raise _checks.MusicRequestError(f"{backend}: torch_dtype={dtype!r} is not one of auto, float16, bfloat16, float32.")
     if d == "auto":
-        # Practical default:
-        # - float16 on CUDA/MPS accelerators
-        # - float32 on CPU for broadest correctness
-        d = "float16" if dev in {"cuda", "mps"} else "float32"
+        return "float16" if dev in {"cuda", "mps"} else "float32"
+    if d == "float16" and dev == "cpu":
+        raise _checks.MusicRequestError(
+            f"{backend}: torch_dtype='float16' is not supported on the CPU. Use torch_dtype='float32' (or 'auto')."
+        )
+    if d == "bfloat16" and dev not in {"cuda", "xpu"}:
+        raise _checks.MusicRequestError(
+            f"{backend}: torch_dtype='bfloat16' is supported on cuda/xpu only by this backend; device is {dev!r}. "
+            "Use torch_dtype='float32' (or 'auto')."
+        )
+    return d
 
-    if d in {"float16", "fp16"}:
-        if dev == "cpu":
-            # float16 on CPU is not broadly supported and Diffusers warns loudly.
-            return torch_mod.float32
-        return torch_mod.float16
-    if d in {"bfloat16", "bf16"}:
-        # bfloat16 is typically only viable on CUDA-class accelerators.
-        return torch_mod.bfloat16 if dev in {"cuda", "xpu"} else torch_mod.float32
-    return torch_mod.float32
+
+def _resolve_dtype(torch_mod: Any, dtype: str, *, device: str, backend: str = _BACKEND_NAME) -> Any:
+    return getattr(torch_mod, resolve_dtype_name(dtype, device=device, backend=backend))
 
 
 def _coerce_waveform_to_np(audio: Any) -> Tuple[Any, int]:
@@ -140,6 +160,31 @@ def _encode_wav_bytes(audio_np: Any, *, sample_rate: int) -> bytes:
     return buf.getvalue()
 
 
+def _pipeline_text_lengths(pipe: Any, prompt: str, negative_prompt: Optional[str], *, backend: str) -> Dict[str, Any]:
+    """Refuse text a Diffusers audio pipeline would cut: StableAudioPipeline and AudioLDM2Pipeline
+    tokenize the prompt (and negative prompt) with truncation=True at each tokenizer's
+    model_max_length. Tokenizers checked: `tokenizer` and `tokenizer_2` (a VITS tokenizer reads the
+    transcription, not the prompt, and is skipped). A pipeline exposing none is recorded unchecked."""
+
+    out: Dict[str, Any] = {}
+    texts = [("prompt", prompt)]
+    if isinstance(negative_prompt, str) and negative_prompt.strip():
+        texts.append(("negative_prompt", negative_prompt))
+    for attr in ("tokenizer", "tokenizer_2"):
+        tokenizer = getattr(pipe, attr, None)
+        limit = getattr(tokenizer, "model_max_length", None)
+        if tokenizer is None or "vits" in type(tokenizer).__name__.lower():
+            continue
+        if not isinstance(limit, int) or not 0 < limit < 1_000_000:
+            continue
+        for field, text in texts:
+            out[f"{field}@{attr}"] = _checks.refuse_over_long(
+                text, tokenizer, limit, field=field, backend=backend,
+                where=f"{type(pipe).__name__}.{attr} model_max_length {limit}",
+            )
+    return out or {"checked": False, "reason": f"{type(pipe).__name__} exposes no tokenizer with a model_max_length"}
+
+
 def _reject_known_incompatible_model(model_id: str) -> None:
     """Fail fast on checkpoints the registry knows no Diffusers pipeline can load.
 
@@ -151,8 +196,9 @@ def _reject_known_incompatible_model(model_id: str) -> None:
         from ..model_capabilities import MusicModelCapabilitiesRegistry
 
         spec = MusicModelCapabilitiesRegistry().get(str(model_id))
-    except Exception:
-        return  # unknown ids stay the pipeline's problem
+    except UnknownModelError:
+        return  # an id the registry does not list: the pipeline loads it or fails on it
+    # Any other failure (an unreadable registry) is raised: the layout check is never skipped silently.
     if str(spec.status).startswith("incompatible"):
         raise CapabilityNotSupportedError(
             f"{model_id} is published in a repository layout no Diffusers pipeline can load "
@@ -164,19 +210,21 @@ def _reject_known_incompatible_model(model_id: str) -> None:
 class DiffusersAudioBackendConfig:
     model_id: str
     device: str = "auto"
-    torch_dtype: str = "float16"
+    # auto: float16 on CUDA/MPS, float32 on CPU (the old "float16" default did the same by
+    # silently replacing float16 on the CPU; an explicit float16 on the CPU now raises).
+    torch_dtype: str = "auto"
     pipeline_class: Optional[str] = None  # e.g. "AudioLDMPipeline", "AudioLDM2Pipeline", "StableAudioPipeline"
     num_inference_steps: int = 50
     guidance_scale: Optional[float] = None
     duration_s: Optional[float] = 10.0
     sampling_rate: Optional[int] = None
-    # When running on Apple Silicon MPS, some vocoder convs can raise:
-    # "Output channels > 65536 not supported at the MPS device."
-    # We retry on CPU with an explicit warning. #FALLBACK : MPS limitation
-    auto_retry_cpu_on_mps_error: bool = True
+    # On Apple Silicon MPS some vocoder convs raise "Output channels > 65536 not supported at
+    # the MPS device." True allows ONE CPU float32 retry then, only with device='auto' (off by default).
+    auto_retry_cpu_on_mps_error: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "model_id", require_hf_repo_id(self.model_id, field_name="model_id"))
+        _checks.check_cpu_retry_switch(self.device, self.auto_retry_cpu_on_mps_error, backend=_BACKEND_NAME)
 
 
 class DiffusersAudioBackend:
@@ -188,6 +236,8 @@ class DiffusersAudioBackend:
         self._config = config
         self._pipe = None
         self._pipe_device = None
+        self._pipe_dtype: Optional[str] = None
+        self._device_fallback: Optional[Dict[str, Any]] = None
 
         mid = str(config.model_id or "").strip()
         if not mid:
@@ -201,6 +251,8 @@ class DiffusersAudioBackend:
         """Best-effort: release the Diffusers pipeline and free allocator caches."""
         self._pipe = None
         self._pipe_device = None
+        self._pipe_dtype = None
+        self._device_fallback = None
         try:
             torch = _lazy_import_torch()
             if hasattr(torch, "cuda") and torch.cuda.is_available():
@@ -222,18 +274,20 @@ class DiffusersAudioBackend:
             pass
 
     def get_capabilities(self) -> MusicBackendCapabilities:
-        return MusicBackendCapabilities(
-            supported_tasks=("text_to_music", "text_to_audio"),
-            output_formats=("wav",),
-            supports_lyrics=False,
-            supports_negative_prompt=None,
-            supports_guidance_scale=None,
+        # What this backend's code does with a request, whatever the checkpoint (the generic block).
+        return _checks.flat_capabilities(
+            _generic_block("diffusers"),
             model_id=str(self._config.model_id),
+            unknown_model=dict(
+                supported_tasks=("text_to_music", "text_to_audio"),
+                output_formats=("wav",),
+                supports_lyrics=False,
+            ),
             official_8bit_available=False,
             preferred_precision="official pipeline dtype; prefer official 8-bit artifacts when available",
         )
 
-    def _load_pipe(self):
+    def _load_pipe(self, *, device_override: Optional[str] = None, dtype_override: Optional[str] = None):
         if self._pipe is not None:
             return self._pipe
 
@@ -241,19 +295,9 @@ class DiffusersAudioBackend:
         torch = _lazy_import_torch()
         diffusers, DiffusionPipeline = _lazy_import_diffusers()
 
-        device = _resolve_device(torch, self._config.device)
-        dtype_s = str(self._config.torch_dtype or "").strip() or "auto"
-        dtype = _resolve_dtype(torch, dtype_s, device=device)
-        if device == "cpu" and str(dtype_s).strip().lower() in {"float16", "fp16", "auto"} and dtype == torch.float32:
-            # float16 on CPU is not broadly supported and Diffusers warns loudly.
-            # Use float32 for correctness and predictable behavior.
-            print(
-                "WARNING #FALLBACK : CPU device does not reliably support float16 for Diffusers audio pipelines. "
-                "Reloading with torch_dtype=float32. (To silence this, set --dtype float32 / ABSTRACTMUSIC_TORCH_DTYPE=float32.)",
-                file=sys.stderr,
-            )
-            dtype = torch.float32
-            self._config = replace(self._config, torch_dtype="float32")
+        device = device_override or _resolve_device(torch, self._config.device)
+        dtype_name = resolve_dtype_name(dtype_override or self._config.torch_dtype, device=device)
+        dtype = getattr(torch, dtype_name)
 
         pipe_cls = None
         if isinstance(self._config.pipeline_class, str) and self._config.pipeline_class.strip():
@@ -273,25 +317,56 @@ class DiffusersAudioBackend:
 
         self._pipe = pipe
         self._pipe_device = device
+        self._pipe_dtype = dtype_name
         return self._pipe
 
+    def _pipeline_sampling_rate(self, pipe: Any) -> Optional[int]:
+        """The rate the loaded pipeline states (StableAudioPipeline: vae.sampling_rate;
+        AudioLDM/AudioLDM2: vocoder.config.sampling_rate), or None."""
+
+        for owner_name, attr in (("vae", "sampling_rate"), ("vocoder", "config")):
+            owner = getattr(pipe, owner_name, None)
+            value = getattr(owner, attr, None) if owner is not None else None
+            if attr == "config":
+                value = getattr(value, "sampling_rate", None) if value is not None else None
+            if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+                return int(value)
+        return None
+
+    def _sampling_rate_and_source(self, pipe: Any) -> Tuple[int, str]:
+        stated = self._pipeline_sampling_rate(pipe)
+        configured = self._config.sampling_rate
+        if isinstance(configured, int) and configured > 0:
+            if stated is not None and int(stated) != int(configured):
+                raise _checks.MusicRequestError(
+                    f"{_BACKEND_NAME}: sampling_rate={configured} is configured but the pipeline produces {stated} Hz; "
+                    "the samples would be mislabelled (nothing is resampled). Remove sampling_rate from the config."
+                )
+            return int(configured), ("pipeline" if stated is not None else "config")
+        if stated is not None:
+            return int(stated), "pipeline"
+        # Common default for the AudioLDM family, used only when the pipeline states nothing.
+        return 16000, "assumed_16000"
+
     def _infer_sampling_rate(self, pipe: Any) -> int:
-        if isinstance(self._config.sampling_rate, int) and self._config.sampling_rate > 0:
-            return int(self._config.sampling_rate)
-        # StableAudioPipeline exposes `pipe.vae.sampling_rate`.
-        try:
-            vae = getattr(pipe, "vae", None)
-            sr = getattr(vae, "sampling_rate", None) if vae is not None else None
-            if isinstance(sr, int) and sr > 0:
-                return int(sr)
-        except Exception:
-            pass
-        # Common default for AudioLDM family.
-        return 16000
+        return self._sampling_rate_and_source(pipe)[0]
 
     def generate_audio(self, request: AudioGenerationRequest) -> GeneratedAsset:
+        name = _BACKEND_NAME
+        fmt, format_source = _checks.resolve_format(request.format, ("wav",), backend=name, default="wav")
+        for field, value in (
+            ("lyrics", request.lyrics),
+            ("vocal_language", request.vocal_language),
+            ("composition_plan", request.composition_plan),
+        ):
+            if value is not None and (not isinstance(value, str) or value.strip()):
+                raise _checks.MusicRequestError(
+                    f"{name}: a Diffusers audio pipeline takes no {field}: it would be ignored. Remove it."
+                )
+        seed = _checks.parse_seed(request.seed, backend=name)
         torch = _lazy_import_torch()
         pipe = self._load_pipe()
+        pipe_name = type(pipe).__name__
 
         prompt = str(request.prompt or "")
         if not prompt.strip():
@@ -300,89 +375,86 @@ class DiffusersAudioBackend:
         steps = int(request.num_inference_steps) if request.num_inference_steps is not None else int(self._config.num_inference_steps)
         duration_s = float(request.duration_s) if request.duration_s is not None else (float(self._config.duration_s) if self._config.duration_s is not None else None)
         guidance_scale = float(request.guidance_scale) if request.guidance_scale is not None else (float(self._config.guidance_scale) if self._config.guidance_scale is not None else None)
-        seed = request.seed
 
-        call_sig = None
         try:
             call_sig = inspect.signature(pipe.__call__)
-        except Exception:
-            call_sig = None
-        params = set(call_sig.parameters.keys()) if call_sig is not None else set()
+        except Exception as exc:
+            raise _checks.MusicRequestError(
+                f"{name}: cannot read the arguments of {pipe_name}.__call__ ({exc}); no request field can be "
+                "checked, so nothing is sent."
+            ) from exc
+        params = set(call_sig.parameters.keys())
 
-        gen = None
-        if isinstance(seed, int) and seed >= 0 and "generator" in params:
-            try:
-                gen = torch.Generator(device=str(self._pipe_device or "cpu")).manual_seed(int(seed))
-            except Exception:
-                gen = torch.Generator().manual_seed(int(seed))
+        refused = []
+        if request.num_inference_steps is not None and "num_inference_steps" not in params:
+            refused.append("num_inference_steps")
+        if request.guidance_scale is not None and "guidance_scale" not in params:
+            refused.append("guidance_scale")
+        if isinstance(request.negative_prompt, str) and request.negative_prompt.strip() and "negative_prompt" not in params:
+            refused.append("negative_prompt")
+        if seed is not None and "generator" not in params:
+            refused.append("seed")
+        duration_param = "audio_length_in_s" if "audio_length_in_s" in params else ("audio_end_in_s" if "audio_end_in_s" in params else None)
+        if request.duration_s is not None and duration_param is None:
+            refused.append("duration_s")
+        if refused:
+            raise _checks.MusicRequestError(
+                f"{name}: the loaded pipeline {pipe_name} ({self._config.model_id}) takes no "
+                f"{', '.join(refused)}: the value(s) would be dropped. Remove them."
+            )
+        accepted_extra = sorted(params - _MAPPED_PIPELINE_ARGS - {"self", "args", "kwargs"})
+        extra = _checks.refuse_unknown_extra(
+            request.extra, accepted_extra, backend=f"{name} pipeline {pipe_name}", neutral=_NEUTRAL_EXTRA
+        )
 
+        text_lengths = _pipeline_text_lengths(pipe, prompt, request.negative_prompt, backend=name)
+        sr, sr_source = self._sampling_rate_and_source(pipe)
+        _checks.check_sample_rate(
+            request.sample_rate, sr if sr_source != "assumed_16000" else None, backend=name
+        )
+
+        seed_used: Optional[int] = None
+        seed_source = "pipeline_has_no_generator"
         kwargs: Dict[str, Any] = {}
         if "num_inference_steps" in params:
             kwargs["num_inference_steps"] = int(steps)
         if guidance_scale is not None and "guidance_scale" in params:
             kwargs["guidance_scale"] = float(guidance_scale)
-        if isinstance(request.negative_prompt, str) and request.negative_prompt.strip() and "negative_prompt" in params:
+        if isinstance(request.negative_prompt, str) and request.negative_prompt.strip():
             kwargs["negative_prompt"] = str(request.negative_prompt)
-        if gen is not None:
-            kwargs["generator"] = gen
+        if "generator" in params:
+            seed_used, seed_source = _checks.resolve_seed(seed, backend=name)
+            kwargs["generator"] = torch.Generator(device=str(self._pipe_device or "cpu")).manual_seed(int(seed_used))
+        if duration_s is not None and duration_param is not None:
+            kwargs[duration_param] = float(duration_s)
+        enforce_duration = duration_s is not None and duration_param is not None
+        kwargs.update(extra)
 
-        if duration_s is not None:
-            if "audio_length_in_s" in params:
-                kwargs["audio_length_in_s"] = float(duration_s)
-            elif "audio_end_in_s" in params:
-                kwargs["audio_end_in_s"] = float(duration_s)
-
-        # Backend-specific passthrough (only for known parameters).
-        extra = request.extra or {}
-        for k, v in extra.items():
-            ks = str(k or "").strip()
-            if not ks:
-                continue
-            if params and ks in params and ks not in kwargs:
-                kwargs[ks] = v
-
-        def _run_pipe() -> Any:
-            return pipe(prompt, **kwargs)
-
+        configured_device = self._config.device
         try:
-            out = _run_pipe()
+            out = pipe(prompt, **kwargs)
         except NotImplementedError as e:
             msg = str(e)
-            is_mps = str(self._pipe_device or "").strip().lower() == "mps"
+            failed_device = str(self._pipe_device or "")
             is_known_mps_limit = "Output channels > 65536 not supported at the MPS device" in msg
-            if is_mps and is_known_mps_limit and bool(self._config.auto_retry_cpu_on_mps_error):
-                print(
-                    "WARNING #FALLBACK : PyTorch MPS limitation in vocoder (Output channels > 65536). "
-                    "Retrying music generation on CPU with torch_dtype=float32. "
-                    "To avoid this, pass --device cpu (and optionally --dtype float32).",
-                    file=sys.stderr,
-                )
-
-                # Reload on CPU in float32 (do NOT move a float16 pipeline to CPU).
-                self._pipe = None
-                self._pipe_device = None
-                self._config = replace(self._config, device="cpu", torch_dtype="float32")
-                pipe = self._load_pipe()
-
-                # After switching pipes, remove any kwargs not supported by the new call signature.
-                try:
-                    new_sig = inspect.signature(pipe.__call__)
-                    new_params = set(new_sig.parameters.keys())
-                    kwargs = {k: v for k, v in kwargs.items() if k in new_params}
-                    params = new_params
-                except Exception:
-                    pass
-
-                # Rebuild generator for CPU if needed.
-                if isinstance(seed, int) and seed >= 0 and "generator" in params:
-                    try:
-                        kwargs["generator"] = torch.Generator(device="cpu").manual_seed(int(seed))
-                    except Exception:
-                        kwargs["generator"] = torch.Generator().manual_seed(int(seed))
-
-                out = pipe(prompt, **kwargs)
-            else:
+            if not (failed_device.lower() == "mps" and is_known_mps_limit):
                 raise
+            if not _checks.cpu_retry_allowed(configured_device, failed_device, self._config.auto_retry_cpu_on_mps_error):
+                raise _checks.device_failure(name, failed_device, configured_device, e) from e
+            print(
+                "WARNING #FALLBACK (opted in) : PyTorch MPS limitation in vocoder (Output channels > 65536). "
+                "Retrying music generation on CPU with torch_dtype=float32.",
+                file=sys.stderr,
+            )
+            # Reload on CPU in float32 (do NOT move a float16 pipeline to CPU).
+            self._pipe = None
+            self._pipe_device = None
+            self._pipe_dtype = None
+            pipe = self._load_pipe(device_override="cpu", dtype_override="float32")
+            self._device_fallback = {"from": failed_device, "reason": msg}
+            if "generator" in kwargs:
+                kwargs["generator"] = torch.Generator(device="cpu").manual_seed(int(seed_used))
+            out = pipe(prompt, **kwargs)
 
         audios = getattr(out, "audios", None)
         if audios is None and isinstance(out, dict):
@@ -393,18 +465,46 @@ class DiffusersAudioBackend:
         # Pick first waveform.
         audio0 = audios[0] if isinstance(audios, (list, tuple)) else audios
 
-        sr = self._infer_sampling_rate(pipe)
         wav_bytes = _encode_wav_bytes(audio0, sample_rate=sr)
+        duration_report: Optional[Dict[str, Any]] = None
+        if enforce_duration:
+            wav_bytes, duration_report = _checks.fit_wav_to_duration(wav_bytes, duration_s=float(duration_s), backend=name)
+        frames, _rate = _checks.wav_frames(wav_bytes)
 
         meta: Dict[str, Any] = {
             "backend": self.backend_id,
             "model_id": str(self._config.model_id),
+            "pipeline_class": pipe_name,
+            "format": fmt,
+            "format_source": format_source,
+            "device": str(self._pipe_device or ""),
+            "device_requested": str(configured_device or "auto"),
+            "dtype": self._pipe_dtype,
+            "dtype_requested": str(self._config.torch_dtype or "auto"),
             "sampling_rate": int(sr),
-            "num_inference_steps": int(steps),
+            "sampling_rate_source": sr_source,
+            "duration_s": frames / float(sr),
+            "duration_source": ("request" if request.duration_s is not None else "config") if enforce_duration else "pipeline",
+            "seed": seed_used,
+            "seed_source": seed_source,
+            "text_lengths": text_lengths,
         }
-        if duration_s is not None:
-            meta["duration_s"] = float(duration_s)
-        if seed is not None:
-            meta["seed"] = int(seed)
+        # The values the pipeline USED: what was sent, else the pipeline's own default.
+        for key, source in (
+            ("num_inference_steps", "request" if request.num_inference_steps is not None else "config"),
+            ("guidance_scale", "request" if request.guidance_scale is not None else "config"),
+        ):
+            param = call_sig.parameters.get(key)
+            if key in kwargs:
+                meta[key], meta[f"{key}_source"] = kwargs[key], source
+            elif param is not None and param.default is not inspect.Parameter.empty:
+                meta[key], meta[f"{key}_source"] = param.default, "pipeline_default"
+        if duration_report is not None:
+            meta["duration_enforcement"] = duration_report
+        if extra:
+            meta["pipeline_extra"] = sorted(extra)
+        if self._device_fallback is not None:
+            meta["device_fallback_from"] = self._device_fallback["from"]
+            meta["device_fallback_reason"] = self._device_fallback["reason"]
 
         return GeneratedAsset(data=bytes(wav_bytes), mime_type="audio/wav", metadata=meta)

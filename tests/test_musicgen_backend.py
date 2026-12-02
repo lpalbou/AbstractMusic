@@ -33,8 +33,12 @@ def test_musicgen_backend_uses_transformers_contract(monkeypatch):
     class FakeAudioEncoder:
         sampling_rate = 32000
 
+    class FakeDecoderConfig:
+        num_codebooks = 4
+
     class FakeConfig:
         audio_encoder = FakeAudioEncoder()
+        decoder = FakeDecoderConfig()
 
     class FakeModel:
         config = FakeConfig()
@@ -53,7 +57,9 @@ def test_musicgen_backend_uses_transformers_contract(monkeypatch):
 
         def generate(self, **kwargs):
             calls["generate"] = kwargs
-            t = np.linspace(0, 1.0, 32000, endpoint=False, dtype=np.float32)
+            # Like transformers: the delay pattern costs (num_codebooks - 1) frames of 640 samples.
+            n = (kwargs["max_new_tokens"] - 3) * 640
+            t = np.linspace(0, n / 32000, n, endpoint=False, dtype=np.float32)
             return np.sin(2 * np.pi * 220 * t)[None, None, :]
 
     transformers_mod = types.ModuleType("transformers")
@@ -70,15 +76,16 @@ def test_musicgen_backend_uses_transformers_contract(monkeypatch):
     assert asset.metadata["backend"] == "abstractmusic:musicgen"
     assert asset.metadata["model_id"] == "facebook/musicgen-small"
     assert asset.metadata["sampling_rate"] == 32000
-    assert asset.metadata["max_new_tokens"] == 100
+    assert asset.metadata["max_new_tokens"] == 103  # ceil(2 s * 50 Hz) + (4 codebooks - 1)
     assert calls["processor_model_id"] == "facebook/musicgen-small"
     assert calls["processor_call"]["text"] == ["lo-fi music"]
     assert calls["generate"]["guidance_scale"] == 2.5
-    assert calls["generate"]["max_new_tokens"] == 100
+    assert calls["generate"]["max_new_tokens"] == 103
 
     with wave.open(io.BytesIO(asset.data), "rb") as wf:
         assert wf.getframerate() == 32000
         assert wf.getnchannels() == 1
+        assert wf.getnframes() == 64000  # exactly the requested 2 s
 
 
 @pytest.mark.unit

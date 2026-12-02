@@ -212,10 +212,13 @@ class _FakeResponse:
 
 @pytest.mark.parametrize(
     "status_code,expected",
-    [(200, "available"), (204, "available"), (302, "available"), (404, "available"), (429, "available")],
+    # Only a success answer proves the API is there: a 404/410 is what a provider that dropped
+    # the API returns (the hosted ACE Music endpoint answers 410), a 429 cannot serve now.
+    [(200, "available"), (204, "available"), (302, "available"), (404, "unavailable"), (410, "retired"),
+     (429, "unavailable")],  # fmt: skip
 )
 @pytest.mark.unit
-def test_answering_endpoint_is_available(monkeypatch, status_code, expected):
+def test_answering_endpoint_is_classified(monkeypatch, status_code, expected):
     monkeypatch.setattr(
         availability.urllib.request, "urlopen", lambda request, timeout=None: _FakeResponse(status_code)
     )

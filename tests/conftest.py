@@ -35,6 +35,13 @@ def hermetic_availability(request, monkeypatch, tmp_path):
         yield None
         return
 
+    # Retired configuration variables set in the developer's shell (they no longer configure
+    # anything, but the CLI names them on stderr): tests that need one set it themselves.
+    from abstractmusic._retired_env import RETIRED_ENV
+
+    for name in RETIRED_ENV:
+        monkeypatch.delenv(name, raising=False)
+
     cache_root = tmp_path / "hf-cache"
     cache_root.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("HF_HUB_CACHE", str(cache_root))

@@ -358,18 +358,23 @@ def test_explicit_bpm_and_key_reach_the_caption_once(make_backend):
 
 
 @pytest.mark.unit
-def test_generic_request_keys_from_other_surfaces_are_accepted(make_backend):
-    """The CLI and the manager always send these (often None); they must not be rejected."""
+def test_unset_generic_keys_are_accepted_and_unread_values_refused(make_backend):
+    """The CLI and the manager send unset keys (None); a key with a value the model does not
+    read is refused (F9), never dropped."""
+
+    from abstractmusic.backends.minimax_music3 import MiniMaxMusic3RequestError
 
     backend, made = make_backend()
-    asset = backend.generate_audio(
-        _request(
-            lyrics="hold on",
-            extra={"bpm": None, "keyscale": None, "timesignature": None, "composition_mode": "auto", "negative_styles": ["noise"]},
-        )
+    backend.generate_audio(
+        _request(lyrics="hold on", extra={"bpm": None, "keyscale": None, "timesignature": None, "negative_styles": None})
     )
     assert made[0].calls
-    assert asset.metadata["ignored_request_fields"] == {"composition_mode": "auto", "negative_styles": ["noise"]}
+    for extra in ({"composition_mode": "auto"}, {"negative_styles": ["noise"]}, {"language": "fr"}, {"voice": "x"}):
+        with pytest.raises(MiniMaxMusic3RequestError, match=f"does not use the request field\\(s\\) {next(iter(extra))}.*fade_out_s"):
+            backend.generate_audio(_request(lyrics="hold on", extra=extra))
+    with pytest.raises(MiniMaxMusic3RequestError, match="does not use the request field\\(s\\) composition_plan"):
+        backend.generate_audio(_request(lyrics="hold on", composition_plan={"sections": []}))
+    assert len(made[0].calls) == 1
 
 
 @pytest.mark.unit
@@ -387,10 +392,19 @@ def test_unknown_sampling_settings_are_rejected_not_ignored(make_backend, key):
 
 
 @pytest.mark.unit
-def test_unknown_non_sampling_keys_are_recorded(make_backend):
-    backend, _made = make_backend()
-    asset = backend.generate_audio(_request(extra={"user_tag": "demo"}))
-    assert asset.metadata["ignored_request_fields"] == {"user_tag": "demo"}
+def test_a_negative_seed_and_unrecognised_instrumental_text_are_errors(make_backend):
+    """F12: no silent random seed for -1, no "nope" read as instrumental."""
+
+    from abstractmusic.backends.minimax_music3 import MiniMaxMusic3RequestError
+
+    backend, made = make_backend()
+    with pytest.raises(MiniMaxMusic3RequestError, match="seed must be a whole number of at least 0"):
+        backend.generate_audio(_request(seed=-1))
+    with pytest.raises(MiniMaxMusic3RequestError, match="instrumental must be true or false"):
+        backend.generate_audio(_request(lyrics="[verse]\nla", extra={"instrumental": "nope"}))
+    assert made == [] or made[0].calls == []
+    asset = backend.generate_audio(_request(lyrics="[verse]\nla", extra={"instrumental": "no"}))
+    assert asset.metadata["instrumental"] is False
 
 
 @pytest.mark.unit
@@ -689,19 +703,21 @@ def test_registry_entry_matches_the_backend():
     stability = MusicModelCapabilitiesRegistry().get("stabilityai/stable-audio-3-small-music")
     assert stability.commercial_allowed is False, "the same meaning applies to the other revenue-thresholded license"
     assert "single meaning" in spec.notes and "1.5 to 2.5 sung words per second" in spec.notes and "is the length of the result" in spec.notes
-    assert "Apple silicon" in spec.raw["hardware"]["notes"]
+    runtime = spec.capabilities.runtime
+    assert "Apple silicon" in runtime.memory_measured_on
     assert tuple(spec.license_conditions) == LICENSE_CONDITIONS
     assert spec.dependency_extra == "minimax-music3"
-    assert spec.raw["hardware"]["download_gb"] == 28.6
+    assert runtime.download_gb == 28.6
     # Measured peaks (Apple silicon): MLX 29.0 GB resident / 17.5 GB staged, CPU float32 51 GB.
-    assert spec.raw["hardware"]["memory_gb_resident_bfloat16"] == 29
-    assert spec.raw["hardware"]["memory_gb_staged"] == 18
-    assert spec.raw["hardware"]["memory_gb_cpu_float32"] == 51
-    assert "not validated on NVIDIA" in spec.raw["hardware"]["notes"]
+    assert dict(runtime.memory_gb) == {"resident_bfloat16": 29, "staged": 17.5, "cpu_float32": 51}
+    assert "not validated" in runtime.note and "cuda" not in runtime.validated_devices
     # Measured request adherence: keys mostly followed, tempo rarely.
-    adherence = spec.raw["request_adherence"]
-    assert adherence["keyscale"] == {"followed": "most cases", "exact": 6, "clips": 8}
-    assert adherence["bpm"] == {"followed": "rarely", "within_5_percent": 1, "within_10_percent": 2, "clips": 12}
+    controls = spec.capabilities.controls
+    # The widest measured samples: key 17 of 25 exact, tempo 3 of 25 within 5% (9 of 25 within 10%);
+    # the smaller CLI-only sets (key 6 of 8, tempo 1 of 12) are kept in the notes.
+    assert (controls.key.support, controls.key.adherence.rate, controls.key.adherence.n) == ("prompt", 0.68, 25)
+    assert (controls.tempo.support, round(controls.tempo.adherence.rate * 25), controls.tempo.adherence.n) == ("prompt", 3, 25)
+    assert "9 of 25" in controls.tempo.adherence.note and "1 of 12" in controls.tempo.adherence.note
     assert "a key request is followed in most cases (6 of 8" in spec.notes
     assert "a tempo request rarely (1 of 12 clips within 5% of the requested bpm, 2 of 12 within 10%" in spec.notes
     assert "44.1 kHz" in spec.notes and "32 kHz" in spec.notes
@@ -842,7 +858,7 @@ def test_cli_only_sends_allow_early_end_to_minimax():
 def test_repl_switches_to_minimax_and_its_settings(capsys):
     from abstractmusic.cli import MusicREPL, build_parser
 
-    repl = MusicREPL(build_parser().parse_args(["repl"]))
+    repl = MusicREPL(build_parser().parse_args(["repl", "--backend", "acestep"]))
     repl._manager = object()
     repl._manager_dirty = False
     repl.onecmd("/engine music3")
@@ -1301,11 +1317,14 @@ def test_cli_never_downloads_minimax_weights_unasked(monkeypatch):
     assert plain.backend._config.local_files_only is True
     asked = _make_manager_from_args(build_parser().parse_args(["--backend", "minimax", "t2m", "x", "--download"]))
     assert asked.backend._config.local_files_only is False
-    # The other engines keep their download default (on unless an offline variable is set).
+    # The other engines may download unless --no-download. Hugging Face's own HF_HUB_OFFLINE is
+    # honoured by its library; AbstractMusic adds no meaning to it.
     acestep = _make_manager_from_args(build_parser().parse_args(["--backend", "acestep", "t2m", "x"]))
     assert acestep.backend._config.local_files_only is False
     monkeypatch.setenv("HF_HUB_OFFLINE", "1")
     acestep = _make_manager_from_args(build_parser().parse_args(["--backend", "acestep", "t2m", "x"]))
+    assert acestep.backend._config.local_files_only is False
+    acestep = _make_manager_from_args(build_parser().parse_args(["--backend", "acestep", "t2m", "x", "--no-download"]))
     assert acestep.backend._config.local_files_only is True
 
 
@@ -1318,10 +1337,9 @@ def test_absent_weights_fail_fast_with_size_location_and_the_opt_in(snapshot_spy
     with pytest.raises(AbstractMusicError) as info:
         backend.generate_audio(_request(lyrics="la"))
     message = str(info.value)
-    for piece in ("28.6 GB", str(hermetic_availability), "--download", "local_files_only=False"):
+    for piece in ("28.6 GB", str(hermetic_availability), "--download", "local_files_only=False", "no complete snapshot"):
         assert piece in message, (piece, message)
-    assert len(snapshot_spy.calls) == 1, "the snapshot is resolved once per request, not once per stage"
-    assert snapshot_spy.calls[0]["local_files_only"] is True
+    assert snapshot_spy.calls == [], "without --download the hub is never asked"
 
 
 @pytest.mark.unit
@@ -1650,15 +1668,17 @@ def test_snapshot_is_resolved_once_per_backend(monkeypatch, snapshot_dir):
 
     from abstractmusic.backends.minimax_music3 import MiniMaxMusic3Backend, MiniMaxMusic3BackendConfig
 
+    import abstractmusic.availability as availability
+
     calls = []
-    monkeypatch.setattr(huggingface_hub, "snapshot_download", lambda repo_id, **kw: calls.append(kw) or str(snapshot_dir))
+    monkeypatch.setattr(availability, "resolve_cached_snapshot", lambda repo_id, **kw: calls.append(kw) or snapshot_dir)
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", lambda *a, **kw: pytest.fail("no hub call without --download"))
     backend = MiniMaxMusic3Backend(
         config=MiniMaxMusic3BackendConfig(runtime_factory=lambda s, **kw: FakeRuntime(s, **kw))
     )
     backend.generate_audio(_request(lyrics="one"))
     backend.generate_audio(_request(lyrics="two"))
     assert len(calls) == 1
-    assert calls[0]["local_files_only"] is True
 
 
 # --- one duration: the requested duration is the length -------------------------------------
@@ -1906,7 +1926,7 @@ def test_cli_help_states_the_duration_default(monkeypatch):
 
     monkeypatch.setenv("COLUMNS", "2000")  # no line wrapping inside flag names
     text = " ".join(build_parser()._subparsers._group_actions[0].choices["t2m"].format_help().split())
-    assert "otherwise 10 for every engine except MiniMax-Music3, whose default is 30" in text
+    assert "Default: 10 for every engine except MiniMax-Music3, whose default is 30" in text
     assert "exactly this long (max 360) unless --allow-early-end" in text
 
 
@@ -1920,7 +1940,7 @@ def test_memory_mode_auto_is_the_default_everywhere_and_the_resolved_mode_is_rep
     assert _make_manager_from_args(build_parser().parse_args(["--backend", "minimax", "t2m", "x"])).backend._config.memory_mode == "auto"
     capability, _ = _capability()
     assert capability._get_backend()._config.memory_mode == "auto"
-    repl = MusicREPL(build_parser().parse_args(["repl"]))
+    repl = MusicREPL(build_parser().parse_args(["repl", "--backend", "acestep"]))
     repl.onecmd("/memory-mode auto")
     assert repl.args.memory_mode == "auto"
 
@@ -2072,11 +2092,11 @@ def test_cli_reports_unexpected_errors_in_one_line_and_keeps_the_traceback_under
         raise failure
 
     monkeypatch.setattr("abstractmusic.cli._cmd_t2m", bug)
-    code, err = _run_cli(["t2m", "x"], capsys)
+    code, err = _run_cli(["--backend", "acestep", "t2m", "x"], capsys)
     assert code == 1 and len(err.splitlines()) == 1
     assert err.startswith(f"ERROR: {type(failure).__name__}: ") and "rerun with --verbose for the traceback" in err
     with pytest.raises(type(failure)):
-        main(["t2m", "x", "--verbose"])
+        main(["--backend", "acestep", "t2m", "x", "--verbose"])
 
 # --- following requests: what each flag writes into the caption ---------------------------
 
@@ -2620,10 +2640,12 @@ def test_cli_default_duration_is_the_engines_own(fake_package_runtime, tmp_path,
     assert main(["--backend", "minimax", "t2m", "x", "--lyrics", "hey", "--out", str(out)]) == 0
     assert _wav_samples(out.read_bytes()) == 30 * 44100
     assert "Generating 30 s with minimax-music3 (default; --duration to change)." in capsys.readouterr().err
-    monkeypatch.setenv("ABSTRACTMUSIC_DURATION_S", "7")
-    assert _duration(build_parser().parse_args(["--backend", "minimax", "t2m", "x"])) == 7.0
+    monkeypatch.setenv("ABSTRACTMUSIC_DURATION_S", "7")  # no longer configures anything: named, ignored
+    assert _duration(build_parser().parse_args(["--backend", "minimax", "t2m", "x"])) == 30.0
     assert main(["--backend", "minimax", "t2m", "x", "--lyrics", "hey", "--out", str(out)]) == 0
-    assert "Generating 7 s with minimax-music3 ($ABSTRACTMUSIC_DURATION_S)." in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "Generating 30 s with minimax-music3 (default; --duration to change)." in err
+    assert "ignored: ABSTRACTMUSIC_DURATION_S (use --duration)" in err
 
 
 @pytest.mark.unit
@@ -2853,20 +2875,32 @@ def test_an_unknown_vocal_language_is_refused(make_backend, fake_package_runtime
 
 @pytest.mark.unit
 def test_a_fractional_or_out_of_range_bpm_is_a_request_error_on_every_surface(make_backend, fake_package_runtime):
+    """500: refused by the block's range (20 to 300) through the manager and plugin, and by the
+    backend's own check when called directly. 119.6 and "fast" pass the range check (a range
+    says nothing about whole numbers) and are refused by the backend on every surface."""
+
     from abstractmusic.backends.minimax_music3 import MiniMaxMusic3Backend
     from abstractmusic.music_manager import MusicManager
     from abstractmusic.prompt_planner import MusicRequestError
 
     backend, _made = make_backend()
     for bpm in (119.6, 500, "fast"):
-        with pytest.raises(MusicRequestError, match="whole number between 20 and 300"):
-            backend.generate_audio(_request(lyrics="la", extra={"bpm": bpm}))
+        surfaces = [lambda: backend.generate_audio(_request(lyrics="la", extra={"bpm": bpm}))]
         for planning in (False, True):
-            with pytest.raises(MusicRequestError, match="whole number between 20 and 300"):
-                MusicManager(backend=MiniMaxMusic3Backend()).generate_audio("x", lyrics="la", duration_s=5, bpm=bpm, planning=planning)
+            surfaces.append(
+                lambda planning=planning: MusicManager(backend=MiniMaxMusic3Backend()).generate_audio(
+                    "x", lyrics="la", duration_s=5, bpm=bpm, planning=planning
+                )
+            )
         capability, _ = _capability(config={"music_text_planner_mode": "deterministic"})
-        with pytest.raises(MusicRequestError):
-            capability.generate("x", lyrics="la", duration_s=5, bpm=bpm, task="text_to_music")
+        surfaces.append(lambda: capability.generate("x", lyrics="la", duration_s=5, bpm=bpm, task="text_to_music"))
+        for surface in surfaces:
+            with pytest.raises(MusicRequestError) as info:
+                surface()
+            message = str(info.value)
+            assert "20" in message and "300" in message and str(bpm) in message, message
+            if bpm != 500:
+                assert "whole number" in message, message  # the backend refuses what the range lets through
     assert fake_package_runtime == []
 
 
@@ -2918,18 +2952,21 @@ def test_every_identical_request_gets_its_note_under_the_default_filter(make_bac
 
 
 @pytest.mark.unit
-def test_notes_turned_into_errors_raise_before_generation_and_release_the_lock(make_backend):
+def test_notes_under_warnings_as_errors_never_abort_the_request(make_backend):
+    """N3: an advisory note is delivered, never raised, even with warnings turned into errors."""
+
     import threading
     import warnings as _warnings
 
     from abstractmusic.backends import minimax_music3 as mm3
 
     backend, made = make_backend()
-    with _warnings.catch_warnings():
-        _warnings.simplefilter("error", mm3.MiniMaxMusic3Warning)
-        with pytest.raises(mm3.MiniMaxMusic3Warning):
-            backend.generate_audio(_request(prompt="a ballad with a breathy female vocal", lyrics=None))
-    assert made == [] or made[0].calls == [], "nothing generated"
+    with _warnings.catch_warnings(record=True) as shown:
+        _warnings.simplefilter("error")
+        asset = backend.generate_audio(_request(prompt="a ballad with a breathy female vocal", lyrics=None))
+    assert len(made[0].calls) == 1, "generated"
+    assert "no_lyrics_instrumental" in asset.metadata["warnings"]
+    assert [getattr(w.message, "code", "") for w in shown] == ["no_lyrics_instrumental"], "still shown, once"
     acquired = []
 
     def other_thread():
@@ -2972,7 +3009,7 @@ def test_cli_key_errors_exit_2_before_loading_and_ctrl_c_prints_nothing(fake_pac
     monkeypatch.setattr("abstractmusic.cli._cmd_t2m", interrupted)
     from abstractmusic.cli import main
 
-    assert main(["t2m", "x"]) == 130
+    assert main(["--backend", "acestep", "t2m", "x"]) == 130
     captured = capsys.readouterr()
     assert captured.err == "" and captured.out == ""
 
@@ -2983,7 +3020,7 @@ def test_cli_out_help_states_its_default(monkeypatch):
 
     monkeypatch.setenv("COLUMNS", "2000")
     text = " ".join(build_parser()._subparsers._group_actions[0].choices["t2m"].format_help().split())
-    assert "Output audio path. Default: out.wav" in text and "--metadata-out" in text
+    assert "Output audio path. Default: out.<format>" in text and "--metadata-out" in text
 
 
 @pytest.mark.unit
@@ -3362,7 +3399,7 @@ def test_repl_and_plugin_tail_switches(fake_package_runtime, tmp_path, capsys):
 def test_repl_bpm_refuses_fractional_values_in_one_line(capsys):
     from abstractmusic.cli import MusicREPL, build_parser
 
-    repl = MusicREPL(build_parser().parse_args(["repl"]))
+    repl = MusicREPL(build_parser().parse_args(["repl", "--backend", "acestep"]))
     repl.onecmd("/bpm 119.6")
     assert getattr(repl.args, "bpm", None) is None
     assert "ERROR: bpm must be a whole number between 20 and 300, got 119.6." in capsys.readouterr().err
@@ -3790,3 +3827,61 @@ def test_the_cli_prints_the_tempo_note_once_before_generating(fake_package_runti
     assert err.count(f"NOTE: {TEMPO_NOTE}") == 1
     assert main(["--backend", "minimax", "t2m", "a cafe song", "--duration", "10", "--out", str(tmp_path / "p.wav")]) == 0
     assert "tempo request" not in capsys.readouterr().err
+
+
+# --------------------------------------------------------------------------- #
+# N1: discovery and the loader find the same snapshot
+# --------------------------------------------------------------------------- #
+
+
+def _complete_snapshot(repo_dir, commit):
+    snapshot = repo_dir / "snapshots" / commit
+    for component, weights in (
+        ("language_model", "model.safetensors"),
+        ("rvq_depth_decoder", "diffusion_pytorch_model.safetensors"),
+        ("condition_encoder", "diffusion_pytorch_model.safetensors"),
+        ("transformer", "diffusion_pytorch_model.safetensors"),
+        ("vocoder", "diffusion_pytorch_model.safetensors"),
+    ):
+        (snapshot / component).mkdir(parents=True)
+        (snapshot / component / "config.json").write_text("{}")
+        (snapshot / component / weights).write_bytes(b"\0")
+    (snapshot / "tokenizer").mkdir()
+    (snapshot / "tokenizer" / "tokenizer.json").write_text("{}")
+    return snapshot
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("ref", [None, "f" * 40], ids=["no-refs-main", "stale-refs-main"])
+def test_a_complete_snapshot_without_a_usable_ref_is_found_by_discovery_and_the_loader(hermetic_availability, ref):
+    from abstractmusic.availability import is_model_cached
+    from abstractmusic.integrations.abstractcore_plugin import _SNAPSHOT_CHECKS
+    from abstractmusic.runtimes.minimax_music3.weights import resolve_snapshot
+
+    repo = hermetic_availability / "models--MiniMaxAI--MiniMax-Music3"
+    snapshot = _complete_snapshot(repo, "a" * 40)
+    if ref:
+        (repo / "refs").mkdir(parents=True)
+        (repo / "refs" / "main").write_text(ref)
+    check = _SNAPSHOT_CHECKS["MiniMaxAI/MiniMax-Music3"]
+    assert is_model_cached("MiniMaxAI/MiniMax-Music3", snapshot_check=check) is True
+    assert resolve_snapshot("MiniMaxAI/MiniMax-Music3", local_files_only=True) == snapshot
+
+
+@pytest.mark.unit
+def test_two_complete_snapshots_without_a_ref_are_ambiguous_for_both(hermetic_availability):
+    from abstractmusic.availability import is_model_cached
+    from abstractmusic.integrations.abstractcore_plugin import _SNAPSHOT_CHECKS
+    from abstractmusic.runtimes.minimax_music3.weights import resolve_snapshot
+
+    repo = hermetic_availability / "models--MiniMaxAI--MiniMax-Music3"
+    _complete_snapshot(repo, "a" * 40)
+    second = _complete_snapshot(repo, "b" * 40)
+    check = _SNAPSHOT_CHECKS["MiniMaxAI/MiniMax-Music3"]
+    assert is_model_cached("MiniMaxAI/MiniMax-Music3", snapshot_check=check) is False
+    with pytest.raises(FileNotFoundError, match="2 complete snapshots"):
+        resolve_snapshot("MiniMaxAI/MiniMax-Music3", local_files_only=True)
+    (repo / "refs").mkdir(parents=True)
+    (repo / "refs" / "main").write_text("b" * 40)
+    assert is_model_cached("MiniMaxAI/MiniMax-Music3", snapshot_check=check) is True
+    assert resolve_snapshot("MiniMaxAI/MiniMax-Music3", local_files_only=True) == second

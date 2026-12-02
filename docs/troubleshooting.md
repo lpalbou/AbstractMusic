@@ -1,59 +1,155 @@
 # Troubleshooting
 
-Use this page for user-visible setup, runtime, and release failures. For model support and license
-boundaries, see [models.md](models.md). For the public API, see [api.md](api.md).
+Use this page for the errors and symptoms you can meet, each with its fix. For what each model can
+do, see [Capabilities](capabilities.md) and [Models](models.md); for the Python surface, see
+[API](api.md).
 
-## Default remote generation fails with a missing API key
+Errors are one `ERROR:` line on stderr. Exit status 2 means the command asks for something the
+selected engine or model cannot do: change the command. Exit status 1 means something failed while
+running (a missing key, a retired endpoint, a device failure). `--verbose` shows the traceback of an
+unexpected failure.
 
-The base install uses the ACE Music remote backend by default. Set `ACEMUSIC_API_KEY`, or pass the
-key through host configuration:
+## "No engine selected"
 
-```bash
-export ACEMUSIC_API_KEY=...
-abstractmusic t2m "ambient lo-fi study music" --out out.wav --duration 30
+```text
+ERROR: No engine selected: name one with --backend, or give the --model-id of a registry model (its engine is used). Engines on this machine: acemusic: not usable (...); elevenlabs: not usable (no ELEVENLABS_API_KEY); acestep: usable (weights cached: ...); ... Example: abstractmusic t2m "a calm piano piece" --backend acestep (see: abstractmusic t2m --help)
 ```
 
-The CLI then stops with `ERROR: Missing ACE Music API key. Set ACEMUSIC_API_KEY.` and exit
-status 1. `ERROR: ACE Music API request failed: ...` means the endpoint did not answer: check
-connectivity and the base URL.
-
-If you use a compatible proxy or self-hosted endpoint, set `ACEMUSIC_BASE_URL` or pass
-`--acemusic-base-url`.
-
-## ACE Music returns the wrong duration
-
-ACE-Step OpenRouter-compatible servers support a *tagged mode* where the caption prompt is wrapped
-in `<prompt>...</prompt>`. Without tags, some deployments can ignore `audio_config.duration` and
-return audio that is longer or shorter than requested.
-
-AbstractMusic uses tagged prompts by default for the ACE Music backend (unless `sample_mode` is
-enabled). It also enforces duration **only for WAV outputs** by trimming or padding the returned
-WAV to the requested duration.
-
-If you need exact durations, use WAV:
+There is no default engine. Add `--backend <engine>` (the list says which engines are usable on this
+machine), or name a registry model with `--model-id`, whose engine is then used:
 
 ```bash
-abstractmusic t2m "ambient lo-fi study music" --duration 25 --format wav --out out.wav
+abstractmusic --backend acestep t2m "a calm piano piece" --duration 10 --out piano.wav
+abstractmusic t2m --model-id stabilityai/stable-audio-3-small-sfx "laser zap" --duration 3 --out zap.wav
 ```
 
-If you request `--format mp3` or `--format flac`, duration is provider-controlled and may not
-match exactly; prefer a local backend when strict duration matters.
+The same applies to `abstractmusic repl`. A `--model-id` the registry does not list needs an engine
+(`--backend diffusers` for an arbitrary Diffusers checkpoint); a model the named engine cannot run is
+an error that names the engine that runs it (`Engine musicgen cannot run MiniMaxAI/MiniMax-Music3
+(--model-id); it runs on --backend minimax-music3.`).
 
-## ElevenLabs Music returns `limited_access` or HTTP 402
+## "does not apply to engine ..."
 
-The `elevenlabs` backend uses `ELEVENLABS_API_KEY` and only calls ElevenLabs Music endpoints.
-If live generation returns HTTP 402 with `limited_access`, the key authenticated but the account
-tier does not have Music API access. Upgrade to a Music-enabled paid plan or use another backend:
+```text
+ERROR: --runtime ('mlx') does not apply to engine acestep: only minimax-music3 reads it. Remove it, or choose that engine. (see: abstractmusic t2m --help)
+```
+
+An option you gave is read only by other engines. Remove it, or choose an engine that reads it. For
+example `--runtime`, `--memory-mode`, `--lm-bits` and the MiniMax-Music3 tail options are read only
+by `minimax-music3`; `--device` and `--dtype` only by local engines; `--shift` only by `acestep`;
+`--composition-mode` and the `--elevenlabs-*` options only by `elevenlabs`; `--acemusic-*` only by
+`acemusic`.
+
+## "... has no ... input" or "has no ... control"
+
+```text
+ERROR: facebook/musicgen-small has no lyrics input: lyrics would not be sung. Remove them, or choose a model that sings lyrics (abstractmusic models --needs lyrics). (see: abstractmusic t2m --help)
+ERROR: facebook/musicgen-small has no tempo control: bpm=120 would be ignored. Remove it, or choose a model that has one (abstractmusic models --needs tempo). (see: abstractmusic t2m --help)
+ERROR: ACE-Step/acestep-v15-xl-turbo-diffusers has no guidance scale control: guidance_scale=5.0 would be ignored. Remove it, or choose a model that has one (abstractmusic models --needs guidance_scale). (see: abstractmusic t2m --help)
+```
+
+The model cannot honour that part of the request, so nothing is generated. Remove the value, or run
+the query the message gives to find a model that takes it. Typical cases: lyrics, `--auto-lyrics`
+or `--lyrics auto` to a model that does not sing (Stable Audio, MusicGen); `--bpm`, `--keyscale` or
+`--timesignature` to a model without that control; `--steps` to ElevenLabs, ACE Music or MusicGen;
+`--guidance-scale` to the ACE-Step turbo checkpoint (it is guidance-distilled); `--instrumental` to a
+model without an instrumental switch (Stable Audio Open, Stable Audio 3, generic Diffusers);
+`--negative-style` to a model that takes no composition plan.
+
+## "writes wav; format='mp3' is not one of them"
+
+```text
+ERROR: ACE-Step/acestep-v15-xl-turbo-diffusers writes wav; format='mp3' is not one of them. (see: abstractmusic t2m --help)
+ERROR: music_v1 writes mp3; format='wav' is not one of them. (see: abstractmusic t2m --help)
+```
+
+Each model writes its own formats: the local models write WAV, ElevenLabs writes MP3, an ACE-Step
+API server WAV, MP3 or FLAC. Drop `--format` to get the model's own format (and `--out` then
+defaults to `out.<format>`), or convert the file afterwards.
+
+## "makes at most ... s" or "makes at least ... s"
+
+```text
+ERROR: stabilityai/stable-audio-open-small makes at most 11 s; requested 30 s. (see: abstractmusic t2m --help)
+ERROR: ACE-Step/acestep-v15-xl-turbo-diffusers makes at least 10 s; requested 5 s. (see: abstractmusic t2m --help)
+```
+
+Request a duration within the model's limits (`abstractmusic models --duration 30` lists the models
+that accept 30 s). Local models return exactly the requested length.
+
+## The prompt or lyrics are too long
+
+```text
+MusicRequestError: ElevenLabs Music (abstractmusic:elevenlabs-music): the prompt has 5000 characters; ElevenLabs accepts at most 4100 ("maxLength": 4100 in the provider's API spec, https://api.elevenlabs.io/openapi.json). Shorten the prompt (nothing is cut).
+```
+
+Text longer than a model reads is refused, never cut. The limits: ACE-Step 256 prompt tokens and
+2,048 lyric tokens (after the pipeline's own formatting), Stable Audio Open Small 64 tokens, Stable
+Audio 3 256 tokens, MusicGen 512 tokens, generic Diffusers per the checkpoint's tokenizer,
+ElevenLabs 4,100 characters, MiniMax-Music3 5,000 tokens for the caption and the lyrics together.
+Shorten the text, or choose a model with a larger limit (`limits` in its capability block).
+
+## "names a model this backend does not run"
+
+```text
+MusicRequestError: MusicManager(model_id='facebook/musicgen-small') names a model this backend does not run: abstractmusic:acestep runs 'ACE-Step/acestep-v15-xl-turbo-diffusers'. Build the backend for that model, or drop model_id.
+```
+
+In Python, `MusicManager(model_id=...)` must name the model the backend runs. Build the backend for
+the model you want (for example `AceStepBackendConfig(model_id=...)`), or drop `model_id`. On the
+CLI, a checkpoint alias such as `--backend stable-audio-3-medium` together with a different
+`--model-id` is an error for the same reason: give one.
+
+## The hosted ACE Music endpoint is retired
+
+```text
+ERROR: The ACE Music endpoint at https://api.acemusic.ai has retired this API (https://api.acemusic.ai/v1/chat/completions answered that it is retired). This backend speaks the ACE-Step chat-completions protocol (/v1/chat/completions, /v1/models) served by self-hosted ACE-Step API servers; the hosted ACE Music service's task API (/v1/tasks) is not implemented in this version. Set base_url to an ACE-Step API server, or use another engine.
+```
+
+`--backend acemusic` without `--acemusic-base-url` sends to `https://api.acemusic.ai`, which has
+retired this API. Point it at a self-hosted ACE-Step API server, or use another engine:
 
 ```bash
-export ELEVENLABS_API_KEY=...
-abstractmusic --backend elevenlabs t2m "cinematic instrumental synth cue" --format mp3 --out out.mp3 --duration 30
+export ACEMUSIC_API_KEY=...   # the key of your ACE-Step API server
+abstractmusic --backend acemusic --acemusic-base-url http://127.0.0.1:8001 t2m "heroic fantasy epic music" --duration 30 --out epic.wav
 ```
+
+In Python, `AceMusicBackendConfig(base_url=...)`; through AbstractCore, `music_acemusic_base_url`.
+`ERROR: Missing ACE Music API key. Set ACEMUSIC_API_KEY to a key for the ACE-Step API server at ...`
+means the key is not set. `ERROR: ACE Music API request failed: ...` means the server did not answer:
+check connectivity and the base URL.
+
+## A NOTE says a variable is ignored
+
+```text
+NOTE: ignored: ABSTRACTMUSIC_DURATION_S (use --duration); ACEMUSIC_BASE_URL (use --acemusic-base-url) (environment variables no longer configure AbstractMusic)
+```
+
+The variable is set in your environment but changes nothing; the command runs as written. Pass the
+flag named in the note instead, and unset the variable to remove the note. Only credentials are read
+from the environment (`ELEVENLABS_API_KEY`, `ACEMUSIC_API_KEY`, the Hugging Face token variables).
+Through AbstractCore, plugin results list such variables under `ignored_environment`, with the host
+config key to use. `HF_HUB_OFFLINE` and the other offline variables no longer change the CLI's
+download behaviour: pass `--no-download`.
+
+## ElevenLabs Music refusals and `limited_access`
+
+The `elevenlabs` backend uses `ELEVENLABS_API_KEY` and only calls ElevenLabs Music endpoints. If a
+live call returns HTTP 402 with `limited_access`, the key authenticated but the account plan has no
+Music API access: upgrade to a plan with API access, or use another engine.
+
+Requests ElevenLabs refuses before any call: a duration outside 3 to 600 s; a prompt over 4,100
+characters; a format other than MP3; a seed in prompt mode (a seed is honoured only together with
+lyrics, a negative prompt or a composition plan); `--style` or `--negative-style` beside a prompt
+(they become a composition plan, and ElevenLabs takes a plan or a prompt, not both: on the CLI,
+write the styles into the prompt); an `--elevenlabs-output-format` that is not an `mp3_*` value.
+
+`music_v1` is deprecated by ElevenLabs (removal 2027-01-31, replacement `music_v2_5`, not yet
+supported here); results carry a `deprecation` entry.
 
 ## Local generation fails with missing packages
 
-The base package is import-light and does not install heavy model runtimes. Install the backend
-extra you plan to use:
+The base package does not install model runtimes. Install the extra of the engine you use:
 
 ```bash
 pip install "abstractmusic[acestep]"
@@ -65,17 +161,14 @@ For local development:
 python -m pip install -e ".[acestep,test]"
 ```
 
-Verify the CLI sees the backend:
-
-```bash
-abstractmusic --backend acestep t2m "short ambient synth loop" --out out.wav --duration 10
-```
+`abstractmusic models --usable` lists the models whose runtime is installed and whose weights are
+cached.
 
 ## AbstractCore discovery lists no music providers
 
 `available_providers(...)` reports only providers that can run right now. A provider is left out
 when its runtime extra is not installed, when its weights are not in the Hugging Face cache, or when
-its remote API does not answer. Ask the same capability object for `provider_details(...)`, which
+its remote API does not answer with a success status. Ask the same capability object for `provider_details(...)`, which
 reports every provider along with the reason it is unusable:
 
 ```python
@@ -91,10 +184,11 @@ Match the reported `status` to the fix:
 | `no-local-weights` | The runtime is installed, but no model is downloaded (or a download is incomplete; the reason says so). | Download a model id from `metadata.models` |
 | `no-loadable-weights` | The only cached checkpoints use a repository layout the backend cannot load. | Download the Diffusers-layout variant named in `metadata.reason` |
 | `incompatible-model` | The configured `music_model_id` is known to be unloadable by any pipeline. | Configure a Diffusers-layout model id |
-| `not-configured` | No API key for a remote provider. | Set `ACEMUSIC_API_KEY` or `ELEVENLABS_API_KEY` |
-| `unauthorized` | The API rejected the key. | Check the key and its account entitlements |
+| `not-configured` | No API key for a remote provider. | Set `ELEVENLABS_API_KEY` or `ACEMUSIC_API_KEY` |
+| `unauthorized` | The API rejected the key (HTTP 401 or 403). | Check the key and its account entitlements |
+| `retired` | The endpoint answered that its API is retired (HTTP 410); this is the hosted ACE Music service. | Point `music_acemusic_base_url` at a self-hosted ACE-Step API server, or use another provider |
 | `unreachable` | The endpoint did not answer within 5 seconds. | Check connectivity, base URL, and any proxy |
-| `unavailable` | The provider returned a server error. | Retry later; check the provider's status page |
+| `unavailable` | The endpoint does not exist at that URL (404), rate-limited the probe (429), or returned another error. | Check the base URL; retry later |
 
 `metadata.cached_models` lists which of the provider's models are already downloaded, and
 `metadata.models` lists everything it supports, so you can see what is available to fetch.
@@ -110,33 +204,33 @@ python -c "from abstractmusic.availability import hf_cache_root, is_model_cached
 If that prints `False` for a model you expect, re-run the download to completion. See
 [Architecture](architecture.md#discovery-boundary) for how availability is determined.
 
+## A generation failed on Apple MPS
+
+```text
+ERROR: <backend>: generation failed on device 'mps' (chosen by device='auto'): <error>. The CPU was not tried: set auto_retry_cpu_on_mps_error=True (with device='auto') to allow one CPU retry, or ask for device='cpu'.
+```
+
+A device failure is an error: the CPU is not tried behind your back. Pass `--device cpu` to run on
+the CPU, or, with `--device auto`, opt into one CPU retry with `--allow-cpu-retry` (ACE-Step, Stable
+Audio, Stable Audio 3, Diffusers; plugin key `music_allow_cpu_retry`). The run line and metadata
+record the retry as `device_fallback_from`. An explicit `--dtype` the device cannot run is refused
+before loading (for example ACE-Step `bfloat16` on the CPU); `--dtype auto` lets the backend choose
+(ACE-Step: bfloat16 on MPS when the PyTorch stack supports it, else float32).
+
+```bash
+abstractmusic --backend acestep --device cpu t2m "ambient music" --duration 10 --out ambient.wav
+```
+
 ## ACE-Step downloads or cache access fails
 
-The local `acestep` backend uses Hugging Face model weights. It does not accept local ACE-Step
-source-tree paths or checkpoint-directory overrides. Confirm the model is accessible from the
-standard Hugging Face cache:
+The `acestep` backend reads Hugging Face weights; it does not accept local ACE-Step source trees or
+checkpoint directories. Confirm the model is reachable from the Hugging Face cache:
 
 ```bash
-python - <<'PY'
-from huggingface_hub import model_info
-print(model_info("ACE-Step/acestep-v15-xl-turbo-diffusers").id)
-PY
+python -c "from abstractmusic.availability import hf_cache_root, is_model_cached; print(hf_cache_root(), is_model_cached('ACE-Step/acestep-v15-xl-turbo-diffusers'))"
 ```
 
-If the machine is offline, populate the Hugging Face cache before running generation.
-
-## Apple MPS returns non-finite audio or falls back to CPU
-
-On Apple hardware, the local ACE-Step backend tries PyTorch MPS first. The automatic
-dtype policy avoids fp16 denoising on MPS because it can overflow during transformer inference on
-some local stacks. AbstractMusic prefers MPS bfloat16 when supported, then MPS float32, and only
-falls back to CPU float32 if MPS still returns invalid audio.
-
-To force CPU directly:
-
-```bash
-abstractmusic --backend acestep --device cpu t2m "ambient music" --out out.wav --duration 10
-```
+If the machine is offline, populate the cache first and pass `--no-download`.
 
 ## Output sounds like wind or noise instead of music
 
@@ -171,38 +265,28 @@ abstractmusic --backend acestep t2m \
   --seed 123 \
   --enhance-prompt \
   --print-plan \
-  --out out.wav
+  --out game.wav
 ```
 
 ACE-Step is still a local model with limits. If a candidate contains clock-like repeated tones,
 single-note collapse, or long near-silent pauses, treat it as a failed generation and try a new
 seed or a more explicit prompt.
 
-## Stable Audio Open Small cannot download weights
+## Stable Audio weights cannot download
 
-`stabilityai/stable-audio-open-small` is gated on Hugging Face. Accept the model terms with the
-Hugging Face account used by the machine and expose a token as `HF_TOKEN` or
-`HUGGINGFACE_HUB_TOKEN`.
-
-```bash
-pip install "abstractmusic[stable-audio]"
-export HF_TOKEN=...
-```
-
-## Stable Audio 3 cannot download weights
-
-`stabilityai/stable-audio-3-small-music` and `stabilityai/stable-audio-3-medium` are gated on
-Hugging Face. Accept the model terms with the account used by the machine and expose a token as
-`HF_TOKEN` or `HUGGINGFACE_HUB_TOKEN`.
+`stabilityai/stable-audio-open-small` and the Stable Audio 3 checkpoints are gated on Hugging Face.
+Accept the model terms with the account used by the machine and expose a token as `HF_TOKEN` or
+`HUGGINGFACE_HUB_TOKEN`:
 
 ```bash
 pip install "abstractmusic[stable-audio-3]"
 export HF_TOKEN=...
-abstractmusic --backend stable-audio-3 t2m "rhythmic space shooter game music" --duration 30 --steps 16 --out out.wav
+abstractmusic --backend stable-audio-3 t2m "rhythmic space shooter game music" --duration 30 --out game.wav
 ```
 
-This backend uses AbstractMusic-owned internal runtime code. Do not install the upstream
-`stable_audio_3` package or point AbstractMusic at a local Stable Audio checkout.
+These backends run on inference code bundled in AbstractMusic; do not install the upstream
+`stable_audio_3` or `stable-audio-tools` packages. Stable Audio 3 loads weights strictly: a
+checkpoint that does not match the model is an error naming the mismatch.
 
 ## MiniMax-Music3
 

@@ -1,35 +1,123 @@
 # API
 
+This page documents the Python surface and the CLI's output contract. [Capabilities](capabilities.md)
+documents the capability object and its queries; [Getting started](getting-started.md) shows first
+runs.
+
 ## MusicManager
 
 ```python
 from abstractmusic import MusicManager
-```
+from abstractmusic.backends import AceStepBackend, AceStepBackendConfig
 
-`MusicManager` delegates generation to a configured backend.
-
-```python
+music = MusicManager(backend=AceStepBackend(config=AceStepBackendConfig()))
 asset = music.generate_audio(
     "cinematic orchestral intro",
-    lyrics="[Verse]\n...",
-    duration_s=10.0,
+    lyrics="[verse]\nThe gates are open\n[chorus]\nWe ride at dawn",
+    duration_s=20.0,
     seed=123,
-    format="wav",
 )
 ```
 
-`generate_audio(...)` returns a `GeneratedAsset` unless a store is configured, in which case it can
-return an artifact reference.
+`generate_audio(prompt, **request)` returns a `GeneratedAsset` (`data`, `mime_type`, `metadata`)
+unless a store is configured, in which case it returns an artifact reference. `t2m(...)` returns
+the bytes. `MusicManager(backend=..., store=None, model_id=None, registry=None, text_planner=None,
+text_planner_mode="auto")`.
 
-`t2m(...)` is a convenience method that returns audio bytes directly. WAV is the baseline format;
-remote backends may support additional formats.
+What the manager does with a request, in order:
 
-`instrumental=True` asks for instrumental output. It reaches the backend whether or not planning is
-enabled (`acemusic`, `elevenlabs` and `minimax-music3` read it) and, with `planning=True`, also
-shapes the plan. Lyrics you pass explicitly are kept when the prompt merely mentions
-"instrumental" or "no vocals"; only `instrumental=True`, missing lyrics, or an instrumental marker
-such as `[Instrumental]` select instrumental output. Other keyword arguments that are not request
-fields travel to the backend in `request.extra` (for example `bpm`, `keyscale`, `allow_early_end`).
+1. **The model.** `model_id`, when given, must name the model the backend runs; another model is
+   refused (`MusicRequestError`), never substituted.
+2. **The task.** No task named: the model's own (`text_to_music` when it lists it, otherwise its
+   only task), recorded as `task` and `task_source`. A named task the model does not list is
+   refused; `lyrics_to_music` is accepted where the model has native lyrics.
+3. **The capability decision.** `decide_request` checks the request against the model's capability
+   block before anything is planned, loaded or sent: inputs (lyrics, negative prompt, reference
+   audio, ...), the instrumental switch, the format, the sample rate, the duration, every control
+   value. A refusal raises `MusicRequestError` with the model, the value and what is accepted;
+   notes for loosely followed controls are emitted as warnings (`MusicRequestWarning`).
+4. **Planning.** `planning=True`, `auto_lyrics=True` or `lyrics="auto"` runs the text planner. Values
+   the planner chose are sent only to a model that takes them, otherwise recorded under
+   `planner_values_not_sent`.
+5. **The format.** No format named: the model's first format (WAV for the local models, MP3 for
+   ElevenLabs), recorded as `format_source` (`model_default`, `backend_default` or `request`).
+6. **Generation.** The backend runs its own checks (text limits, device, precision, seed, `extra`
+   keys) and returns audio of exactly the requested length on every local backend (trimmed when
+   longer; a shorter result raises).
+
+Switches (`instrumental`, `planning`, `auto_lyrics`, `enhance_prompt`, `structure_prompt`) take
+`True`/`False`, `1`/`0`, or `yes`/`no`, `true`/`false`, `on`/`off` text; anything else is refused.
+`instrumental=True` reaches the backend as the model's instrumental switch; a model without one
+refuses it (Stable Audio Open, Stable Audio 3, generic Diffusers); MusicGen makes instrumentals only,
+so it accepts it without sending anything. Lyrics you pass explicitly are kept when the prompt merely
+mentions "instrumental"; only `instrumental=True`, missing lyrics or the exact marker
+`[Instrumental]` select instrumental output (`[inst]` is sung as lyrics). Other keyword arguments
+travel to the backend in `request.extra` (for example `bpm`, `keyscale`, `allow_early_end`); a key
+the backend does not read is refused.
+
+Every result records the settings that ran and where each came from: the steps and guidance used
+and their source, the seed (`seed_source: random` when none was given), the device and precision,
+`format_source`, `task_source`, and `capability_check` (`model capabilities` when the registry lists
+the model, otherwise the backend's own capabilities).
+
+## Request Fields
+
+`AudioGenerationRequest` fields: `prompt`, `lyrics`, `vocal_language`, `negative_prompt`,
+`duration_s`, `num_inference_steps`, `guidance_scale`, `seed`, `format`, `sample_rate`,
+`composition_plan`, `extra`. Request keys the capability decision reads, with the capability each
+maps to:
+
+| Request key | Capability |
+| --- | --- |
+| `lyrics` | `inputs.lyrics` |
+| `vocal_language` | `inputs.vocal_language` |
+| `negative_prompt` | `inputs.negative_prompt` |
+| `composition_plan` | `inputs.composition_plan` |
+| `reference_audio`, `source_audio`, `video` | `inputs.reference_audio`, `inputs.source_audio`, `inputs.video` |
+| `instrumental` | `content.instrumental`, `controls.instrumental_switch` |
+| `seed` | `controls.seed` |
+| `num_inference_steps` | `controls.inference_steps` |
+| `guidance_scale` | `controls.guidance_scale` |
+| `bpm` | `controls.tempo` |
+| `keyscale` | `controls.key` |
+| `timesignature` | `controls.time_signature` |
+| `positive_styles` | `controls.style_tags` |
+| `negative_styles` | `controls.negative_styles` (through planning only) |
+| `allow_early_end` | `controls.early_end` |
+| `fade_out_s` | `controls.fade` |
+| `format`, `sample_rate`, `duration_s`, `task` | `output`, `tasks` |
+
+Seeds are integers from 0 to 2^64 - 1 (ElevenLabs: 0 to 2147483647, and only in plan mode, that is
+with lyrics, a negative prompt or a composition plan; MiniMax-Music3: 0 to 4294967295). Text over a
+model's limit is refused, not cut: ACE-Step 256 prompt tokens and 2,048 lyric tokens after the
+pipeline's own formatting, Stable Audio Open Small 64 tokens, Stable Audio 3 256 tokens, MusicGen
+512 tokens, generic Diffusers per the checkpoint's tokenizer, ElevenLabs 4,100 characters,
+MiniMax-Music3 5,000 tokens for the caption and the lyrics together.
+
+## Model Registry
+
+```python
+from abstractmusic import MusicModelCapabilitiesRegistry
+
+registry = MusicModelCapabilitiesRegistry()
+spec = registry.get("ACE-Step/acestep-v15-xl-turbo-diffusers")   # MusicModelSpec
+caps = registry.capabilities("ACE-Step/acestep-v15-xl-turbo-diffusers")   # MusicModelCapabilities
+```
+
+- `capabilities(model_id)`, `generic_capabilities(backend_kind)`: the typed block
+  (`UnknownModelError` for an id the registry does not list).
+- `find_models(query=None, *, backend=None, runnable=None, include_unrunnable=False, **requirements)`:
+  the runnable models that meet every requirement.
+- `decide_request(model_id, request, *, planned=False, own_notes=())`: a `RequestDecision`.
+- `capability_matrix(fmt="markdown" | "text", models=None, include_unrunnable=False)`: the matrix.
+- `list_models(task=None, recommended=None)`, `get(model_id)`, `backend_kinds()`.
+
+See [Capabilities](capabilities.md) for the block, the query keywords and examples. The registry is
+metadata only: it never changes the model a backend runs.
+
+The flat licence fields of a `MusicModelSpec` remain: `license`, `commercial_allowed` (`True` only
+when the block's `commercial_use` is `allowed`), `license_conditions`, and `license_url` in
+`spec.raw`.
 
 ## Text Planning
 
@@ -40,41 +128,33 @@ without changing backend implementations:
 def planner(request_dict):
     return {
         "prompt": "cinematic orchestral intro with a brass theme and clear build",
-        "lyrics": "[Instrumental]",
         "bpm": 96,
         "keyscale": "D minor",
         "planner_backend": "host-llm",
-        "generated_fields": ["prompt", "lyrics", "bpm", "keyscale"],
+        "generated_fields": ["prompt", "bpm", "keyscale"],
     }
 
 music = MusicManager(backend=backend, text_planner=planner, text_planner_mode="auto")
 asset = music.generate_audio("heroic fantasy", duration_s=30, planning=True)
 ```
 
-### Styles (instruments, vocal traits, mix notes)
+Modes: `auto` uses the configured planner, or the deterministic one when none is configured
+(recorded); a configured planner that fails raises. `required` raises when no planner is configured
+or it fails. `deterministic` uses the built-in planner. `off` preserves the raw text. An unknown mode
+is refused. The planner's tempo and key go only to a model with those controls; the example above on
+a model without a tempo control records `bpm` under `planner_values_not_sent`.
 
-You can pass lightweight provider-neutral “style tags” that describe instruments, vocalist traits, or
-production notes.
+### Styles and composition plans
 
-When present:
-
-- `elevenlabs` uses them as a provider-neutral `composition_plan`.
-- other engines fold `positive_styles` into the prompt text as additional tags.
-
-```python
-asset = music.generate_audio(
-    "smoky jazz with a clear hook",
-    duration_s=25,
-    planning=True,
-    positive_styles=["saxophone", "brushed drums", "female vocalist"],
-    negative_styles=["no autotune"],
-)
-```
+`positive_styles` (instruments, vocal traits, production notes) reach a model through planning,
+which writes them into the prompt, or directly to a model with a `style_tags` control; without
+planning, a model without that control refuses them. `negative_styles` are an input of the planning
+step: they go only into a composition plan, so a model that takes no plan refuses them. A
+`composition_plan` goes only to a model that takes one (ElevenLabs); on ElevenLabs a plan beside a
+non-empty prompt is refused (put the prompt's content in the plan).
 
 Planner providers can be callables accepting `request_dict`, objects with
-`plan_music_text(request_dict)`, or objects with `create_plan(MusicPlanningRequest)`. `auto` uses
-the provider when present and falls back to the deterministic local planner. `required` raises on
-provider failure. `off` preserves raw user text. Planners keep the prompt's line breaks (runs of
+`plan_music_text(request_dict)`, or objects with `create_plan(MusicPlanningRequest)`. Planners keep the prompt's line breaks (runs of
 spaces within a line and repeated blank lines are collapsed).
 
 For `minimax-music3`, without `enhance_prompt=True` a text planner never changes what the model
@@ -93,57 +173,97 @@ result metadata's `caption` holds the exact text sent (`--print-plan` prints it 
 check it when exact control matters. See
 [MiniMax-Music3](minimax-music3.md#writing-the-description-and-the-lyrics).
 
-In AbstractCore plugin mode, AbstractMusic also accepts a host-supplied text service structurally
-when the owner context/config exposes `generate_text(...)` or `generate_structured(...)`. This keeps
-LLM planning injectable without adding an AbstractCore dependency or passing raw provider objects
-into AbstractMusic.
+## AbstractCore Plugin
+
+AbstractMusic registers itself through the `abstractcore.capabilities_plugins` entry point. A host
+selects a backend with a preference: an exact name (`acestep`, `elevenlabs-music`, `stable-audio-3`,
+`stable-audio`, `diffusers`, `acemusic`) or a full id (`abstractmusic:minimax-music3`). With AbstractCore
+2.41.0, MiniMax-Music3 is selectable only through a host preference naming its full id
+`abstractmusic:minimax-music3`; a per-request `provider="minimax-music3"` is not available. When the
+host states no preference, the plugin's priorities decide: ElevenLabs 45, ACE-Step 30, MiniMax-Music3
+20, Stable Audio 3 10, Stable Audio 8, Diffusers 0, ACE Music -10.
+
+Host settings are config keys, never environment variables:
+
+- Shared keys: `music_model_id`, `music_device`, `music_torch_dtype`, `music_duration_s`,
+  `music_num_inference_steps`, `music_guidance_scale`, `music_revision`, `music_allow_cpu_retry`,
+  `music_torch_compile`, `music_pipeline_class`, `music_shift`, and the MiniMax-Music3 keys
+  (`music_runtime`, `music_memory_mode`, `music_lm_bits`, `music_allow_early_end`,
+  `music_structure_fill`, `music_silence_after_song_end`, `music_fade_out_s`).
+- Per-backend keys `music_<backend>_<name>` (prefixes `acemusic`, `elevenlabs`, `acestep`,
+  `diffusers`, `stable_audio`, `stable_audio_3`, `minimax`) apply to one backend and win over the
+  shared key; for example `music_acestep_shift`.
+- Remote services: `music_acemusic_base_url`, `music_acemusic_api_key`, `music_acemusic_model`,
+  `music_acemusic_timeout_s`; `music_elevenlabs_api_key`, `music_elevenlabs_base_url`,
+  `music_elevenlabs_model`, `music_elevenlabs_output_format`, `music_elevenlabs_timeout_s`.
+- Injection: `music_backend_instance`, `music_backend_factory`, `music_text_planner`,
+  `music_text_planner_mode`, `music_text_planner_instance`, `music_text_planner_factory`.
+
+A value that cannot be used as given (unparseable, out of range) raises `MusicConfigError` naming the
+key. Plugin results record `settings_sources` (where each setting came from: the request, a
+per-backend key or a shared key) and `ignored_environment` when a configuration variable from an
+earlier version is set. Without an artifact store, `t2m` returns `GeneratedAudioBytes`: a `bytes`
+subclass with `.metadata` and `.mime_type`.
 
 Sound effects and music through AbstractCore. A host calls `music.generate(prompt, task=...,
 model=..., seconds=...)` (or `t2m(...)` with the same keywords):
 
 - `task="text_to_audio"` is a sound effect: the prompt reaches the model as written (the music text
-  planner is skipped) and a request without a length lasts 5 seconds. `text_to_music` keeps the
-  planner and the backend's default length (30 seconds for Stable Audio 3).
+  planner is skipped) and a request without a length lasts 5 seconds. A task the model does not
+  list is refused.
 - `seconds` is the clip length; `duration_s` is the same value (send one; different values are
   refused, and so is a length that is not a positive number).
 - `model` selects the checkpoint for this request. With `stable-audio-3`, naming
-  `stabilityai/stable-audio-3-small-sfx` runs the SFX checkpoint; one checkpoint stays loaded, and
-  a request for another unloads it first.
-- The Stable Audio 3 small checkpoints run with their model-card settings: 8 steps, `cfg_scale`
-  1.0, `pingpong` sampler. They are adversarially post-trained, so there is no negative prompt:
-  a `negative_prompt` is refused with a reason.
+  `stabilityai/stable-audio-3-small-sfx` runs the SFX checkpoint; one checkpoint stays loaded, and a
+  request for another unloads it first (a failing unload is an error). A `model` the capability
+  cannot run is refused.
+- An explicit format outside the model's formats is refused.
 
-The plugin capability object exposes AbstractCore-friendly discovery methods:
-`available_providers(task=...)`, `provider_details(task=...)`,
-`list_models(task=..., provider=...)`, `list_provider_models(...)`, `list_operations(task=...)`,
-and `capability_catalog(task=...)`.
-They use the packaged model capability registry and only surface providers/models that can run right
-now. Provider filters are backend-oriented ids such as `acemusic`, `elevenlabs`, `acestep`,
-`stable-audio`, `stable-audio-3`, `minimax-music3`, and `diffusers`.
+Discovery methods on the capability object: `available_providers(task=...)`,
+`provider_details(task=...)`, `list_models(task=..., provider=...)`, `list_provider_models(...)`,
+`list_operations(task=...)`, `capability_catalog(task=...)`. They read the packaged registry and
+only surface providers and models that can run now; every model record carries `capabilities` and
+`metadata.capabilities` (the typed block as plain data), and every provider record carries
+`metadata.capabilities` as a map of model id to block. Provider filters are backend-oriented ids
+such as `elevenlabs`, `acestep`, `stable-audio`, `stable-audio-3`, `minimax-music3`, `diffusers` and
+`acemusic`.
 
-Discovery never imports a model runtime and never loads weights. Availability is answered by two
-cheap probes in `abstractmusic.availability`:
+Discovery never imports a model runtime and never loads weights:
 
-- **Local providers** — the optional runtime must be installed, and at least one of the provider's
+- **Local providers**: the optional runtime must be installed, and at least one of the provider's
   models must already have weights in the Hugging Face cache. Cache-root resolution mirrors
   `huggingface_hub` (`HF_HUB_CACHE`, then `HUGGINGFACE_HUB_CACHE`, then `HF_HOME/hub`, then
-  `~/.cache/huggingface/hub`), so discovery looks where the loader will look. Each model record
-  carries `metadata.cached`.
-- **Remote providers** — a provider with an API key configured is probed at its own read-only
-  endpoint. All remote providers are probed concurrently in one round, bounded by a 5s deadline
-  (`abstractmusic.availability.REMOTE_PROBE_TIMEOUT_S`). A provider that rejects the key or does not
-  answer is not reported as available. Results are reused for a short window, and an unresponsive
-  provider is never probed twice concurrently, so a `capability_catalog(...)` call pays that
-  deadline at most once.
+  `~/.cache/huggingface/hub`). Each model record carries `metadata.cached`.
+- **Remote providers**: a provider with an API key configured is probed at its own read-only
+  endpoint, all in one concurrent round bounded by a 5 s deadline
+  (`abstractmusic.availability.REMOTE_PROBE_TIMEOUT_S`). Only a success answer is `available`;
+  HTTP 401/403 are `unauthorized`, 410 `retired`, 404, 429 and other errors `unavailable`, no answer
+  `unreachable`. Results are reused for a short window, and an unresponsive provider is never probed
+  twice concurrently.
 
-`available_providers(...)` answers "what can I run"; `provider_details(...)` answers "what else is
-there, and what is missing". It returns every known provider with a `usable` boolean, a `status`
-(`available`, `unauthorized`, `unavailable`, `unreachable`, `not-configured`, `not-installed`,
-`no-local-weights`, `no-loadable-weights` when the only cached checkpoints use a repository layout
-the backend cannot load, or `incompatible-model` when a configured model id is known to be
-unloadable), `metadata.reason`, the provider's full model catalog in `metadata.models`, and
-the subset already downloaded in `metadata.cached_models`. Use it whenever `available_providers(...)`
-comes back short, and to show users what they could install or download.
+`provider_details(...)` returns every known provider with a `usable` boolean, a `status`
+(`available`, `unauthorized`, `retired`, `unavailable`, `unreachable`, `not-configured`,
+`not-installed`, `no-local-weights`, `no-loadable-weights` when the only cached checkpoints use a
+layout the backend cannot load, or `incompatible-model` when a configured model id is known to be
+unloadable), `metadata.reason`, the full model catalogue in `metadata.models`, and the subset
+already downloaded in `metadata.cached_models`.
+
+In AbstractCore plugin mode, AbstractMusic also accepts a host-supplied text service structurally
+when the owner context/config exposes `generate_text(...)` or `generate_structured(...)`. This keeps
+LLM planning injectable without adding an AbstractCore dependency or passing raw provider objects
+into AbstractMusic.
+
+When running under AbstractCore, the capability object also exposes an optional residency surface
+for local backends:
+
+- `load_resident_model(request)`
+- `list_loaded_models(filters=None)`
+- `list_resident_models(filters=None)`
+- `unload_resident_model(request)`
+
+Remote providers remain stateless and do not show up as loaded. Local backends implement best-effort
+`preload()` / `unload()` so AbstractCore can warm and release in-process music engines without
+abusing discovery as a proxy for residency.
 
 ## Audio quality analysis
 
@@ -172,64 +292,6 @@ improve the guidance-distilled turbo checkpoint but degraded the guided XL check
 30-second validation runs, so expansion is strictly opt-in. Registry entries marked
 `caption_sensitive` get compact feature captions (the prompt plus the long-form section map)
 from the deterministic planner instead of template prose.
-
-When running under AbstractCore, the capability object also exposes an optional residency surface
-for local backends:
-
-- `load_resident_model(request)`
-- `list_loaded_models(filters=None)`
-- `list_resident_models(filters=None)`
-- `unload_resident_model(request)`
-
-Remote providers remain stateless and do not show up as loaded. Local backends implement best-effort
-`preload()` / `unload()` so AbstractCore can warm and release in-process music engines without
-abusing discovery as a proxy for residency.
-
-Planners that understand song structure can return `composition_plan` in addition to prompt/lyrics.
-Backends that support structured plans, such as `elevenlabs`, translate that provider-neutral plan
-into their native request format. Backends that do not support plans continue using the compiled
-prompt/lyrics fields.
-
-## Request Fields
-
-Core fields:
-
-- `prompt`
-- `lyrics`
-- `vocal_language`
-- `negative_prompt`
-- `duration_s`
-- `num_inference_steps`
-- `guidance_scale`
-- `seed`
-- `format`
-- `sample_rate`
-- `composition_plan`
-- `extra`
-
-Backends must raise clear errors for unsupported fields when support is known.
-
-## Model Registry
-
-```python
-from abstractmusic.model_capabilities import MusicModelCapabilitiesRegistry
-
-registry = MusicModelCapabilitiesRegistry()
-spec = registry.get("ACE-Step/acestep-v15-xl-turbo-diffusers")
-```
-
-The registry is metadata only. It must not silently change the configured provider or model.
-
-Licence fields on a model spec:
-
-- `license`: the licence name.
-- `commercial_allowed`: `True` when the published licence lets any user use the model
-  commercially without a separate agreement (MIT, Apache-2.0); `False` when some commercial use
-  needs one (a revenue threshold, as in the Stability AI and MiniMax-Music3 community licences) or
-  is forbidden (CC BY-NC); `None` when unknown (remote APIs).
-- `license_conditions`: the conditions a licence attaches to use, when the registry records them
-  (for example for `MiniMaxAI/MiniMax-Music3`); empty otherwise.
-- `license_url` (in `spec.raw`): the licence text that governs, when recorded.
 
 ## MiniMax-Music3 Backend
 
@@ -323,22 +385,20 @@ backend runs at a time per process, across backend instances; other calls wait. 
 [MiniMax-Music3](minimax-music3.md) for usage guidance, measurements and the metadata each
 generation returns.
 
-Through AbstractCore, the plugin builds this backend from owner config keys (or environment
-variables): `music_runtime` (`ABSTRACTMUSIC_RUNTIME`), `music_device` (`ABSTRACTMUSIC_DEVICE`),
-`music_torch_dtype` (`ABSTRACTMUSIC_TORCH_DTYPE`), `music_memory_mode`
-(`ABSTRACTMUSIC_MEMORY_MODE`), `music_duration_s` (`ABSTRACTMUSIC_DURATION_S`),
-`music_num_inference_steps` (`ABSTRACTMUSIC_NUM_INFERENCE_STEPS`), `music_guidance_scale`
-(`ABSTRACTMUSIC_GUIDANCE_SCALE`), `music_allow_early_end` (`ABSTRACTMUSIC_ALLOW_EARLY_END`),
-`music_structure_fill` (`ABSTRACTMUSIC_STRUCTURE_FILL`), `music_silence_after_song_end`
-(`ABSTRACTMUSIC_SILENCE_AFTER_SONG_END`), `music_fade_out_s` (`ABSTRACTMUSIC_FADE_OUT_S`), and
-`music_lm_bits` (`ABSTRACTMUSIC_LM_BITS`). The plugin never downloads weights; discovery offers
-the model once all of its component folders are in the cache. A host text planner follows the
-same rule as above: without prompt enhancement it changes nothing but requested lyrics.
+Through AbstractCore, the plugin builds this backend from host config keys: `music_runtime`,
+`music_device`, `music_torch_dtype`, `music_memory_mode`, `music_duration_s`,
+`music_num_inference_steps`, `music_guidance_scale`, `music_revision`, `music_allow_early_end`,
+`music_structure_fill`, `music_silence_after_song_end`, `music_fade_out_s` and `music_lm_bits`; the
+same names with the `music_minimax_` prefix (for example `music_minimax_runtime`) apply to this
+backend only and win. The plugin never downloads weights; discovery offers the model once all of its
+component folders are in the cache. A host text planner follows the same rule as above: without
+prompt enhancement it changes nothing but requested lyrics.
 
 ## CLI Output
 
-`abstractmusic t2m` writes the audio to `--out` (default `out.wav` in the working directory), the
-output path to stdout and, after every generation and for every backend, a one-line run summary to
+`abstractmusic t2m` writes the audio to `--out` (default `out.<format>` in the working directory,
+where the format is the model's own unless `--format` names another it writes), the output path to
+stdout and, after every generation and for every backend, a one-line run summary to
 stderr:
 
 ```text
@@ -365,12 +425,11 @@ UTF-8 file, one sung line per line; a byte-order mark is ignored (pass one or th
 `Pass either --lyrics or --lyrics-file, not both.`; an unreadable file stops with
 `Could not read the lyrics file <path>: ...`, an empty one with
 `The lyrics file <path> is empty: ...`).
-`--duration`, when not given, is `$ABSTRACTMUSIC_DURATION_S` if set, otherwise 30 s for
-`minimax-music3` and 10 s for every other engine.
+`--duration`, when not given, is 30 s for `minimax-music3` and 10 s for every other engine.
 
 For `minimax-music3`, before generating, the CLI prints on stderr the length it is about to render
-and where it came from (`Generating 30 s with minimax-music3 (default; --duration to change).`,
-`(--duration)` or `($ABSTRACTMUSIC_DURATION_S)`), then each request note once as `NOTE: ...`. A
+and where it came from (`Generating 30 s with minimax-music3 (default; --duration to change).` or
+`(--duration)`), then each request note once as `NOTE: ...`. A
 note about the finished audio (the model ended the song early and the rest was silenced) is printed
 after the run line. The REPL prints the same notes.
 
@@ -379,14 +438,16 @@ Errors are one line on stderr:
 - A usage error exits with status 2 and prints `ERROR: <message> (see: abstractmusic <command>
   --help)` with the accepted forms: an unrecognised
   `--keyscale`, `--timesignature` or `--vocal-language`, a `--bpm` that is not a whole number from
-  20 to 300, a `--fade-out` below 0 or longer than the duration, `--duration 0`, an unreadable or
-  empty `--lyrics-file`, `--lyrics auto` with a non-English `--vocal-language`, an `--out` or
-  `--metadata-out` that is a directory or cannot be written, and the model's own request limits
-  (`MusicRequestError`). `--keyscale`, `--timesignature` and `--vocal-language` are
+  20 to 300, a `--fade-out` below 0 or longer than the duration, `--duration 0`, `--steps 0`, an
+  unreadable or empty `--lyrics-file`, `--lyrics auto` with a non-English `--vocal-language`, an
+  `--out` or `--metadata-out` that is a directory or cannot be written; no engine named; an
+  unregistered `--model-id` without `--backend`; a model the engine cannot run; an option the engine
+  does not read; and every request value the model cannot honour (`MusicRequestError`). `--keyscale`, `--timesignature` and `--vocal-language` are
   checked before anything loads. For example:
   `ERROR: Unrecognised vocal language 'xx'; use an ISO 639-1 code (en, fr, pt, ja, optionally with a region such as fr-FR or pt_BR) or an English language name (French, Portuguese, Japanese). (see: abstractmusic t2m --help)`
-- Another package error (`AbstractMusicError`) prints `ERROR: <message>` and exits with status 1;
-  out of memory also exits 1, with a message that points to `--memory-mode staged`.
+- Another package error (`AbstractMusicError`, for example a retired ACE Music endpoint, a missing
+  API key, or a device that failed) prints `ERROR: <message>` and exits with status 1; out of memory
+  also exits 1, with a message that points to `--memory-mode staged`.
 - Any other failure prints `ERROR: <Type>: <message> (rerun with --verbose for the traceback)` and
   exits with status 1.
 - Ctrl-C exits with status 130 and no output.
@@ -394,30 +455,28 @@ Errors are one line on stderr:
 Package errors live in `abstractmusic.errors`: `AbstractMusicError` (base),
 `OptionalDependencyMissingError` (a backend's extra is not installed),
 `BackendNotConfiguredError`, `CapabilityNotSupportedError` (the backend or model cannot run the
-request as asked), and `UnknownModelError`. `abstractmusic.prompt_planner.MusicRequestError` (a
-`CapabilityNotSupportedError` that is also a `ValueError`) marks a request value the package
-refuses; `abstractmusic.prompt_planner.MusicRequestWarning` is the base class of request notes.
+request as asked), `UnknownModelError`, and `MusicConfigError` (a host configuration value that
+cannot be used as given; also a `ValueError`; the message names the key).
+`abstractmusic.prompt_planner.MusicRequestError` (a `CapabilityNotSupportedError` that is also a
+`ValueError`) marks a request value the package refuses, and
+`abstractmusic.prompt_planner.MusicRequestWarning` is the base class of request notes. Backends add
+`AceMusicEndpointRetiredError` (`abstractmusic.backends.acemusic`) and `DeviceRunError` (raised when a
+generation fails on the device it was given and no CPU retry is allowed); both are
+`AbstractMusicError` subclasses.
 
 ## Built-In Backend Kinds
 
-- `acemusic`: default lightweight remote backend for the ACE Music hosted API. It requires a remote
-  API key and can request WAV, MP3, or FLAC.
-- `elevenlabs`: lightweight remote backend for ElevenLabs Music only. It requires
-  `ELEVENLABS_API_KEY`, calls `/v1/music` and `/v1/music/plan`, and can request WAV or MP3. Voice
-  and text-to-speech routes are intentionally not exposed here.
-- `acestep`: local ACE-Step adapter for `AceStepPipeline`. Defaults to the official
-  `ACE-Step/acestep-v15-xl-turbo-diffusers` checkpoint. Other trained AceStepPipeline-compatible
-  checkpoints can be selected explicitly with `model_id`, but the packaged discovery catalog only
-  surfaces reviewed entries.
-- `diffusers`: generic Diffusers audio backend for compatible audio pipelines.
-- `musicgen`: Transformers MusicGen adapter for `facebook/musicgen-small` (non-commercial).
-- `stable-audio`: vendored Stable Audio Open Small adapter for
-  `stabilityai/stable-audio-open-small` (gated, non-default, short clips).
-- `stable-audio-3`: internal AbstractMusic runtime for `stabilityai/stable-audio-3-small-music`,
-  `stabilityai/stable-audio-3-small-sfx` and tracked Medium support. Without a requested length,
-  Small SFX produces 5 seconds and the music checkpoints 30 seconds. Uses Hugging Face weights/configs only; it does not import the
-  upstream `stable_audio_3` package.
-- `minimax-music3`: AbstractMusic-owned runtimes (MLX on Apple silicon; torch on CUDA, MPS, CPU)
-  for `MiniMaxAI/MiniMax-Music3`: songs with sung vocals or instrumentals from lyrics and a
-  description, up to 360 seconds, 44.1 kHz stereo WAV. Weights download only on explicit request.
-  See [MiniMax-Music3](minimax-music3.md).
+| Engine | Backend class | Model | Notes |
+| --- | --- | --- | --- |
+| `elevenlabs` | `ElevenLabsMusicBackend` | `elevenlabs/music_v1` | Remote, `ELEVENLABS_API_KEY`; MP3 only (an `output_format` override must be an `mp3_*` value); calls `/v1/music` and `/v1/music/plan`; 3 to 600 s. `music_v1` is deprecated by ElevenLabs (removal 2027-01-31, replacement `music_v2_5`); results carry `deprecation`. |
+| `acemusic` | `AceMusicBackend` | `acemusic/ace-step-api` | Remote protocol of self-hosted ACE-Step API servers (`/v1/chat/completions`, `/v1/models`); `ACEMUSIC_API_KEY` and a `base_url`. WAV, MP3 or FLAC; a WAV shorter than requested, an unreadable or wrong container, or a served model other than a configured one is an error; no inference steps; `batch_size` 1. Against `api.acemusic.ai` it raises `AceMusicEndpointRetiredError`. |
+| `acestep` | `AceStepBackend` | `ACE-Step/acestep-v15-xl-turbo-diffusers` (default), XL sft and base | Package-owned orchestration around Diffusers `AceStepPipeline`; 10 to 600 s; tempo 30 to 300; turbo checkpoints refuse a guidance value; `instrumental=True` sends the `[Instrumental]` lyrics marker; pipeline arguments in `extra` (including `reference_audio`) are refused. |
+| `minimax-music3` | `MiniMaxMusic3Backend` | `MiniMaxAI/MiniMax-Music3` | AbstractMusic-owned MLX and PyTorch runtimes; up to 360 s; see [MiniMax-Music3](minimax-music3.md). |
+| `stable-audio-3` | `StableAudio3Backend` | `stabilityai/stable-audio-3-small-music` (default), `-small-sfx`, `-medium` | Bundled inference code; strict weight loading (a checkpoint mismatch is an error); 8 steps by default. Without a requested length, Small SFX makes 5 s and the music checkpoints 30 s. |
+| `stable-audio` | `StableAudioBackend` | `stabilityai/stable-audio-open-small` | Bundled inference code; sound effects and loops up to 11 s, returned at the requested length. |
+| `musicgen` | `MusicGenBackend` | `facebook/musicgen-small` | Transformers; instrumental only, up to 30 s, exactly the requested length; no inference steps; a checkpoint that states no codebook count is refused. |
+| `diffusers` | `DiffusersAudioBackend` | any Diffusers audio checkpoint you name | Generic; its block is `generic_capabilities("diffusers")`; text limit from the checkpoint's tokenizer. |
+
+All backend classes import from `abstractmusic.backends` with their `...Config` classes. Local
+backends write WAV only; an `extra` key a backend does not read is refused; an explicit device or
+precision it cannot run is an error.

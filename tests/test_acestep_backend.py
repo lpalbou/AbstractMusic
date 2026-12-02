@@ -78,7 +78,7 @@ def test_acestep_maps_unified_request(monkeypatch):
                 "generator_seed": getattr(generator, "seed", None),
                 "tiling_enabled": self.vae.tiling_enabled,
             }
-            left = [0.2 if (i // 2400) % 2 == 0 else -0.2 for i in range(48000)]
+            left = [0.2 if (i // 2400) % 2 == 0 else -0.2 for i in range(int(round(audio_duration * 48000)))]
             right = list(left)
             return types.SimpleNamespace(audios=[[left, right]])
 
@@ -98,9 +98,8 @@ def test_acestep_maps_unified_request(monkeypatch):
             prompt="bright synthwave",
             lyrics="[Verse]\nNeon night",
             vocal_language="en",
-            duration_s=3.0,
+            duration_s=10.0,
             num_inference_steps=8,
-            guidance_scale=4.0,
             seed=42,
         )
     )
@@ -109,10 +108,12 @@ def test_acestep_maps_unified_request(monkeypatch):
     assert calls["device"] == "mps"
     assert calls["call"]["prompt"] == "bright synthwave"
     assert calls["call"]["lyrics"] == "[Verse]\nNeon night"
-    assert calls["call"]["audio_duration"] == 3.0
+    assert calls["call"]["audio_duration"] == 10.0
     assert calls["call"]["vocal_language"] == "en"
     assert calls["call"]["num_inference_steps"] == 8
-    assert calls["call"]["guidance_scale"] == 4.0
+    # A turbo checkpoint: no guidance given, the variant default 1.0 is sent and recorded.
+    assert calls["call"]["guidance_scale"] == 1.0
+    assert asset.metadata["guidance_scale"] == 1.0 and asset.metadata["guidance_scale_source"] == "variant_default"
     assert calls["call"]["shift"] == 3.0
     assert calls["call"]["generator_device"] == "mps"
     assert calls["call"]["generator_seed"] == 42
@@ -121,7 +122,7 @@ def test_acestep_maps_unified_request(monkeypatch):
     with wave.open(__import__("io").BytesIO(asset.data), "rb") as wf:
         assert wf.getframerate() == 48000
         assert wf.getnchannels() == 2
-        assert wf.getnframes() == 48000
+        assert wf.getnframes() == 480000
     assert asset.metadata["backend"] == "abstractmusic:acestep"
     assert asset.metadata["audio_stats"]["probably_noise_or_invalid"] is False
     assert asset.metadata["energy_continuity_stats"]["has_long_low_energy_gap"] is False
@@ -229,7 +230,10 @@ def test_generic_diffusers_backend_also_rejects_native_layout_checkpoints():
 
 
 @pytest.mark.unit
-def test_acestep_retries_explicit_mps_fp16_with_mps_bfloat16(monkeypatch):
+def test_acestep_explicit_dtype_is_not_retried_in_another_dtype(monkeypatch):
+    # Inverted (2026-12-02, no silent fallback): an explicit float16 on MPS that yields non-finite
+    # audio is an error; it is no longer retried in bfloat16.
+    from abstractmusic.backends._request_checks import DeviceRunError
     from abstractmusic.backends.acestep import AceStepBackend, AceStepBackendConfig
 
     loads = []
@@ -301,13 +305,8 @@ def test_acestep_retries_explicit_mps_fp16_with_mps_bfloat16(monkeypatch):
             torch_dtype="float16",
         )
     )
-    asset = backend.generate_audio(AudioGenerationRequest(prompt="x", duration_s=1.0, seed=7))
+    with pytest.raises(DeviceRunError, match="generation in float16 failed on device 'mps' \\(named explicitly\\)") as info:
+        backend.generate_audio(AudioGenerationRequest(prompt="x", duration_s=10.0, seed=7))
 
-    assert bytes(asset.data)[:4] == b"RIFF"
-    assert loads == [
-        ("ACE-Step/acestep-v15-xl-turbo-diffusers", "fp16", True),
-        ("ACE-Step/acestep-v15-xl-turbo-diffusers", "bf16", True),
-    ]
-    assert asset.metadata["device"] == "mps"
-    assert asset.metadata["dtype"] == "bf16"
-    assert asset.metadata["fallback_events"] == ("mps_nonfinite_audio_mps_bfloat16_retry",)
+    assert isinstance(info.value.__cause__, ValueError) and "non-finite" in str(info.value.__cause__)
+    assert loads == [("ACE-Step/acestep-v15-xl-turbo-diffusers", "fp16", True)]  # no second dtype

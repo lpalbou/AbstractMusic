@@ -29,6 +29,7 @@ from ..prompt_planner import MusicRequestError, MusicRequestWarning, emit_reques
 from ..huggingface import require_hf_repo_id
 from ..runtimes.minimax_music3 import contract
 from ..runtimes.minimax_music3.contract import MiniMaxMusic3Settings
+from .base_backend import registry_block as _registry_block
 from ..types import AudioGenerationRequest, GeneratedAsset, MusicBackendCapabilities, ProviderModelInfo
 
 MODEL_ID = contract.MODEL_ID
@@ -123,8 +124,6 @@ _ACCEPTED_EXTRAS = frozenset(
         "structure_fill",
         "silence_after_song_end",
         "fade_out_s",
-        "negative_styles",
-        "composition_mode",
     }
 )
 # An unknown key containing one of these words is a sampling setting this backend does
@@ -887,6 +886,9 @@ class MiniMaxMusic3Backend:
                 "bfloat16 weights (~28.6 GB download); measured peak memory 22 to 29 GB resident, ~17 GB staged; "
                 "MLX on Apple silicon, torch on CUDA/MPS, CPU float32 is slow"
             ),
+            model_capabilities=_registry_block(MODEL_ID),
+            # Emitted by generate_audio itself, with the measured rate.
+            own_request_notes=("tempo_request_is_a_hint",),
         )
 
     def list_provider_models(self, *, task: Optional[str] = None) -> Sequence[ProviderModelInfo]:
@@ -1205,13 +1207,18 @@ class MiniMaxMusic3Backend:
                 "min_duration_s is not a setting. Pass allow_early_end=True (CLI: --allow-early-end) to let the "
                 "model end the song before duration_s."
             )
-        unknown = sorted(str(k) for k in extra if str(k) not in _ACCEPTED_EXTRAS)
-        rejected = [k for k in unknown if _looks_like_sampling_setting(k)]
-        if rejected:
+        # F9: a key this model does not read is an error, never dropped (a None value means
+        # "not set": the CLI and the manager send unset keys). Shared helper with the backends.
+        from ._request_checks import refuse_unknown_extra
+
+        try:
+            refuse_unknown_extra(extra, _ACCEPTED_EXTRAS, backend="MiniMax-Music3")
+        except MusicRequestError as error:
+            raise MiniMaxMusic3RequestError(str(error)) from None
+        if request.composition_plan is not None:
             raise MiniMaxMusic3RequestError(
-                f"MiniMax-Music3 does not understand {', '.join(rejected)}. Its settings are num_inference_steps "
-                f"(flow-matching steps), guidance_scale (autoregressive guidance), seed, duration_s and the extra keys "
-                f"allow_early_end, {', '.join(_SETTING_EXTRAS)}."
+                "MiniMax-Music3 does not use the request field(s) composition_plan: it would be ignored. Put its "
+                "sections and styles into the lyrics and the prompt."
             )
 
         caption = str(request.prompt or "").strip()
@@ -1234,7 +1241,11 @@ class MiniMaxMusic3Backend:
             )
         duration_s = self._resolve_duration(request, extra)
         requested_seed = _as_number("seed", request.seed, int) if request.seed is not None else None
-        seed_was_random = requested_seed is None or requested_seed < 0
+        if requested_seed is not None and requested_seed < 0:
+            raise MiniMaxMusic3RequestError(
+                f"seed must be a whole number of at least 0, got {request.seed!r}; leave it unset for a random seed."
+            )
+        seed_was_random = requested_seed is None
         seed = secrets.randbelow(2**31 - 1) if seed_was_random else int(requested_seed)
         settings = self._settings(request, extra, duration_s, seed)
 
@@ -1242,12 +1253,12 @@ class MiniMaxMusic3Backend:
         lyrics_in = request.lyrics if isinstance(request.lyrics, str) and request.lyrics.strip() else None
         from ..prompt_planner import canonicalize_minimax_music3_section_tags, is_instrumental_lyrics
 
-        instrumental_flag = bool(extra.get("instrumental")) and str(extra.get("instrumental")).strip().lower() not in {
-            "0",
-            "false",
-            "no",
-            "off",
-        }
+        from ._request_checks import parse_bool
+
+        try:
+            instrumental_flag = bool(parse_bool(extra.get("instrumental"), field="instrumental", backend="MiniMax-Music3"))
+        except MusicRequestError as error:
+            raise MiniMaxMusic3RequestError(str(error)) from None
         instrumental = instrumental_flag or lyrics_in is None or is_instrumental_lyrics(lyrics_in)
         lyrics_dropped = bool(instrumental_flag and lyrics_in is not None and not is_instrumental_lyrics(lyrics_in))
         if instrumental:
@@ -1336,15 +1347,7 @@ class MiniMaxMusic3Backend:
             caption = f"{caption.rstrip()}\nInstrumental, no vocals."
             caption_additions.append("Instrumental, no vocals.")
 
-        ignored = {
-            key: extra[key]
-            for key in ("negative_styles", "composition_mode")
-            if extra.get(key) not in (None, "", (), [])
-        }
-        ignored.update({key: extra[key] for key in unknown})
-        if request.composition_plan is not None:
-            ignored["composition_plan"] = "not an input of this model (planning renders it into the caption)"
-
+        ignored: Dict[str, Any] = {}  # every unread key is refused above (F9)
 
         # The "sections were added" note waits for the token budget: when the filled
         # lyrics do not fit, the fill is dropped and only the notes that are true remain.
@@ -1467,6 +1470,9 @@ class MiniMaxMusic3Backend:
         metadata: Dict[str, Any] = {
             "backend": self.backend_id,
             "model_id": MODEL_ID,
+            # WAV is this backend's only format; when the request named none it is the default.
+            "format": "wav",
+            "format_source": "request" if request.format else "backend_default",
             "snapshot_dir": str(self._snapshot_dir) if self._snapshot_dir is not None else None,
             "runtime": str(result.runtime),
             "device": str(result.device),

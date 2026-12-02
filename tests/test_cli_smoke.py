@@ -21,7 +21,7 @@ def test_cli_prints_clean_error_without_traceback(monkeypatch, capsys):
 
     monkeypatch.setattr("abstractmusic.cli._cmd_t2m", _boom)
 
-    code = main(["t2m", "hello"])
+    code = main(["t2m", "hello", "--backend", "acestep"])
 
     assert code == 1
     captured = capsys.readouterr()
@@ -45,17 +45,20 @@ def test_cli_allows_common_flags_after_subcommand():
 
 
 @pytest.mark.unit
-def test_cli_default_backend_is_light_remote_acemusic(monkeypatch):
+def test_cli_has_no_implicit_engine(monkeypatch):
+    """The hosted ACE Music API (the former default) is retired: no engine is chosen for the user."""
+
     from abstractmusic.cli import build_parser
 
     monkeypatch.delenv("ABSTRACTMUSIC_BACKEND", raising=False)
-    monkeypatch.delenv("ACEMUSIC_BASE_URL", raising=False)
 
     args = build_parser().parse_args(["t2m", "sci fi music", "--duration", "10"])
 
-    assert args.backend == "acemusic"
-    assert args.format == "wav"
+    assert args.backend is None
+    assert args.format is None  # the model's own format
     assert args.acemusic_base_url == "https://api.acemusic.ai"
+    monkeypatch.setenv("ABSTRACTMUSIC_BACKEND", "acestep")  # no longer read
+    assert build_parser().parse_args(["t2m", "sci fi music"]).backend is None
 
 
 @pytest.mark.unit
@@ -263,7 +266,7 @@ def test_cli_accepts_musicgen_and_stable_audio_engines():
 def test_music_repl_switches_engine_and_parameters_without_loading_backend(capsys):
     from abstractmusic.cli import MusicREPL, build_parser
 
-    args = build_parser().parse_args(["repl", "--duration", "5"])
+    args = build_parser().parse_args(["repl", "--backend", "acemusic", "--duration", "5"])
     repl = MusicREPL(args)
 
     repl.onecmd("/engine xl")
@@ -281,7 +284,8 @@ def test_music_repl_switches_engine_and_parameters_without_loading_backend(capsy
     repl.onecmd("/instrumental on")
     repl.onecmd("/print-plan on")
     repl.onecmd("/text-planner off")
-    repl.onecmd("/format flac")
+    repl.onecmd("/format flac")  # acestep (after /engine xl) writes WAV only: refused
+    repl.onecmd("/format wav")
     repl.onecmd("/composition-mode plan")
     repl.onecmd("/params")
 
@@ -300,7 +304,7 @@ def test_music_repl_switches_engine_and_parameters_without_loading_backend(capsy
     assert repl.args.instrumental is True
     assert repl.args.print_plan is True
     assert repl.args.text_planner == "off"
-    assert repl.args.format == "flac"
+    assert repl.args.format == "wav"
     assert repl.args.composition_mode == "plan"
     assert repl._manager is None
     out = capsys.readouterr().out
@@ -314,7 +318,7 @@ def test_music_repl_switches_engine_and_parameters_without_loading_backend(capsy
     assert "instrumental: on" in out
     assert "print-plan: on" in out
     assert "text_planner: off" in out
-    assert "format: flac" in out
+    assert "Usage: /format [wav] (the formats engine acestep writes)" in out and "format: wav" in out
     assert "composition-mode: plan" in out
 
 
@@ -322,7 +326,7 @@ def test_music_repl_switches_engine_and_parameters_without_loading_backend(capsy
 def test_music_repl_bare_prompt_dispatches_generate(monkeypatch):
     from abstractmusic.cli import MusicREPL, build_parser
 
-    args = build_parser().parse_args(["repl"])
+    args = build_parser().parse_args(["repl", "--backend", "acestep"])
     repl = MusicREPL(args)
     calls = []
     monkeypatch.setattr(repl, "_generate", lambda prompt: calls.append(prompt))
@@ -336,7 +340,7 @@ def test_music_repl_bare_prompt_dispatches_generate(monkeypatch):
 def test_music_repl_prompt_state_runs_current_prompt(monkeypatch):
     from abstractmusic.cli import MusicREPL, build_parser
 
-    args = build_parser().parse_args(["repl"])
+    args = build_parser().parse_args(["repl", "--backend", "acestep"])
     repl = MusicREPL(args)
     calls = []
     monkeypatch.setattr(repl, "_generate", lambda prompt=None: calls.append(prompt or repl.current_prompt))
@@ -352,7 +356,7 @@ def test_music_repl_prompt_state_runs_current_prompt(monkeypatch):
 def test_music_repl_normalizes_hyphenated_slash_commands(monkeypatch):
     from abstractmusic.cli import MusicREPL, build_parser
 
-    args = build_parser().parse_args(["repl"])
+    args = build_parser().parse_args(["repl", "--backend", "acestep"])
     repl = MusicREPL(args)
     calls = []
     monkeypatch.setattr(repl, "_generate", lambda prompt=None: calls.append(prompt))
@@ -371,7 +375,7 @@ def test_music_repl_normalizes_hyphenated_slash_commands(monkeypatch):
 def test_music_repl_request_parameters_do_not_reload_manager():
     from abstractmusic.cli import MusicREPL, build_parser
 
-    args = build_parser().parse_args(["repl"])
+    args = build_parser().parse_args(["repl", "--backend", "acestep"])
     repl = MusicREPL(args)
     repl._manager = object()
     repl._manager_dirty = False

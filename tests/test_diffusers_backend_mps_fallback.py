@@ -60,33 +60,41 @@ def test_diffusers_backend_mps_fallback_reloads_cpu_float32(monkeypatch, capsys)
             audio_end_in_s=None,
         ):
             _ = prompt, num_inference_steps, guidance_scale, negative_prompt, generator, audio_length_in_s, audio_end_in_s
-            # 2 samples of mono audio
-            return _Out(audios=[[0.0, 0.0]])
+            # The requested length (1 s) of mono audio at the assumed 16 kHz
+            return _Out(audios=[[0.0] * 16000])
 
+    # The CPU retry is opt-in (2026-12-02, no silent fallback) and only for device="auto".
     backend = DiffusersAudioBackend(
-        config=DiffusersAudioBackendConfig(model_id="dummy", device="mps", torch_dtype="float16", num_inference_steps=1, duration_s=1.0)
+        config=DiffusersAudioBackendConfig(
+            model_id="dummy", device="auto", torch_dtype="float16", num_inference_steps=1, duration_s=1.0,
+            auto_retry_cpu_on_mps_error=True,
+        )
     )
 
     calls = []
 
-    def _fake_load_pipe():
-        # Route based on current config to simulate reload behavior.
-        calls.append((backend._config.device, backend._config.torch_dtype))
-        if backend._config.device == "mps":
-            backend._pipe_device = "mps"
-            return _PipeMPS()
-        backend._pipe_device = "cpu"
-        return _PipeCPU()
+    def _fake_load_pipe(device_override=None, dtype_override=None):
+        # "auto" resolves to MPS; the opted-in retry reloads with explicit CPU float32 overrides.
+        device = device_override or "mps"
+        dtype = dtype_override or backend._config.torch_dtype
+        calls.append((device, dtype))
+        backend._pipe_device = device
+        backend._pipe_dtype = dtype
+        return _PipeMPS() if device == "mps" else _PipeCPU()
 
     monkeypatch.setattr(backend, "_load_pipe", _fake_load_pipe)
 
     asset = backend.generate_audio(AudioGenerationRequest(prompt="sci fi music", num_inference_steps=1, duration_s=1.0, seed=0))
 
-    # Fallback should switch config to CPU float32 and succeed.
-    assert backend._config.device == "cpu"
-    assert backend._config.torch_dtype == "float32"
+    # The opted-in retry runs on CPU float32, says so in the metadata, and does not rewrite the config.
+    assert backend._config.device == "auto"
+    assert backend._config.torch_dtype == "float16"
     assert calls[0] == ("mps", "float16")
     assert calls[-1] == ("cpu", "float32")
+    assert asset.metadata["device"] == "cpu"
+    assert asset.metadata["dtype"] == "float32"
+    assert asset.metadata["device_fallback_from"] == "mps"
+    assert "Output channels > 65536" in asset.metadata["device_fallback_reason"]
 
     # Output is WAV bytes
     assert asset.mime_type == "audio/wav"

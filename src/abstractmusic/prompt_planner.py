@@ -142,8 +142,10 @@ def emit_request_warning(warning: "MusicRequestWarning") -> None:
     `warnings.warn` shows a repeated warning once per code location under Python's
     default filter, so a long-lived host would see a note for its first request only.
     `warn_explicit` with a fresh registry delivers every request's note while still
-    honouring the caller's filters ("ignore", "error", "once", ...). With warnings
-    turned into errors the note is raised before generation starts.
+    honouring the caller's filters ("ignore", "once", ...). A note is advisory: with
+    warnings turned into errors (``-W error``, ``filterwarnings=error``) it is still
+    delivered (shown once on stderr) and never aborts the request; the same text is
+    kept in the result metadata.
     """
 
     import sys
@@ -151,15 +153,29 @@ def emit_request_warning(warning: "MusicRequestWarning") -> None:
 
     frame = sys._getframe(2)
     module = frame.f_globals.get("__name__", "abstractmusic")
-    warnings.warn_explicit(
-        warning,
-        type(warning),
-        frame.f_code.co_filename,
-        frame.f_lineno,
-        module=module,
-        registry={},
-        module_globals=frame.f_globals,
-    )
+    try:
+        warnings.warn_explicit(
+            warning,
+            type(warning),
+            frame.f_code.co_filename,
+            frame.f_lineno,
+            module=module,
+            registry={},
+            module_globals=frame.f_globals,
+        )
+    except MusicRequestWarning:
+        # The "error" action raised it: show it instead of aborting the request.
+        with warnings.catch_warnings():
+            warnings.simplefilter("always", MusicRequestWarning)
+            warnings.warn_explicit(
+                warning,
+                type(warning),
+                frame.f_code.co_filename,
+                frame.f_lineno,
+                module=module,
+                registry={},
+                module_globals=frame.f_globals,
+            )
 
 
 def warn_request(message: str, code: str) -> None:
@@ -443,6 +459,11 @@ def create_prompt_plan(
     return DeterministicMusicPlanner().create_plan(request)
 
 
+_PLANNER_OFF = frozenset({"off", "none", "raw", "0", "false", "no"})
+#: Accepted text planner modes (anything else is an error, not `auto`).
+PLANNER_MODES = frozenset({"deterministic", "fallback", "local", "auto", "required"} | _PLANNER_OFF)
+
+
 def create_music_prompt_plan(
     request: MusicPlanningRequest,
     *,
@@ -461,27 +482,28 @@ def create_music_prompt_plan(
     if _targets_minimax_music3(request.backend, request.model_id):
         _check_field_lengths(request.prompt, request.lyrics)
     mode_s = str(mode or "deterministic").strip().lower()
-    if mode_s in {"off", "none", "raw"}:
+    if mode_s not in PLANNER_MODES:
+        raise MusicRequestError(
+            f"Unknown text planner mode {mode!r}; use one of: deterministic, auto, required, off."
+        )
+    if mode_s in _PLANNER_OFF:
         return validate_music_prompt_plan(request, PassthroughMusicPlanner().create_plan(request))
 
-    fallback = DeterministicMusicPlanner()
+    deterministic = DeterministicMusicPlanner()
     if provider is None:
         if mode_s == "required":
-            raise TypeError("music text planner mode is required, but no planner provider was configured")
-        return validate_music_prompt_plan(request, fallback.create_plan(request))
+            raise MusicRequestError("Text planner mode is 'required', but no planner (LLM text service) is configured.")
+        # `auto` with no planner configured chooses the deterministic planner; the plan's
+        # planner_backend records the choice.
+        return validate_music_prompt_plan(request, deterministic.create_plan(request))
     if mode_s in {"deterministic", "fallback", "local"}:
-        return validate_music_prompt_plan(request, fallback.create_plan(request))
+        return validate_music_prompt_plan(request, deterministic.create_plan(request))
 
-    try:
-        raw_plan = _call_planning_provider(provider, request)
-        plan = _coerce_music_prompt_plan(raw_plan)
-        return validate_music_prompt_plan(request, plan)
-    except Exception as exc:
-        if mode_s == "required":
-            raise
-        fallback_plan = fallback.create_plan(request)
-        warnings = tuple(fallback_plan.warnings) + (f"text_planner_failed:{type(exc).__name__}",)
-        return validate_music_prompt_plan(request, replace(fallback_plan, warnings=warnings))
+    # `auto` or `required` with a configured planner: it plans, or the request fails.
+    # Its failure is never replaced by the template planner (whose lyrics would be sung).
+    raw_plan = _call_planning_provider(provider, request)
+    plan = _coerce_music_prompt_plan(raw_plan)
+    return validate_music_prompt_plan(request, plan)
 
 
 def validate_music_prompt_plan(request: MusicPlanningRequest, plan: MusicPromptPlan) -> MusicPromptPlan:

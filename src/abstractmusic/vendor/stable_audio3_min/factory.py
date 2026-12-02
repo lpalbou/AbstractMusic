@@ -18,7 +18,9 @@ from abstractmusic.vendor.stable_audio3_min.models.pretransforms import (
 )
 
 
-def create_diffusion_cond_from_config(config: tp.Dict[str, tp.Any]):
+def create_diffusion_cond_from_config(config: tp.Dict[str, tp.Any], *, hf_token: tp.Optional[str] = None):
+    """AbstractMusic change: `hf_token` (a credential) is passed explicitly to the text encoder's
+    from_pretrained instead of being placed in the process environment."""
     model_config = config["model"]
     diffusion_config = model_config.get("diffusion", None)
     diffusion_model_config = diffusion_config.get("config", None)
@@ -56,7 +58,7 @@ def create_diffusion_cond_from_config(config: tp.Dict[str, tp.Any]):
 
     conditioning_config = model_config.get("conditioning", None)
 
-    conditioner = create_multi_conditioner_from_conditioning_config(conditioning_config)
+    conditioner = create_multi_conditioner_from_conditioning_config(conditioning_config, hf_token=hf_token)
 
     min_input_length *= diffusion_model.model.patch_size
 
@@ -127,6 +129,8 @@ def create_pretransform_from_config(config, sample_rate):
 
 def create_multi_conditioner_from_conditioning_config(
     config: tp.Dict[str, tp.Any],
+    *,
+    hf_token: tp.Optional[str] = None,
 ) -> MultiConditioner:
     """Create a MultiConditioner from a conditioning config dictionary."""
     conditioners = {}
@@ -146,7 +150,7 @@ def create_multi_conditioner_from_conditioning_config(
         conditioner_config.update(conditioner_info["config"])
 
         if conditioner_type == "t5gemma":
-            conditioners[id] = T5GemmaConditioner(**conditioner_config)
+            conditioners[id] = T5GemmaConditioner(**conditioner_config, token=hf_token)
         elif conditioner_type == "number":
             conditioners[id] = NumberConditioner(**conditioner_config)
         else:

@@ -25,3 +25,8 @@ class CapabilityNotSupportedError(AbstractMusicError):
 
 class UnknownModelError(AbstractMusicError):
     """Raised when a model id is not present in the capability registry."""
+
+
+class MusicConfigError(AbstractMusicError, ValueError):
+    """A host configuration value or environment variable that cannot be used as given
+    (unparseable, out of range); the message names the key or variable."""

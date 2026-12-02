@@ -23,8 +23,10 @@ from ..audio_analysis import (
     inspect_wav_bytes,
     is_probably_noise_texture,
 )
-from ..errors import CapabilityNotSupportedError, OptionalDependencyMissingError
+from ..errors import CapabilityNotSupportedError, OptionalDependencyMissingError, UnknownModelError
 from ..huggingface import require_hf_repo_id
+from .base_backend import registry_block as _registry_block
+from . import _request_checks as _checks
 from ..types import AudioGenerationRequest, GeneratedAsset, MusicBackendCapabilities
 
 
@@ -59,6 +61,72 @@ def _default_guidance_scale(model_id: str) -> Optional[float]:
     return None
 
 
+#: The turbo model card (https://huggingface.co/ACE-Step/acestep-v15-xl-turbo-diffusers):
+#: "`guidance_scale > 1.0` is ignored with a warning"; AceStepPipeline (diffusers 0.38) replaces such a
+#: value with 1.0 and never runs classifier-free guidance on a turbo transformer.
+_TURBO_GUIDANCE = 1.0
+_TURBO_CARD = "https://huggingface.co/ACE-Step/acestep-v15-xl-turbo-diffusers"
+_GUIDED_CHECKPOINTS = ("ACE-Step/acestep-v15-xl-sft-diffusers", "ACE-Step/acestep-v15-xl-base-diffusers")
+
+
+def _used_value(call_sig: Any, sent: Dict[str, Any], name: str, value: Any, source: str) -> Tuple[Any, str]:
+    """(value the pipeline used, its source): the sent value, else the pipeline's own default."""
+
+    if name in sent:
+        return sent[name], source
+    param = call_sig.parameters.get(name) if call_sig is not None else None
+    if param is not None and param.default is not inspect.Parameter.empty:
+        return param.default, "pipeline_default"
+    return None, "not_sent"
+
+
+def _turbo_from_transformer_config(config: Any) -> bool:
+    """AceStepPipeline's own rule: transformer config `is_turbo`, or `model_version == "turbo"`."""
+
+    get = config.get if isinstance(config, dict) else (lambda key, default=None: getattr(config, key, default))
+    return bool(get("is_turbo", False) or get("model_version", None) == "turbo")
+
+
+def _cached_is_turbo(model_id: str, revision: Optional[str]) -> Optional[bool]:
+    """The checkpoint's turbo flag from its cached transformer/config.json (read from the local
+    Hugging Face cache only, before any weight is loaded); None when that file is not cached."""
+
+    try:
+        from huggingface_hub import try_to_load_from_cache  # type: ignore
+    except Exception:  # pragma: no cover
+        return None
+    try:
+        from ..availability import hf_cache_root
+
+        # The cache root resolved now, with huggingface_hub's precedence (as discovery does).
+        path = try_to_load_from_cache(
+            str(model_id), "transformer/config.json", revision=revision, cache_dir=str(hf_cache_root())
+        )
+    except Exception:
+        return None
+    if not isinstance(path, str):
+        return None
+    import json
+
+    with open(path, "r", encoding="utf-8") as fh:
+        return _turbo_from_transformer_config(json.load(fh))
+
+
+def _refuse_guidance_on_turbo(model_id: str, request_value: Any, config_value: Any, *, backend: str) -> None:
+    named = []
+    if request_value is not None:
+        named.append(f"guidance_scale={request_value!r} (request)")
+    if config_value is not None and float(config_value) != _TURBO_GUIDANCE:
+        named.append(f"guidance_scale={config_value!r} (backend config)")
+    if named:
+        raise _checks.MusicRequestError(
+            f"{backend}: {model_id} is a turbo (guidance-distilled) checkpoint and does not use guidance: its model "
+            f"card says \"guidance_scale > 1.0 is ignored with a warning\" ({_TURBO_CARD}) and the pipeline never "
+            f"runs guidance on it. {', '.join(named)} would not be applied. Remove it, or use a checkpoint that "
+            f"uses guidance: {', '.join(_GUIDED_CHECKPOINTS)}."
+        )
+
+
 def _require_pipeline_compatible_model(model_id: str) -> None:
     """Fail fast, with a usable message, on checkpoints this backend cannot load.
 
@@ -71,8 +139,9 @@ def _require_pipeline_compatible_model(model_id: str) -> None:
         from ..model_capabilities import MusicModelCapabilitiesRegistry
 
         spec = MusicModelCapabilitiesRegistry().get(str(model_id))
-    except Exception:
-        return  # unknown ids stay the pipeline's problem
+    except UnknownModelError:
+        return  # an id the registry does not list: the pipeline loads it or fails on it
+    # Any other failure (an unreadable registry) is raised: the layout check is never skipped silently.
     if str(spec.status).startswith("incompatible"):
         alternatives = [
             m.id
@@ -172,47 +241,119 @@ def _preferred_mps_dtype(torch_mod: Any) -> Any:
     return torch_mod.bfloat16 if _mps_supports_bfloat16(torch_mod) else torch_mod.float32
 
 
+_BACKEND_NAME = "ACE-Step (abstractmusic:acestep)"
+_DTYPE_NAMES = {"auto": "auto", "bfloat16": "bfloat16", "bf16": "bfloat16", "float16": "float16", "fp16": "float16",
+                "half": "float16", "float32": "float32", "fp32": "float32", "float": "float32"}
+#: Request `extra` keys this backend sends to AceStepPipeline (anything else set is refused).
+_ACCEPTED_EXTRA = frozenset({"bpm", "keyscale", "timesignature", "instrumental", "shift"})
+#: Keys the CLI forwards to every engine with a value meaning "no choice".
+_NEUTRAL_EXTRA = {"composition_mode": ("auto",)}
+#: The lyrics this package sends for an instrumental request (the planner writes the same marker).
+_INSTRUMENTAL_LYRICS = _checks.INSTRUMENTAL_MARKER
+#: Documented ranges (ACE-Step docs/en/INFERENCE.md: "Target audio length in seconds (10-600)",
+#: "Beats per minute (30-300)"). AceStepPipeline itself neither checks nor clamps either value.
+_DOCS_URL = "https://github.com/ace-step/ACE-Step-1.5/blob/main/docs/en/INFERENCE.md"
+_MIN_DURATION_S, _MAX_DURATION_S = 10.0, 600.0
+_MIN_BPM, _MAX_BPM = 30, 300
+
+
+def _dtype_name(torch_mod: Any, dtype: Any) -> str:
+    for name in ("bfloat16", "float16", "float32"):
+        if dtype is getattr(torch_mod, name, object()) or str(dtype) == str(getattr(torch_mod, name, object())):
+            return name
+    return str(dtype).replace("torch.", "")
+
+
 def _resolve_dtype(torch_mod: Any, dtype: str, *, device: str) -> Any:
-    d = str(dtype or "").strip().lower() or "auto"
+    """`auto` chooses by device (recorded by the caller); an explicit dtype is used as named,
+    or refused when this backend knows the device cannot run it. Never substituted."""
+
+    raw = str(dtype or "").strip().lower() or "auto"
+    d = _DTYPE_NAMES.get(raw)
     dev = str(device or "").strip().lower() or "cpu"
+    if d is None:
+        raise _checks.MusicRequestError(
+            f"{_BACKEND_NAME}: torch_dtype={dtype!r} is not one of auto, bfloat16, float16, float32."
+        )
     if d == "auto":
         if dev in {"cuda", "xpu"}:
             return torch_mod.bfloat16
         if dev == "mps":
             return _preferred_mps_dtype(torch_mod)
         return torch_mod.float32
-    if d in {"bfloat16", "bf16"}:
+    if d == "bfloat16":
         if dev in {"cuda", "xpu"}:
             return torch_mod.bfloat16
         if dev == "mps":
             if _mps_supports_bfloat16(torch_mod):
                 return torch_mod.bfloat16
-            print(
-                "WARNING #FALLBACK : bfloat16 is not supported by this PyTorch MPS stack; using float32.",
-                file=sys.stderr,
+            raise _checks.MusicRequestError(
+                f"{_BACKEND_NAME}: torch_dtype='bfloat16' was requested but this PyTorch MPS stack cannot run "
+                "bfloat16. Use torch_dtype='float32' (or 'auto')."
             )
-            return torch_mod.float32
-        print(
-            "WARNING #FALLBACK : bfloat16 is not a supported ACE-Step dtype on this device; "
-            "using float32.",
-            file=sys.stderr,
+        raise _checks.MusicRequestError(
+            f"{_BACKEND_NAME}: torch_dtype='bfloat16' is not supported by this backend on device {dev!r} "
+            "(cuda, xpu or mps only). Use torch_dtype='float32' (or 'auto')."
         )
-        return torch_mod.float32
-    if d in {"float16", "fp16"}:
+    if d == "float16":
         if dev == "cpu":
-            print(
-                "WARNING #FALLBACK : float16 on CPU is not reliable for ACE-Step; using float32.",
-                file=sys.stderr,
+            raise _checks.MusicRequestError(
+                f"{_BACKEND_NAME}: torch_dtype='float16' on the CPU is not supported (unreliable for ACE-Step). "
+                "Use torch_dtype='float32' (or 'auto')."
             )
-            return torch_mod.float32
         if dev == "mps":
             print(
-                "WARNING #FALLBACK : ACE-Step float16 on MPS can overflow during transformer denoising; "
-                "non-finite output will retry with bfloat16 or float32.",
+                "WARNING : ACE-Step float16 on MPS can overflow during transformer denoising; non-finite output "
+                "is an error (no retry in another dtype). torch_dtype='auto' picks bfloat16 or float32 on MPS.",
                 file=sys.stderr,
             )
         return torch_mod.float16
     return torch_mod.float32
+
+
+def _text_lengths(pipe: Any, kwargs: Dict[str, Any], *, backend: str) -> Dict[str, Any]:
+    """Refuse a prompt or lyrics the pipeline would cut. AceStepPipeline (diffusers 0.38) formats the
+    prompt with its SFT template (instruction, caption, metadata) and the lyrics with a language
+    header, then tokenizes each with truncation=True at max_text_length (256) / max_lyric_length
+    (2048) tokens. Counted here with the pipeline's own `_format_prompt` and tokenizer, limits read
+    from its `__call__` defaults (this backend never passes them)."""
+
+    try:
+        params = inspect.signature(pipe.__call__).parameters
+    except (TypeError, ValueError):
+        params = {}
+    limits = {
+        field: int(params[name].default)
+        for field, name in (("prompt", "max_text_length"), ("lyrics", "max_lyric_length"))
+        if name in params and isinstance(params[name].default, int)
+    }
+    if not limits:
+        return {"checked": False, "reason": f"{type(pipe).__name__} takes no max_text_length / max_lyric_length"}
+    tokenizer = getattr(pipe, "tokenizer", None)
+    format_prompt = getattr(pipe, "_format_prompt", None)
+    if tokenizer is None or not callable(format_prompt):
+        raise _checks.MusicRequestError(
+            f"{backend}: {type(pipe).__name__} truncates the prompt/lyrics at {limits} tokens, but its tokenizer or "
+            "prompt formatter is not available to count them; nothing is sent rather than cut unseen."
+        )
+    text, lyrics = format_prompt(
+        prompt=kwargs.get("prompt", ""),
+        lyrics=kwargs.get("lyrics", ""),
+        vocal_language=kwargs.get("vocal_language", "en"),
+        audio_duration=kwargs.get("audio_duration", 60.0),
+        instruction=None,
+        bpm=kwargs.get("bpm"),
+        keyscale=kwargs.get("keyscale"),
+        timesignature=kwargs.get("timesignature"),
+    )
+    out: Dict[str, Any] = {}
+    for field, formatted, name in (("prompt", text, "max_text_length"), ("lyrics", lyrics, "max_lyric_length")):
+        if field in limits:
+            out[field] = _checks.refuse_over_long(
+                formatted, tokenizer, limits[field], field=field, backend=backend,
+                where=f"{type(pipe).__name__} {name}={limits[field]}, counted on the text as the pipeline formats it",
+            )
+    return out
 
 
 def _coerce_waveform_to_np(audio: Any) -> Tuple[Any, int]:
@@ -272,11 +413,13 @@ class AceStepBackendConfig:
     shift: Optional[float] = 3.0
     revision: Optional[str] = None
     enable_vae_tiling: bool = True
-    auto_retry_cpu_on_mps_error: bool = True
+    # One CPU float32 retry after an MPS failure, only with device='auto' (off by default).
+    auto_retry_cpu_on_mps_error: bool = False
     local_files_only: bool = True
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "model_id", require_hf_repo_id(self.model_id, field_name="model_id"))
+        _checks.check_cpu_retry_switch(self.device, self.auto_retry_cpu_on_mps_error, backend=_BACKEND_NAME)
 
 
 class AceStepBackend:
@@ -289,6 +432,7 @@ class AceStepBackend:
         self._pipe = None
         self._pipe_device = None
         self._pipe_dtype = None
+        self._device_fallback: Optional[Dict[str, Any]] = None
 
     def preload(self) -> None:
         """Best-effort: load the Diffusers pipeline weights into memory."""
@@ -299,6 +443,7 @@ class AceStepBackend:
         self._pipe = None
         self._pipe_device = None
         self._pipe_dtype = None
+        self._device_fallback = None
         try:
             torch = _lazy_import_torch()
             if hasattr(torch, "cuda") and torch.cuda.is_available():
@@ -320,30 +465,33 @@ class AceStepBackend:
             pass
 
     def get_capabilities(self) -> MusicBackendCapabilities:
-        return MusicBackendCapabilities(
-            supported_tasks=("text_to_music",),
-            output_formats=("wav",),
-            supports_lyrics=True,
-            supports_negative_prompt=False,
-            supports_guidance_scale=True,
-            supports_reference_audio=None,
-            supports_video=False,
+        return _checks.flat_capabilities(
+            _registry_block(str(self._config.model_id)),
             model_id=str(self._config.model_id),
-            license="MIT",
-            commercial_allowed=True,
+            # A checkpoint the registry has not reviewed: what this backend's code states.
+            unknown_model=dict(
+                supported_tasks=("text_to_music",),
+                output_formats=("wav",),
+                supports_lyrics=True,
+                supports_negative_prompt=False,
+                supports_guidance_scale=True,
+                supports_reference_audio=False,
+                supports_video=False,
+                max_duration_s=_MAX_DURATION_S,
+            ),
             official_8bit_available=False,
             preferred_precision="official AceStepPipeline-compatible checkpoint; no official 8-bit artifact reviewed",
         )
 
-    def _load_pipe(self):
+    def _load_pipe(self, *, device_override: Optional[str] = None, dtype_override: Optional[str] = None):
         if self._pipe is not None:
             return self._pipe
 
         _require_pipeline_compatible_model(str(self._config.model_id))
         torch = _lazy_import_torch()
         pipe_cls = _lazy_import_acestep_pipeline()
-        device = _resolve_device(torch, self._config.device)
-        dtype = _resolve_dtype(torch, self._config.torch_dtype, device=device)
+        device = device_override or _resolve_device(torch, self._config.device)
+        dtype = _resolve_dtype(torch, dtype_override or self._config.torch_dtype, device=device)
 
         load_kwargs: Dict[str, Any] = {
             "torch_dtype": dtype,
@@ -371,98 +519,161 @@ class AceStepBackend:
         return pipe(**kwargs)
 
     def generate_audio(self, request: AudioGenerationRequest) -> GeneratedAsset:
+        name = _BACKEND_NAME
         if request.negative_prompt:
             raise ValueError("ACE-Step does not support negative_prompt.")
+        fmt, format_source = _checks.resolve_format(request.format, ("wav",), backend=name, default="wav")
+        if request.composition_plan is not None:
+            raise _checks.MusicRequestError(f"{name} takes no composition_plan: it would not be used. Omit it.")
+        extra = _checks.refuse_unknown_extra(request.extra, _ACCEPTED_EXTRA, backend=name, neutral=_NEUTRAL_EXTRA)
+        seed = _checks.parse_seed(request.seed, backend=name)
+        instrumental = _checks.parse_bool(extra.get("instrumental"), field="instrumental", backend=name)
+        lyrics = str(request.lyrics or "")
+        lyrics_say_instrumental = _checks.is_instrumental_marker(lyrics)
+        if instrumental and lyrics.strip() and not lyrics_say_instrumental:
+            raise _checks.MusicRequestError(
+                f"{name}: instrumental=True and lyrics were both given; the lyrics would be sung. "
+                "Remove the lyrics or set instrumental=False."
+            )
+        if instrumental is False and lyrics_say_instrumental:
+            raise _checks.MusicRequestError(f"{name}: instrumental=False contradicts lyrics={request.lyrics!r}.")
+        if instrumental and not lyrics.strip():
+            # ACE-Step has no instrumental switch: the request is expressed the way this package's
+            # planner expresses it for this model, as the instrumental lyrics marker.
+            lyrics = _INSTRUMENTAL_LYRICS
+        bpm = _checks.parse_int(extra.get("bpm"), field="bpm", backend=name)
+        if bpm is not None and not _MIN_BPM <= bpm <= _MAX_BPM:
+            raise _checks.MusicRequestError(
+                f"{name}: bpm={bpm} is outside the documented range {_MIN_BPM}-{_MAX_BPM} ({_DOCS_URL})."
+            )
+        requested_duration = (
+            _checks.parse_float(request.duration_s, field="duration_s", backend=name)
+            if request.duration_s is not None
+            else float(self._config.duration_s)
+        )
+        if not _MIN_DURATION_S <= requested_duration <= _MAX_DURATION_S:
+            raise _checks.MusicRequestError(
+                f"{name}: duration_s={requested_duration:g} is outside the documented range "
+                f"{_MIN_DURATION_S:g}-{_MAX_DURATION_S:g} s ({_DOCS_URL})."
+            )
+
+        # Turbo checkpoints: refused before loading when the cached config says turbo, and again from
+        # the loaded pipeline's own is_turbo (the same rule) when the config was not cached.
+        # The registry record (a reviewed checkpoint whose block says guidance is unsupported) and the
+        # cached transformer config (the pipeline's own rule) are both read before loading.
+        block = _registry_block(str(self._config.model_id))
+        registry_turbo = block is not None and block.controls.guidance_scale.support == "unsupported"
+        turbo = registry_turbo or _cached_is_turbo(str(self._config.model_id), self._config.revision)
+        if turbo:
+            _refuse_guidance_on_turbo(str(self._config.model_id), request.guidance_scale, self._config.guidance_scale, backend=name)
 
         torch = _lazy_import_torch()
         pipe = self._load_pipe()
+        if isinstance(getattr(pipe, "is_turbo", None), bool):
+            turbo = bool(pipe.is_turbo)
+        if turbo:
+            _refuse_guidance_on_turbo(str(self._config.model_id), request.guidance_scale, self._config.guidance_scale, backend=name)
 
         try:
             call_sig = inspect.signature(pipe.__call__)
             params = set(call_sig.parameters.keys())
+            accepts_any = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in call_sig.parameters.values())
         except Exception:
+            call_sig = None
             params = set()
+            accepts_any = False
 
-        duration_s = float(request.duration_s) if request.duration_s is not None else float(self._config.duration_s)
-        steps = (
-            int(request.num_inference_steps)
-            if request.num_inference_steps is not None
-            else int(self._config.num_inference_steps)
-            if self._config.num_inference_steps is not None
-            else _default_num_inference_steps(self._config.model_id)
-        )
+        sr = getattr(pipe, "sample_rate", None)
+        sample_rate = int(sr) if isinstance(sr, int) and sr > 0 else None
+        _checks.check_sample_rate(request.sample_rate, sample_rate, backend=name)
+
+        duration_s = float(requested_duration)
+        if request.num_inference_steps is not None:
+            steps, steps_source = int(request.num_inference_steps), "request"
+        elif self._config.num_inference_steps is not None:
+            steps, steps_source = int(self._config.num_inference_steps), "config"
+        else:
+            steps = 8 if turbo else _default_num_inference_steps(self._config.model_id)
+            steps_source = "variant_default"
         vocal_language = str(request.vocal_language or self._config.vocal_language or "en")
-        lyrics = str(request.lyrics or "")
 
-        kwargs: Dict[str, Any] = {
-            "prompt": str(request.prompt or ""),
-            "lyrics": lyrics,
-            "audio_duration": float(duration_s),
-            "vocal_language": vocal_language,
-            "num_inference_steps": int(steps),
+        # (value, set by the caller?) per pipeline argument.
+        wanted: Dict[str, Tuple[Any, bool]] = {
+            "prompt": (str(request.prompt or ""), True),
+            "lyrics": (lyrics, bool(lyrics.strip())),
+            "audio_duration": (float(duration_s), True),
+            "vocal_language": (vocal_language, request.vocal_language is not None),
+            "num_inference_steps": (int(steps), request.num_inference_steps is not None),
         }
-        guidance_scale = (
-            request.guidance_scale
-            if request.guidance_scale is not None
-            else self._config.guidance_scale
-            if self._config.guidance_scale is not None
-            else _default_guidance_scale(self._config.model_id)
-        )
+        if request.guidance_scale is not None:
+            guidance_scale, guidance_source = float(request.guidance_scale), "request"
+        elif self._config.guidance_scale is not None:
+            guidance_scale, guidance_source = float(self._config.guidance_scale), "config"
+        else:
+            guidance_scale = _TURBO_GUIDANCE if turbo else _default_guidance_scale(self._config.model_id)
+            guidance_source = "variant_default"
         if guidance_scale is not None:
-            kwargs["guidance_scale"] = float(guidance_scale)
-        if self._config.shift is not None:
-            kwargs["shift"] = float(self._config.shift)
+            wanted["guidance_scale"] = (float(guidance_scale), request.guidance_scale is not None)
+        shift = extra.get("shift", self._config.shift)
+        if shift is not None:
+            wanted["shift"] = (_checks.parse_float(shift, field="shift", backend=name), "shift" in extra)
+        if bpm is not None:
+            wanted["bpm"] = (bpm, True)
+        for key in ("keyscale", "timesignature"):
+            if extra.get(key) is not None:
+                wanted[key] = (str(extra[key]), True)
 
-        if isinstance(request.seed, int) and request.seed >= 0:
-            try:
-                kwargs["generator"] = torch.Generator(device=str(self._pipe_device or "cpu")).manual_seed(int(request.seed))
-            except Exception:
-                kwargs["generator"] = torch.Generator().manual_seed(int(request.seed))
+        pipe_name = type(pipe).__name__
+        if params and not accepts_any:
+            refused = sorted(k for k, (_v, explicit) in wanted.items() if explicit and k not in params)
+            if seed is not None and "generator" not in params:
+                refused.append("seed")
+            if refused:
+                raise _checks.MusicRequestError(
+                    f"{name}: the loaded pipeline {pipe_name} takes no {', '.join(refused)}: the value(s) would be "
+                    "dropped. Remove them."
+                )
+        not_sent = sorted(k for k in wanted if params and not accepts_any and k not in params)
+        kwargs: Dict[str, Any] = {k: v for k, (v, _e) in wanted.items() if k not in not_sent}
+        text_lengths = _text_lengths(pipe, kwargs, backend=name)
+        seed_used, seed_source = _checks.resolve_seed(seed, backend=name)
 
-        extra = request.extra or {}
-        for key, value in extra.items():
-            key_s = str(key or "").strip()
-            if key_s and (not params or key_s in params) and key_s not in kwargs:
-                kwargs[key_s] = value
+        def _generator_for(device_name: str) -> Any:
+            return torch.Generator(device=str(device_name)).manual_seed(int(seed_used))
 
-        if params:
-            kwargs = {k: v for k, v in kwargs.items() if k in params}
+        if not params or accepts_any or "generator" in params:
+            kwargs["generator"] = _generator_for(str(self._pipe_device or "cpu"))
 
-        fallback_events = []
+        configured_device = self._config.device
 
-        def _refresh_generator(call_kwargs: Dict[str, Any], *, device_name: str) -> Dict[str, Any]:
-            updated = dict(call_kwargs)
-            if "generator" in updated and isinstance(request.seed, int) and request.seed >= 0:
-                updated["generator"] = torch.Generator(device=str(device_name)).manual_seed(int(request.seed))
-            return updated
-
-        def _reload_pipe(*, device_name: str, dtype_name: str) -> Any:
+        def _retry_on_cpu(reason: str) -> Any:
+            failed_device = self._pipe_device
             self._pipe = None
             self._pipe_device = None
             self._pipe_dtype = None
-            self._config = replace(self._config, device=device_name, torch_dtype=dtype_name)
-            return self._load_pipe()
+            new_pipe = self._load_pipe(device_override="cpu", dtype_override="float32")
+            self._device_fallback = {"from": str(failed_device), "reason": reason}
+            print(f"WARNING #FALLBACK (opted in) : {reason}; retrying on CPU float32.", file=sys.stderr)
+            if "generator" in kwargs:
+                kwargs["generator"] = _generator_for("cpu")
+            return new_pipe
+
         try:
             out = self._run_pipe(pipe, kwargs)
         except NotImplementedError as e:
             msg = str(e)
             is_mps = str(self._pipe_device or "").strip().lower() == "mps"
             is_known_mps_limit = "Output channels > 65536 not supported at the MPS device" in msg
-            if is_mps and is_known_mps_limit and bool(self._config.auto_retry_cpu_on_mps_error):
-                print(
-                    "WARNING #FALLBACK : PyTorch MPS limitation in ACE-Step decode. "
-                    "Retrying on CPU with torch_dtype=float32.",
-                    file=sys.stderr,
-                )
-                fallback_events.append("mps_decode_cpu_retry")
-                pipe = _reload_pipe(device_name="cpu", dtype_name="float32")
-                kwargs = _refresh_generator(kwargs, device_name="cpu")
-                out = self._run_pipe(pipe, kwargs)
-            else:
+            if not (is_mps and is_known_mps_limit):
                 raise
+            if not _checks.cpu_retry_allowed(configured_device, self._pipe_device, self._config.auto_retry_cpu_on_mps_error):
+                raise _checks.device_failure(name, self._pipe_device, configured_device, e) from e
+            pipe = _retry_on_cpu(f"PyTorch MPS limitation in ACE-Step decode ({msg})")
+            out = self._run_pipe(pipe, kwargs)
 
         sr = getattr(pipe, "sample_rate", None)
         sample_rate = int(sr) if isinstance(sr, int) and sr > 0 else 48000
+        sample_rate_source = "pipeline" if isinstance(sr, int) and sr > 0 else "assumed_48000"
 
         def _first_audio(output: Any) -> Any:
             audios = getattr(output, "audios", None)
@@ -475,36 +686,23 @@ class AceStepBackend:
         try:
             wav_bytes = _encode_wav_bytes(_first_audio(out), sample_rate=sample_rate)
         except ValueError as e:
-            msg = str(e)
             is_mps = str(self._pipe_device or "").strip().lower() == "mps"
-            if is_mps and "non-finite audio" in msg and bool(self._config.auto_retry_cpu_on_mps_error):
-                preferred_mps_dtype = _preferred_mps_dtype(torch)
-                current_dtype = str(self._pipe_dtype)
-                target_dtype = str(preferred_mps_dtype)
-                if current_dtype != target_dtype:
-                    dtype_name = "bfloat16" if target_dtype == str(torch.bfloat16) else "float32"
-                    print(
-                        "WARNING #FALLBACK : ACE-Step produced non-finite audio on MPS; "
-                        f"retrying on MPS {dtype_name}.",
-                        file=sys.stderr,
-                    )
-                    fallback_events.append(f"mps_nonfinite_audio_mps_{dtype_name}_retry")
-                    pipe = _reload_pipe(device_name="mps", dtype_name=dtype_name)
-                    kwargs = _refresh_generator(kwargs, device_name="mps")
-                else:
-                    print(
-                        "WARNING #FALLBACK : ACE-Step produced non-finite audio on MPS; retrying on CPU float32.",
-                        file=sys.stderr,
-                    )
-                    fallback_events.append("mps_nonfinite_audio_cpu_retry")
-                    pipe = _reload_pipe(device_name="cpu", dtype_name="float32")
-                    kwargs = _refresh_generator(kwargs, device_name="cpu")
-                out = self._run_pipe(pipe, kwargs)
-                sr = getattr(pipe, "sample_rate", None)
-                sample_rate = int(sr) if isinstance(sr, int) and sr > 0 else 48000
-                wav_bytes = _encode_wav_bytes(_first_audio(out), sample_rate=sample_rate)
-            else:
+            if not (is_mps and "non-finite audio" in str(e)):
                 raise
+            if not _checks.cpu_retry_allowed(configured_device, self._pipe_device, self._config.auto_retry_cpu_on_mps_error):
+                raise _checks.device_failure(
+                    name, self._pipe_device, configured_device, e,
+                    what=f"generation in {_dtype_name(torch, self._pipe_dtype)}",
+                ) from e
+            pipe = _retry_on_cpu(f"ACE-Step produced non-finite audio on MPS {_dtype_name(torch, self._pipe_dtype)}")
+            out = self._run_pipe(pipe, kwargs)
+            sr = getattr(pipe, "sample_rate", None)
+            sample_rate = int(sr) if isinstance(sr, int) and sr > 0 else 48000
+            wav_bytes = _encode_wav_bytes(_first_audio(out), sample_rate=sample_rate)
+        wav_bytes, duration_report = _checks.fit_wav_to_duration(wav_bytes, duration_s=duration_s, backend=name)
+        fallback_events = []
+        if self._device_fallback is not None:
+            fallback_events.append("mps_cpu_retry_opted_in")
         stats = inspect_wav_bytes(wav_bytes)
         continuity_stats = inspect_energy_continuity_bytes(wav_bytes)
         # Warning-grade texture screen: guided checkpoints can emit wind/whoosh
@@ -525,12 +723,25 @@ class AceStepBackend:
             "model_id": str(self._config.model_id),
             "sampling_rate": int(sample_rate),
             "duration_s": float(duration_s),
-            "num_inference_steps": int(steps),
+            "format": fmt,
+            "format_source": format_source,
+            "num_inference_steps": _used_value(call_sig, kwargs, "num_inference_steps", steps, steps_source)[0],
+            "num_inference_steps_source": _used_value(call_sig, kwargs, "num_inference_steps", steps, steps_source)[1],
             "lyrics": bool(lyrics.strip()),
             "vocal_language": vocal_language,
             "device": str(self._pipe_device or ""),
-            "dtype": str(self._pipe_dtype),
+            "device_requested": str(configured_device or "auto"),
+            "dtype": _dtype_name(torch, self._pipe_dtype),
+            "dtype_requested": str(self._config.torch_dtype or "auto"),
             "fallback_events": tuple(fallback_events),
+            "sampling_rate_source": sample_rate_source,
+            "duration_enforcement": duration_report,
+            "instrumental": bool(instrumental) or lyrics_say_instrumental,
+            "instrumental_marker_added": bool(instrumental) and not str(request.lyrics or "").strip(),
+            "settings_not_sent": tuple(not_sent),
+            "text_lengths": text_lengths,
+            "seed": int(seed_used),
+            "seed_source": seed_source,
             "audio_stats": {
                 "channels": int(stats.channels),
                 "frames": int(stats.frames),
@@ -554,9 +765,15 @@ class AceStepBackend:
                 "has_long_trailing_fade": bool(continuity_stats.has_long_trailing_fade),
             },
         }
-        if guidance_scale is not None:
-            metadata["guidance_scale"] = float(guidance_scale)
-        if request.seed is not None:
-            metadata["seed"] = int(request.seed)
+        # The value the pipeline USED: what was sent, else the pipeline's own default.
+        metadata["guidance_scale"], metadata["guidance_scale_source"] = _used_value(
+            call_sig, kwargs, "guidance_scale", guidance_scale, guidance_source
+        )
+        if self._device_fallback is not None:
+            metadata["device_fallback_from"] = self._device_fallback["from"]
+            metadata["device_fallback_reason"] = self._device_fallback["reason"]
+        for key in ("bpm", "keyscale", "timesignature"):
+            if key in kwargs:
+                metadata[key] = kwargs[key]
 
         return GeneratedAsset(data=bytes(wav_bytes), mime_type="audio/wav", metadata=metadata)

@@ -38,12 +38,13 @@ def test_elevenlabs_music_backend_posts_prompt_music_only_request(monkeypatch):
     from abstractmusic.backends.elevenlabs_music import ElevenLabsMusicBackend, ElevenLabsMusicBackendConfig
     from abstractmusic.types import AudioGenerationRequest
 
-    wav_bytes = b"RIFF\x24\x00\x00\x00WAVEfmt "
+    # The Music API returns MP3 (it lists no WAV output format): one MPEG-1 Layer III frame header, 44.1 kHz.
+    mp3_bytes = b"\xff\xfb\x90\x64" + b"\x00" * 412
     requests = []
 
     def _fake_urlopen(request, timeout):
         requests.append({"request": request, "timeout": timeout})
-        return _Response(wav_bytes, headers={"song-id": "song-123"})
+        return _Response(mp3_bytes, content_type="audio/mpeg", headers={"song-id": "song-123"})
 
     monkeypatch.setattr("abstractmusic.backends.elevenlabs_music.urllib.request.urlopen", _fake_urlopen)
 
@@ -59,20 +60,20 @@ def test_elevenlabs_music_backend_posts_prompt_music_only_request(monkeypatch):
             prompt="cinematic instrumental cue",
             lyrics="[Instrumental]",
             duration_s=3,
-            format="wav",
+            format="mp3",
             extra={"instrumental": True},
         )
     )
 
-    assert asset.data == wav_bytes
-    assert asset.mime_type == "audio/wav"
+    assert asset.data == mp3_bytes
+    assert asset.mime_type == "audio/mpeg"
     assert asset.metadata["backend"] == "abstractmusic:elevenlabs-music"
     assert asset.metadata["music_only"] is True
     assert asset.metadata["song_id"] == "song-123"
     assert "secret-token" not in repr(asset.metadata)
 
     request = requests[0]["request"]
-    assert request.full_url == "https://api.example.test/v1/music"
+    assert request.full_url == "https://api.example.test/v1/music?output_format=mp3_44100_128"
     assert request.get_method() == "POST"
     assert request.get_header("Xi-api-key") == "secret-token"
     payload = json.loads(request.data.decode("utf-8"))
@@ -138,7 +139,7 @@ def test_elevenlabs_music_backend_capabilities_are_music_only_remote():
     models = ElevenLabsMusicBackend().list_provider_models(task="text_to_music")
 
     assert caps.model_id == "music_v1"
-    assert set(caps.output_formats or ()) == {"wav", "mp3"}
+    assert set(caps.output_formats or ()) == {"mp3"}  # the API lists no WAV output format
     assert caps.supports_lyrics is True
     assert caps.supports_negative_prompt is True
     assert caps.supports_guidance_scale is False

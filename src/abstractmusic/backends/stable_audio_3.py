@@ -12,12 +12,14 @@ import gc
 import json
 import os
 import sys
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Dict, Optional, Sequence
 
 from ..errors import OptionalDependencyMissingError
 from ..huggingface import require_hf_repo_id
+from .base_backend import registry_block as _registry_block
+from . import _request_checks as _checks
 from ..types import AudioGenerationRequest, GeneratedAsset, MusicBackendCapabilities, ProviderModelInfo
 from .diffusers_audio import _encode_wav_bytes, _resolve_device
 
@@ -118,7 +120,13 @@ def _canonical_model_id(value: str) -> str:
     return repo_id
 
 
-def _hf_token() -> Optional[str]:
+def _hf_token(explicit: Optional[str] = None) -> Optional[str]:
+    """The Hugging Face credential: the explicit config value, else one of the token variables
+    (a credential is the only thing read from the environment). Never written to the environment:
+    it is passed to each download call."""
+
+    if explicit and str(explicit).strip():
+        return str(explicit).strip()
     for key in ("HF_TOKEN", "HUGGINGFACE_HUB_TOKEN", "HUGGING_FACE_HUB_TOKEN"):
         value = os.environ.get(key)
         if value and str(value).strip():
@@ -126,16 +134,47 @@ def _hf_token() -> Optional[str]:
     return None
 
 
-def _prepare_hf_env() -> None:
-    token = _hf_token()
-    if token and not os.environ.get("HF_TOKEN"):
-        os.environ["HF_TOKEN"] = token
+def _apply_runtime_flags(config: "StableAudio3BackendConfig") -> None:
+    """Pass the runtime switches down to the vendored runtime (module-level flags there)."""
+
+    from abstractmusic.vendor.stable_audio3_min.models import utils as vendor_utils
+
+    vendor_utils.set_torch_compile(bool(config.torch_compile))
+
+
+_BACKEND_NAME = "Stable Audio 3 (abstractmusic:stable-audio-3)"
+#: Request `extra` keys this backend uses (anything else set by the caller is refused).
+_ACCEPTED_EXTRA = frozenset({"sampler_type", "duration_padding_sec", "apg_scale", "chunked_decode"})
+#: Keys the CLI forwards to every engine with a value meaning "no choice".
+_NEUTRAL_EXTRA = {"composition_mode": ("auto",), "instrumental": (False,)}
+#: Checkpoint tensors this module deliberately does not load, with the reason. Empty: the
+#: T5Gemma text encoder is loaded by its own `from_pretrained` (subfolder t5gemma-b-b-ul2) and
+#: is not part of the module's state_dict, and every tensor of model.safetensors maps 1:1 onto
+#: the module (checked against the headers of small-music, small-sfx and medium, 2026-12-02).
+_NOT_LOADED_FROM_CHECKPOINT: Dict[str, str] = {}
 
 
 def _resolve_model_half(dtype: str, *, device: str) -> bool:
+    """True = float16 weights. `auto`: float16 on CUDA, float32 elsewhere. An explicit dtype
+    is used as named or refused (this runtime runs float32 everywhere, float16 on CUDA only)."""
+
     d = str(dtype or "").strip().lower() or "auto"
     dev = str(device or "").strip().lower() or "cpu"
-    return dev == "cuda" and d in {"auto", "float16", "fp16", "half"}
+    if d == "auto":
+        return dev == "cuda"
+    if d in {"float32", "fp32", "float"}:
+        return False
+    if d in {"float16", "fp16", "half"}:
+        if dev == "cuda":
+            return True
+        raise _checks.MusicRequestError(
+            f"{_BACKEND_NAME}: torch_dtype={dtype!r} runs on CUDA only in this runtime; device is {dev!r}. "
+            "Use torch_dtype='float32' (or 'auto')."
+        )
+    raise _checks.MusicRequestError(
+        f"{_BACKEND_NAME}: torch_dtype={dtype!r} is not supported; this runtime takes auto, float32, or float16 "
+        "(CUDA only)."
+    )
 
 
 def _is_finite_audio(torch: Any, audio: Any) -> bool:
@@ -184,21 +223,51 @@ def _align_sample_size(model_config: Dict[str, Any], target_samples: int) -> int
     return min(int(target_samples), sample_size)
 
 
-def _copy_state_dict(model: Any, state_dict: Dict[str, Any]) -> None:
+def _load_state_dict_strict(model: Any, state_dict: Dict[str, Any], *, source: str = "model.safetensors", show: int = 10) -> None:
+    """Load every checkpoint tensor into the module, by exact name and shape, or raise.
+
+    Missing, unexpected and shape-mismatched tensors are listed (first `show` of each, with
+    counts). Only names listed in `_NOT_LOADED_FROM_CHECKPOINT` may be left out, by design.
+    """
+
     model_state = model.state_dict()
-    remapped: Dict[str, Any] = {}
-    for key, value in state_dict.items():
-        out_key = key
-        if out_key not in model_state:
-            parts = out_key.split(".")
-            for i in range(1, len(parts)):
-                candidate = ".".join(parts[:i]) + "." + ".".join(parts[i + 1 :])
-                if candidate in model_state:
-                    out_key = candidate
-                    break
-        if out_key in model_state and tuple(value.shape) == tuple(model_state[out_key].shape):
-            remapped[out_key] = value
-    model.load_state_dict(remapped, strict=False)
+    skipped = set(_NOT_LOADED_FROM_CHECKPOINT)
+    expected = {k: tuple(v.shape) for k, v in model_state.items() if k not in skipped}
+    given = {k: tuple(v.shape) for k, v in state_dict.items() if k not in skipped}
+    missing = sorted(set(expected) - set(given))
+    unexpected = sorted(set(given) - set(expected))
+    mismatched = sorted(k for k in set(expected) & set(given) if expected[k] != given[k])
+    if missing or unexpected or mismatched:
+        def _part(label: str, keys: Any, fmt: Any) -> str:
+            if not keys:
+                return ""
+            shown = ", ".join(fmt(k) for k in keys[:show])
+            more = f", ... ({len(keys) - show} more)" if len(keys) > show else ""
+            return f" {len(keys)} {label}: {shown}{more}."
+
+        raise _checks.AbstractMusicError(
+            f"{_BACKEND_NAME}: {source} does not match the model built from model_config.json; nothing was loaded."
+            + _part("missing from the checkpoint", missing, str)
+            + _part("unexpected in the checkpoint", unexpected, str)
+            + _part("with a different shape", mismatched, lambda k: f"{k} (model {expected[k]}, checkpoint {given[k]})")
+        )
+    model.load_state_dict({k: v for k, v in state_dict.items() if k not in skipped}, strict=not skipped)
+
+
+def _prompt_length(model: Any, prompt: str, *, backend: str, encoder: str) -> Dict[str, Any]:
+    """Refuse a prompt the model's prompt conditioner would cut: it tokenizes with truncation=True at
+    its `max_length`, which the checkpoint's model_config.json sets (read from the loaded model)."""
+
+    conditioners = getattr(getattr(model, "conditioner", None), "conditioners", None)
+    cond = conditioners["prompt"] if conditioners is not None and "prompt" in conditioners else None
+    tokenizer = getattr(cond, "tokenizer", None)
+    limit = getattr(cond, "max_length", None)
+    if tokenizer is None or not isinstance(limit, int):
+        return {"checked": False, "reason": "the loaded model exposes no prompt conditioner with a tokenizer and max_length"}
+    return _checks.refuse_over_long(
+        prompt, tokenizer, limit, field="prompt", backend=backend,
+        where=f"the {encoder} prompt conditioner's max_length {limit} from the checkpoint's model_config.json",
+    )
 
 
 def _normalize_config_for_selected_repo(model_config: Dict[str, Any], model_id: str) -> Dict[str, Any]:
@@ -223,22 +292,29 @@ class StableAudio3BackendConfig:
     # Model cards (small-music, small-sfx): 8 steps, cfg_scale 1.0, pingpong.
     # The checkpoints are adversarially post-trained: cfg 1.0 means no
     # unconditional pass, so a negative prompt has no effect and is refused.
-    num_inference_steps: int = 16
+    num_inference_steps: int = 8
     guidance_scale: float = 1.0
     sampler_type: str = "pingpong"
     duration_padding_sec: float = 6.0
     apg_scale: float = 1.0
     chunked_decode: Optional[bool] = True
-    auto_retry_cpu_on_mps_error: bool = True
+    # One CPU float32 retry after a RuntimeError on MPS, only with device='auto' (off by default).
+    auto_retry_cpu_on_mps_error: bool = False
+    # torch.compile in the vendored runtime (formerly the ENABLE_TORCH_COMPILE variable); off by default.
+    torch_compile: bool = False
+    # Hugging Face credential for the gated repositories; None = HF_TOKEN / HUGGINGFACE_HUB_TOKEN.
+    hf_token: Optional[str] = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "model_id", _canonical_model_id(self.model_id))
+        _checks.check_cpu_retry_switch(self.device, self.auto_retry_cpu_on_mps_error, backend=_BACKEND_NAME)
 
 
 class _StableAudio3Runtime:
     def __init__(self, config: StableAudio3BackendConfig) -> None:
         self.config = config
         self.model = None
+        self.dtype_name: Optional[str] = None
         self.model_config: Dict[str, Any] = {}
         self.device: str = "cpu"
         self.model_half = False
@@ -247,24 +323,25 @@ class _StableAudio3Runtime:
         if self.model is not None:
             return
 
-        _prepare_hf_env()
+        _apply_runtime_flags(self.config)
         torch = _lazy_import_torch()
         hf_hub_download = _lazy_import_huggingface_hub()
         load_file = _lazy_import_safetensors()
         from abstractmusic.vendor.stable_audio3_min.factory import create_diffusion_cond_from_config
 
-        token = _hf_token()
+        device = _resolve_device(torch, self.config.device)
+        # Refused before any file is read or downloaded when the dtype cannot run on the device.
+        model_half = _resolve_model_half(self.config.torch_dtype, device=device)
+
+        token = _hf_token(self.config.hf_token)
         model_id = str(self.config.model_id)
         config_path = Path(hf_hub_download(repo_id=model_id, filename="model_config.json", token=token))
         ckpt_path = Path(hf_hub_download(repo_id=model_id, filename="model.safetensors", token=token))
         model_config = _normalize_config_for_selected_repo(json.loads(config_path.read_text()), model_id)
 
-        device = _resolve_device(torch, self.config.device)
-        model_half = _resolve_model_half(self.config.torch_dtype, device=device)
-
-        model = create_diffusion_cond_from_config(model_config)
+        model = create_diffusion_cond_from_config(model_config, hf_token=token)
         state = load_file(str(ckpt_path))
-        _copy_state_dict(model, state)
+        _load_state_dict_strict(model, state, source=f"{model_id} model.safetensors")
         model.to(device).eval().requires_grad_(False)
         if model_half:
             model.to(torch.float16)
@@ -273,6 +350,7 @@ class _StableAudio3Runtime:
         self.model_config = model_config
         self.device = str(device)
         self.model_half = bool(model_half)
+        self.dtype_name = "float16" if model_half else "float32"
 
     def unload(self) -> None:
         """Best-effort: release the loaded model and allocator caches."""
@@ -325,6 +403,8 @@ class _StableAudio3Runtime:
     ) -> Any:
         self.load()
         assert self.model is not None
+        _apply_runtime_flags(self.config)
+        self.last_text_lengths = {"prompt": _prompt_length(self.model, prompt, backend=_BACKEND_NAME, encoder="T5Gemma")}
 
         torch = _lazy_import_torch()
         from abstractmusic.vendor.stable_audio3_min.inference.sampling import sample_diffusion
@@ -338,9 +418,9 @@ class _StableAudio3Runtime:
         if pretransform is not None:
             latent_sample_size = latent_sample_size // int(getattr(pretransform, "downsampling_ratio", 1) or 1)
 
-        seed_value = int(seed) if seed is not None else -1
-        if seed_value < 0:
-            seed_value = int(torch.randint(0, 99999, (1,)).item())
+        if seed is None:
+            raise ValueError("internal: the backend resolves the seed before calling the runtime")
+        seed_value = int(seed)
         torch.manual_seed(seed_value)
         if str(device) == "cuda":
             torch.cuda.manual_seed_all(seed_value)
@@ -384,7 +464,13 @@ class _StableAudio3Runtime:
             disable_tqdm=True,
         )
         result = result.to(torch.float32).clamp(-1, 1)
-        max_length = int(float(duration_s) * float(sample_rate))
+        max_length = _checks.required_samples(duration_s, sample_rate)
+        produced = int(result.shape[-1])
+        if produced < max_length:
+            raise _checks.AbstractMusicError(
+                f"{_BACKEND_NAME} produced {produced} samples for a {float(duration_s):g} s request "
+                f"({max_length} samples at {sample_rate} Hz); nothing was padded."
+            )
         return result[:, :, :max_length]
 
 
@@ -396,22 +482,24 @@ class StableAudio3Backend:
     def __init__(self, *, config: Optional[StableAudio3BackendConfig] = None) -> None:
         self._config = config or StableAudio3BackendConfig()
         self._runtime = _StableAudio3Runtime(self._config)
+        self._device_fallback: Optional[Dict[str, Any]] = None
 
     def get_capabilities(self) -> MusicBackendCapabilities:
         info = _MODEL_INFO[str(self._config.model_id)]
-        return MusicBackendCapabilities(
-            supported_tasks=("text_to_music", "text_to_audio"),
-            output_formats=("wav",),
-            supports_lyrics=False,
-            supports_negative_prompt=False,
-            supports_guidance_scale=True,
-            supports_reference_audio=False,
-            supports_video=False,
-            max_duration_s=float(info["max_duration_s"]),
-            sample_rates_hz=(int(info["sample_rate_hz"]),),
+        return _checks.flat_capabilities(
+            _registry_block(str(self._config.model_id)),
             model_id=str(self._config.model_id),
-            license="Stability AI Community License plus text-encoder terms",
-            commercial_allowed=False,
+            unknown_model=dict(
+                supported_tasks=("text_to_music", "text_to_audio"),
+                output_formats=("wav",),
+                supports_lyrics=False,
+                supports_negative_prompt=False,
+                supports_guidance_scale=True,
+                supports_reference_audio=False,
+                supports_video=False,
+                max_duration_s=float(info["max_duration_s"]),
+                sample_rates_hz=(int(info["sample_rate_hz"]),),
+            ),
             official_8bit_available=False,
             preferred_precision="package-owned runtime; float32 on CPU/MPS, float16 only on CUDA",
         )
@@ -425,7 +513,8 @@ class StableAudio3Backend:
                 object="model",
                 owned_by="stabilityai",
                 capabilities=("text_to_music", "text_to_audio"),
-                raw={"backend": self.backend_id, "license": "Stability AI Community License", **info},
+                raw={"backend": self.backend_id, "license": _checks.flat_capabilities(
+                    _registry_block(model_id), model_id=model_id, unknown_model={}).license, **info},
             )
             for model_id, info in _MODEL_INFO.items()
         )
@@ -435,12 +524,25 @@ class StableAudio3Backend:
 
     def unload(self) -> None:
         self._runtime.unload()
+        if self._device_fallback is not None:
+            self._runtime = _StableAudio3Runtime(self._config)
+            self._device_fallback = None
 
     def generate_audio(self, request: AudioGenerationRequest) -> GeneratedAsset:
+        name = _BACKEND_NAME
         if request.lyrics:
             raise ValueError("Stable Audio 3 backend does not support lyrics.")
         if request.negative_prompt:
             raise ValueError("Stable Audio 3 backend does not support negative_prompt yet.")
+        fmt, format_source = _checks.resolve_format(request.format, ("wav",), backend=name, default="wav")
+        for field, value in (("vocal_language", request.vocal_language), ("composition_plan", request.composition_plan)):
+            if value is not None and (not isinstance(value, str) or value.strip()):
+                raise _checks.MusicRequestError(f"{name} takes no {field}: it would be ignored. Remove it.")
+        extra = _checks.refuse_unknown_extra(request.extra, _ACCEPTED_EXTRA, backend=name, neutral=_NEUTRAL_EXTRA)
+        seed, seed_source = _checks.resolve_seed(request.seed, backend=name)
+        _checks.check_sample_rate(
+            request.sample_rate, int(_MODEL_INFO[str(self._config.model_id)]["sample_rate_hz"]), backend=name
+        )
 
         duration_s = float(
             request.duration_s
@@ -457,71 +559,85 @@ class StableAudio3Backend:
 
         steps = int(request.num_inference_steps if request.num_inference_steps is not None else self._config.num_inference_steps)
         cfg_scale = float(request.guidance_scale if request.guidance_scale is not None else self._config.guidance_scale)
-        extra = dict(request.extra or {})
         sampler_type = str(extra.get("sampler_type", self._config.sampler_type) or self._config.sampler_type)
-        duration_padding_sec = float(extra.get("duration_padding_sec", self._config.duration_padding_sec))
-        apg_scale = float(extra.get("apg_scale", self._config.apg_scale))
+        duration_padding_sec = _checks.parse_float(
+            extra.get("duration_padding_sec", self._config.duration_padding_sec), field="duration_padding_sec", backend=name
+        )
+        apg_scale = _checks.parse_float(extra.get("apg_scale", self._config.apg_scale), field="apg_scale", backend=name)
         chunked_decode = extra.get("chunked_decode", self._config.chunked_decode)
-        if isinstance(chunked_decode, str):
-            chunked_decode = chunked_decode.strip().lower() in {"1", "on", "true", "yes"}
+        if chunked_decode is not None:
+            chunked_decode = _checks.parse_bool(chunked_decode, field="chunked_decode", backend=name)
 
+        settings = dict(
+            prompt=str(request.prompt or ""),
+            duration_s=duration_s,
+            steps=steps,
+            cfg_scale=cfg_scale,
+            seed=seed,
+            sampler_type=sampler_type,
+            duration_padding_sec=float(duration_padding_sec),
+            apg_scale=float(apg_scale),
+            chunked_decode=chunked_decode,
+        )
+        configured_device = self._config.device
         try:
-            audio = self._runtime.generate(
-                prompt=str(request.prompt or ""),
-                duration_s=duration_s,
-                steps=steps,
-                cfg_scale=cfg_scale,
-                seed=request.seed,
-                sampler_type=sampler_type,
-                duration_padding_sec=duration_padding_sec,
-                apg_scale=apg_scale,
-                chunked_decode=chunked_decode,
-            )
+            audio = self._runtime.generate(**settings)
         except RuntimeError as e:
-            is_mps = str(getattr(self._runtime, "device", "")).lower() == "mps"
-            if is_mps and self._config.auto_retry_cpu_on_mps_error:
-                print(
-                    "WARNING #FALLBACK : Stable Audio 3 internal runtime failed on Apple MPS; "
-                    f"retrying on CPU float32. Original error: {e}",
-                    file=sys.stderr,
-                )
-                self._config = replace(self._config, device="cpu", torch_dtype="float32")
-                self._runtime = _StableAudio3Runtime(self._config)
-                audio = self._runtime.generate(
-                    prompt=str(request.prompt or ""),
-                    duration_s=duration_s,
-                    steps=steps,
-                    cfg_scale=cfg_scale,
-                    seed=request.seed,
-                    sampler_type=sampler_type,
-                    duration_padding_sec=duration_padding_sec,
-                    apg_scale=apg_scale,
-                    chunked_decode=chunked_decode,
-                )
-            else:
+            if isinstance(e, _checks.AbstractMusicError):
                 raise
+            failed_device = str(getattr(self._runtime, "device", ""))
+            if failed_device.lower() != "mps":
+                raise
+            if not _checks.cpu_retry_allowed(configured_device, failed_device, self._config.auto_retry_cpu_on_mps_error):
+                raise _checks.device_failure(name, failed_device, configured_device, e) from e
+            print(
+                "WARNING #FALLBACK (opted in) : Stable Audio 3 internal runtime failed on Apple MPS; "
+                f"retrying on CPU float32. Original error: {e}",
+                file=sys.stderr,
+            )
+            self._runtime = _StableAudio3Runtime(
+                replace(self._config, device="cpu", torch_dtype="float32", auto_retry_cpu_on_mps_error=False)
+            )
+            self._device_fallback = {"from": failed_device, "reason": f"{type(e).__name__}: {e}"}
+            audio = self._runtime.generate(**settings)
 
         torch = _lazy_import_torch()
         if not _is_finite_audio(torch, audio):
             raise RuntimeError("Stable Audio 3 internal runtime produced non-finite audio.")
 
         sample_rate = int(self._runtime._sample_rate())
+        _checks.check_sample_rate(request.sample_rate, sample_rate, backend=name)
         wav_bytes = _encode_wav_bytes(_first_audio(audio), sample_rate=sample_rate)
+        wav_bytes, duration_report = _checks.fit_wav_to_duration(wav_bytes, duration_s=duration_s, backend=name)
+        model_half = bool(getattr(self._runtime, "model_half", False))
         metadata: Dict[str, Any] = {
             "backend": self.backend_id,
             "model_id": str(self._config.model_id),
             "device": str(getattr(self._runtime, "device", "cpu")),
-            "model_half": bool(getattr(self._runtime, "model_half", False)),
+            "device_requested": str(configured_device or "auto"),
+            "model_half": model_half,
+            "dtype": getattr(self._runtime, "dtype_name", None) or ("float16" if model_half else "float32"),
+            "dtype_requested": str(self._config.torch_dtype or "auto"),
             "duration_s": float(duration_s),
+            "duration_enforcement": duration_report,
             "sampling_rate": int(sample_rate),
             "num_inference_steps": int(steps),
+            "num_inference_steps_source": "request" if request.num_inference_steps is not None else "config",
             "guidance_scale": float(cfg_scale),
+            "guidance_scale_source": "request" if request.guidance_scale is not None else "config",
             "sampler_type": sampler_type,
             "duration_padding_sec": float(duration_padding_sec),
             "apg_scale": float(apg_scale),
             "chunked_decode": chunked_decode,
             "runtime": "abstractmusic.vendor.stable_audio3_min",
+            "format": fmt,
+            "format_source": format_source,
+            "seed": int(seed),
+            "seed_source": seed_source,
+            "text_lengths": getattr(self._runtime, "last_text_lengths", None)
+            or {"prompt": {"checked": False, "reason": "the runtime reported no prompt length"}},
         }
-        if request.seed is not None:
-            metadata["seed"] = int(request.seed)
+        if self._device_fallback is not None:
+            metadata["device_fallback_from"] = self._device_fallback["from"]
+            metadata["device_fallback_reason"] = self._device_fallback["reason"]
         return GeneratedAsset(data=bytes(wav_bytes), mime_type="audio/wav", metadata=metadata)

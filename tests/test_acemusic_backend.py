@@ -40,7 +40,13 @@ def test_acemusic_backend_decodes_data_url_and_sends_music_fields(monkeypatch):
     from abstractmusic.backends.acemusic import AceMusicBackend, AceMusicBackendConfig
     from abstractmusic.types import AudioGenerationRequest
 
-    wav_bytes = b"RIFF\x24\x00\x00\x00WAVEfmt "
+    _buf = io.BytesIO()
+    with wave.open(_buf, "wb") as _w:  # a valid WAV of the requested 30 s
+        _w.setnchannels(2)
+        _w.setsampwidth(2)
+        _w.setframerate(48000)
+        _w.writeframes(b"\x00\x00" * 2 * 30 * 48000)
+    wav_bytes = _buf.getvalue()
     data_url = "data:audio/wav;base64," + base64.b64encode(wav_bytes).decode("ascii")
     response = {
         "model": "ace-music-test",

@@ -28,8 +28,6 @@ from .errors import AbstractMusicError
 from .huggingface import require_hf_repo_id
 from .prompt_planner import MusicPlanningRequest, MusicRequestError, compile_music_prompt_plan, create_music_prompt_plan
 
-if os.environ.get("DIFFUSERS_SLOW_IMPORT", "").strip().upper() in {"1", "ON", "YES", "TRUE"}:
-    os.environ["DIFFUSERS_SLOW_IMPORT"] = "0"
 
 
 SUPPORTED_BACKENDS = (
@@ -42,7 +40,9 @@ SUPPORTED_BACKENDS = (
     "stable-audio-3",
     "minimax-music3",
 )
-DEFAULT_BACKEND = "acemusic"
+#: No implicit engine: the hosted ACE Music API, the former default, is retired (HTTP 410).
+#: The engine comes from --backend or from a registry --model-id (no environment variable).
+DEFAULT_BACKEND = None
 
 _DEFAULT_MODEL_ID_CACHE: dict[str, str | None] | None = None
 
@@ -53,25 +53,15 @@ def _default_model_id_for_backend(backend_kind: str) -> str | None:
     global _DEFAULT_MODEL_ID_CACHE
     if _DEFAULT_MODEL_ID_CACHE is None:
         mapping: dict[str, str | None] = {kind: None for kind in SUPPORTED_BACKENDS}
-        try:
-            from .model_capabilities import MusicModelCapabilitiesRegistry
+        from .model_capabilities import MusicModelCapabilitiesRegistry
 
-            reg = MusicModelCapabilitiesRegistry()
-            models = list(reg.list_models())
-        except Exception:
-            models = []
-
+        models = list(MusicModelCapabilitiesRegistry().list_models())
         for kind in SUPPORTED_BACKENDS:
             if kind == "diffusers":
-                mapping[kind] = None
-                continue
-            candidates = [m for m in models if kind in set(str(k) for k in m.backend_kinds)]
-            chosen = next((m for m in candidates if getattr(m, "default_for_backend", False)), None)
-            if chosen is None:
-                chosen = next((m for m in candidates if bool(getattr(m, "recommended", False))), None)
-            if chosen is None and candidates:
-                chosen = candidates[0]
-            mapping[kind] = str(chosen.id) if chosen is not None else None
+                continue  # runs whatever checkpoint is named; it has no default
+            # Only an explicit registry default: never "the recommended one" or "the first one".
+            chosen = [m for m in models if kind in {str(k) for k in m.backend_kinds} and m.default_for_backend]
+            mapping[kind] = str(chosen[0].id) if len(chosen) == 1 else None
 
         _DEFAULT_MODEL_ID_CACHE = mapping
 
@@ -115,6 +105,270 @@ BACKEND_ALIASES = {
 }
 
 
+#: Engine aliases that name a checkpoint select that checkpoint too (F5).
+CHECKPOINT_ALIASES = {
+    "musicgen-small": "facebook/musicgen-small",
+    "facebook-musicgen-small": "facebook/musicgen-small",
+    "stable-audio-open-small": "stabilityai/stable-audio-open-small",
+    "stable-audio-3-small": "stabilityai/stable-audio-3-small-music",
+    "stable-audio-3-small-music": "stabilityai/stable-audio-3-small-music",
+    "stable-audio-3-medium": "stabilityai/stable-audio-3-medium",
+}
+
+
+class EngineName(str):
+    """An engine kind; `checkpoint` is set when the name given was a checkpoint alias."""
+
+    checkpoint: Optional[str] = None
+    checkpoint_alias: Optional[str] = None
+
+
+_LOCAL_ENGINES = frozenset({"acestep", "diffusers", "musicgen", "stable-audio", "stable-audio-3", "minimax-music3"})
+_MINIMAX = frozenset({"minimax-music3"})
+
+#: Which engines honour each option (F14). An option given for another engine is an error.
+ENGINE_FLAGS: dict[str, frozenset] = {
+    "runtime": _MINIMAX,
+    "lm_bits": _MINIMAX,
+    "torch_compile": frozenset({"stable-audio", "stable-audio-3"}),
+    "memory_mode": _MINIMAX,
+    "allow_early_end": _MINIMAX,
+    "structure_fill": _MINIMAX,
+    "silence_after_song_end": _MINIMAX,
+    "fade_out_s": _MINIMAX,
+    "download": frozenset({"acestep", "minimax-music3"}),
+    "revision": frozenset({"acestep", "minimax-music3"}),
+    "device": _LOCAL_ENGINES,
+    "dtype": frozenset({"acestep", "diffusers", "musicgen", "stable-audio-3", "minimax-music3"}),
+    "pipeline_class": frozenset({"diffusers"}),
+    "allow_cpu_retry": frozenset({"acestep", "stable-audio", "stable-audio-3", "diffusers"}),
+    "shift": frozenset({"acestep"}),
+    "composition_mode": frozenset({"elevenlabs"}),
+    "acemusic_base_url": frozenset({"acemusic"}),
+    "acemusic_api_key": frozenset({"acemusic"}),
+    "elevenlabs_base_url": frozenset({"elevenlabs"}),
+    "elevenlabs_api_key": frozenset({"elevenlabs"}),
+    "elevenlabs_model": frozenset({"elevenlabs"}),
+    "elevenlabs_output_format": frozenset({"elevenlabs"}),
+}
+#: Options whose default is not "unset" (a credential from the environment, a fixed default):
+#: only an explicit command-line value is checked against the engine.
+_FLAG_ONLY_EXPLICIT = frozenset(
+    {"acemusic_base_url", "acemusic_api_key", "elevenlabs_base_url", "elevenlabs_api_key", "elevenlabs_model", "shift"}
+)
+
+
+def _option_dests(parser: argparse.ArgumentParser) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for action in parser._actions:  # noqa: SLF001 - argparse has no public accessor
+        for option in action.option_strings:
+            out[option] = action.dest
+        if isinstance(action, argparse._SubParsersAction):  # noqa: SLF001
+            for sub in action.choices.values():
+                out.update(_option_dests(sub))
+    return out
+
+
+def _explicit_dests(parser: argparse.ArgumentParser, argv: Sequence[str]) -> set[str]:
+    """The options given on the command line (as opposed to defaults and the environment)."""
+
+    options = _option_dests(parser)
+    given: set[str] = set()
+    for token in argv:
+        if token == "--":
+            break
+        if token.startswith("--"):
+            dest = options.get(token.split("=", 1)[0])
+            if dest:
+                given.add(dest)
+    return given
+
+
+def _engine_name(args: argparse.Namespace) -> str:
+    """The selected engine ("" before one is resolved; `_resolve_engine` refuses none)."""
+
+    return str(getattr(args, "backend", None) or "")
+
+
+def engine_status(args: Optional[argparse.Namespace] = None) -> list[tuple[str, bool, str]]:
+    """(engine, usable now, why) for every engine, from this machine alone (no network):
+    runtime installed and weights in the Hugging Face cache for the local engines, an API
+    key for the remote ones. The same answer `abstractmusic models --usable` filters on."""
+
+    from .availability import cached_model_ids
+    from .integrations import abstractcore_plugin as plugin
+    from .model_capabilities import default_registry, is_runnable_status
+
+    specs = [s for s in default_registry().list_models() if is_runnable_status(s.status)]
+    out: list[tuple[str, bool, str]] = []
+    for engine in SUPPORTED_BACKENDS:
+        if engine == "acemusic":
+            base = str(getattr(args, "acemusic_base_url", None) or "") if args is not None else ""
+            if not base or base.rstrip("/") == _acemusic_hosted_base_url().rstrip("/"):
+                out.append((engine, False, "the hosted API is retired; needs --acemusic-base-url of a self-hosted server"))
+            else:
+                key = (getattr(args, "acemusic_api_key", None) if args is not None else None) or _credential("ACEMUSIC_API_KEY")
+                out.append((engine, bool(key), f"self-hosted at {base} (not probed)"))
+            continue
+        if engine == "elevenlabs":
+            key = bool((getattr(args, "elevenlabs_api_key", None) if args is not None else None) or _credential("ELEVENLABS_API_KEY"))
+            out.append((engine, key, "API key set (not probed)" if key else "no ELEVENLABS_API_KEY"))
+            continue
+        if engine == "diffusers":
+            installed = plugin._runtime_installed("diffusers")
+            out.append((engine, bool(installed), "needs --model-id" if installed else "runtime not installed"))
+            continue
+        mine = [s for s in specs if engine in {str(k) for k in s.backend_kinds}]
+        installed = any(plugin._runtime_installed(s.dependency_extra) for s in mine)
+        if not installed:
+            out.append((engine, False, "runtime not installed"))
+            continue
+        cached = sorted(cached_model_ids((s.id for s in mine), snapshot_checks=plugin._SNAPSHOT_CHECKS))
+        out.append((engine, bool(cached), f"weights cached: {', '.join(cached)}" if cached else "no weights cached"))
+    return out
+
+
+def _model_usable(spec: Any) -> bool:
+    """This registry model can run on this machine now (the engine_status rule, per model)."""
+
+    from .availability import cached_model_ids
+    from .integrations import abstractcore_plugin as plugin
+    from .model_capabilities import is_runnable_status
+
+    if not is_runnable_status(spec.status):
+        return False
+    engines = {engine: ok for engine, ok, _why in engine_status()}
+    kinds = [str(k) for k in spec.backend_kinds if str(k) in engines]
+    if not kinds or not engines[kinds[0]]:
+        return False
+    if kinds[0] in {"acemusic", "elevenlabs"}:
+        return True
+    return spec.id in cached_model_ids([spec.id], snapshot_checks=plugin._SNAPSHOT_CHECKS)
+
+
+def _no_engine_message(args: Optional[argparse.Namespace] = None) -> str:
+    status = engine_status(args)
+    usable = [engine for engine, ok, _why in status if ok]
+    listing = "; ".join(f"{engine}: {'usable' if ok else 'not usable'} ({why})" for engine, ok, why in status)
+    example = (usable or ["minimax-music3"])[0]
+    return (
+        "No engine selected: name one with --backend, or give the --model-id of a registry model (its engine is "
+        f"used). Engines on this machine: {listing}. "
+        f'Example: abstractmusic t2m "a calm piano piece" --backend {example}'
+    )
+
+
+def _value_source(args: argparse.Namespace, dest: str) -> Optional[str]:
+    """The flag an option's value came from ("--flag"), or None (its default)."""
+
+    if dest in set(getattr(args, "_explicit", ()) or ()):
+        if dest == "download" and getattr(args, "download", None) is False:
+            return "--no-download"
+        return (getattr(args, "_option_names", None) or {}).get(dest) or "--" + dest.replace("_", "-")
+    return None
+
+
+def _check_engine_flags(args: argparse.Namespace) -> None:
+    """F14: an option the selected engine cannot honour is an error, not a no-op."""
+
+    engine = _engine_name(args)
+    for dest, engines in ENGINE_FLAGS.items():
+        if engine in engines:
+            continue
+        source = _value_source(args, dest)
+        if source is None:
+            continue
+        value = getattr(args, dest, None)
+        if value is None:
+            continue
+        raise MusicRequestError(
+            f"{source} ({value!r}) does not apply to engine {engine}: only {', '.join(sorted(engines))} "
+            f"{'reads' if len(engines) == 1 else 'read'} it. Remove it, or choose that engine."
+        )
+
+
+def _registry_spec(model_id: str):
+    from .errors import UnknownModelError
+    from .model_capabilities import default_registry
+
+    try:
+        return default_registry().get(str(model_id))
+    except UnknownModelError:
+        return None
+
+
+def _resolve_engine(args: argparse.Namespace) -> None:
+    """F1/F5: the engine runs the model the command line names, or the command fails.
+
+    A checkpoint alias (``--backend stable-audio-3-medium``) selects that checkpoint; a
+    registry model given without an engine selects its own engine (said on stderr); a
+    model the selected engine cannot run is an error, remote engines included.
+    """
+
+    engine = getattr(args, "backend", None)
+    model_id = str(getattr(args, "model_id", "") or "").strip() or None
+    model_source = _value_source(args, "model_id") or "--model-id"
+    checkpoint = getattr(engine, "checkpoint", None)
+    if checkpoint:
+        if model_id and model_id != checkpoint:
+            raise MusicRequestError(
+                f"--backend {engine.checkpoint_alias} names {checkpoint}, but {model_source} names {model_id}: give one."
+            )
+        args.model_id = model_id = checkpoint
+    engine_named = engine is not None
+    if not engine_named and not model_id:
+        raise MusicRequestError(_no_engine_message(args))
+    if model_id and not engine_named:
+        spec = _registry_spec(model_id)
+        if spec is None:
+            raise MusicRequestError(
+                f"{model_source} {model_id} is not in the registry, so no engine is known to run it: name the engine "
+                "(--backend diffusers, acestep, musicgen ...)."
+            )
+        kinds = [str(k) for k in spec.backend_kinds if str(k) in SUPPORTED_BACKENDS]
+        if len(kinds) != 1:
+            raise MusicRequestError(f"{model_source} {model_id} has no single CLI engine ({kinds or 'none'}); name one.")
+        args.backend = EngineName(kinds[0])
+        args._engine_note = f"engine: {kinds[0]} (the engine of {model_id}; {model_source})"
+    _check_model_for_engine(str(args.backend), model_id, model_source)
+
+
+def _check_model_for_engine(engine: str, model_id: Optional[str], source: str = "--model-id") -> None:
+    """A model the engine cannot run is an error (remote engines run only their own model)."""
+
+    if not model_id:
+        return
+    spec = _registry_spec(model_id)
+    if engine in {"acemusic", "elevenlabs"}:
+        if spec is None or engine not in {str(k) for k in spec.backend_kinds}:
+            own = _default_model_id_for_backend(engine)
+            raise MusicRequestError(
+                f"Engine {engine} runs {own} only; {source} names {model_id}."
+                + (f" {model_id} runs on --backend {_engine_of(spec)}." if spec is not None and _engine_of(spec) else "")
+            )
+        return
+    if engine == "diffusers" or spec is None:
+        return  # the named checkpoint is what loads (or the load fails with its own error)
+    if engine not in {str(k) for k in spec.backend_kinds}:
+        raise MusicRequestError(
+            f"Engine {engine} cannot run {model_id} ({source}); it runs on --backend {_engine_of(spec) or 'none'}."
+        )
+
+
+def _engine_of(spec: Any) -> Optional[str]:
+    kinds = [str(k) for k in spec.backend_kinds if str(k) in SUPPORTED_BACKENDS]
+    return kinds[0] if kinds else None
+
+
+def _credential(key: str) -> Optional[str]:
+    """A credential from the environment: the only thing AbstractMusic reads there."""
+
+    from ._retired_env import CREDENTIALS
+
+    assert key in CREDENTIALS, key
+    return _env(key)
+
+
 def _env(key: str, default: Optional[str] = None) -> Optional[str]:
     v = os.environ.get(str(key), None)
     if v is None:
@@ -123,23 +377,11 @@ def _env(key: str, default: Optional[str] = None) -> Optional[str]:
     return s if s else default
 
 
-def _env_flag(key: str, default: bool = False) -> bool:
-    value = _env(key)
-    if value is None:
-        return bool(default)
-    return value.lower() in {"1", "on", "true", "yes"}
-
-
 def _downloads_enabled_default() -> bool:
-    """Return True when local HF-backed engines should be allowed to download weights."""
+    """Local HF-backed engines may download weights unless --no-download (MiniMax-Music3
+    only with --download). Hugging Face's own HF_HUB_OFFLINE is honoured by its library."""
 
-    offline = (
-        _env_flag("ABSTRACTMUSIC_LOCAL_FILES_ONLY")
-        or _env_flag("HF_HUB_OFFLINE")
-        or _env_flag("TRANSFORMERS_OFFLINE")
-        or _env_flag("DIFFUSERS_OFFLINE")
-    )
-    return not offline
+    return True
 
 
 #: The CLI's length for engines without their own default; MiniMax-Music3 uses its backend's.
@@ -148,24 +390,21 @@ _ENGINE_DEFAULT_DURATION_S = {"minimax-music3": 30.0}
 
 
 def _duration_given(args: argparse.Namespace) -> bool:
-    return getattr(args, "duration", None) is not None or _env("ABSTRACTMUSIC_DURATION_S") is not None
+    return getattr(args, "duration", None) is not None
 
 
 def _duration(args: argparse.Namespace) -> float:
-    """The length to generate: --duration, else $ABSTRACTMUSIC_DURATION_S, else the engine's default."""
+    """The length to generate: --duration, else the engine's default."""
 
     value = getattr(args, "duration", None)
     if value is not None:
         return float(value)
-    env_value = _env("ABSTRACTMUSIC_DURATION_S")
-    if env_value is not None:
-        return float(env_value)
-    backend = str(getattr(args, "backend", DEFAULT_BACKEND) or DEFAULT_BACKEND).strip().lower()
+    backend = _engine_name(args).strip().lower()
     return float(_ENGINE_DEFAULT_DURATION_S.get(backend, CLI_DEFAULT_DURATION_S))
 
 
 def _downloads_allowed(args: argparse.Namespace) -> bool:
-    """Effective download permission: an explicit --download/--no-download, else the environment default."""
+    """Effective download permission: an explicit --download/--no-download, else allowed."""
 
     value = getattr(args, "download", None)
     return _downloads_enabled_default() if value is None else bool(value)
@@ -212,7 +451,11 @@ def _normalize_backend(value: str) -> str:
     backend = BACKEND_ALIASES.get(raw, raw)
     if backend not in SUPPORTED_BACKENDS:
         raise ValueError(f"Unknown engine {value!r}; expected one of: {', '.join(SUPPORTED_BACKENDS)}")
-    return backend
+    out = EngineName(backend)
+    if raw in CHECKPOINT_ALIASES:
+        out.checkpoint = CHECKPOINT_ALIASES[raw]
+        out.checkpoint_alias = raw
+    return out
 
 
 def _parse_backend_arg(value: str) -> str:
@@ -234,19 +477,27 @@ def _copy_namespace(args: argparse.Namespace) -> argparse.Namespace:
 
 
 def _acemusic_default_base_url() -> str:
-    return _env("ACEMUSIC_BASE_URL") or "https://api.acemusic.ai"
+    return _acemusic_hosted_base_url()
+
+
+def _acemusic_hosted_base_url() -> str:
+    """The hosted ACE Music URL (retired API); one source: the backend module."""
+
+    from .backends.acemusic import _DEFAULT_BASE_URL
+
+    return _DEFAULT_BASE_URL
 
 
 def _acemusic_default_api_key() -> Optional[str]:
-    return _env("ACEMUSIC_API_KEY")
+    return _credential("ACEMUSIC_API_KEY")
 
 
 def _elevenlabs_default_base_url() -> str:
-    return _env("ELEVENLABS_BASE_URL") or "https://api.elevenlabs.io"
+    return "https://api.elevenlabs.io"
 
 
 def _elevenlabs_default_api_key() -> Optional[str]:
-    return _env("ELEVENLABS_API_KEY")
+    return _credential("ELEVENLABS_API_KEY")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -264,28 +515,27 @@ def build_parser() -> argparse.ArgumentParser:
         """
 
         default_suppress = argparse.SUPPRESS if not use_defaults else None
-        verbose_default = _env_flag("ABSTRACTMUSIC_VERBOSE") or _env_flag("ABSTRACTMUSIC_ACESTEP_VERBOSE")
+        verbose_default = False
 
         parser.add_argument(
             "--backend",
             "--engine",
             dest="backend",
             type=_parse_backend_arg,
-            default=_normalize_backend(_env("ABSTRACTMUSIC_BACKEND", DEFAULT_BACKEND) or DEFAULT_BACKEND)
-            if use_defaults
-            else default_suppress,
+            default=None if use_defaults else default_suppress,
             help=(
                 "Generation engine/backend (acemusic|acestep|elevenlabs|diffusers|musicgen|"
                 "stable-audio|stable-audio-3|minimax-music3; aliases: remote, ace-music, eleven, 11labs, "
                 "ace, xl, sa3, minimax, music3, hf). "
-                "Default: acemusic."
+                "No default: name an engine, or give the --model-id of a registry model (its engine is used). "
+                "acemusic needs a self-hosted ACE-Step API server (--acemusic-base-url): the hosted API is retired."
             ),
         )
         parser.add_argument(
             "--model-id",
             type=_parse_model_id_arg,
-            default=_env("ABSTRACTMUSIC_MODEL_ID") if use_defaults else default_suppress,
-            help="Hugging Face model repo id (or set $ABSTRACTMUSIC_MODEL_ID). "
+            default=None if use_defaults else default_suppress,
+            help="Hugging Face model repo id. "
             "Local checkpoint paths are rejected; weights must come from the default Hugging Face cache. "
             "Diffusers: any Diffusers audio checkpoint id (license varies). "
             "ACE-Step: default reviewed model is ACE-Step/acestep-v15-xl-turbo-diffusers. "
@@ -300,7 +550,8 @@ def build_parser() -> argparse.ArgumentParser:
             "--acemusic-base-url",
             dest="acemusic_base_url",
             default=_acemusic_default_base_url() if use_defaults else default_suppress,
-            help="ACE Music API base URL, or set $ACEMUSIC_BASE_URL. Default: https://api.acemusic.ai.",
+            help="ACE Music API base URL: a self-hosted ACE-Step API server (the hosted "
+            "api.acemusic.ai has retired this API).",
         )
         parser.add_argument(
             "--acemusic-api-key",
@@ -312,7 +563,7 @@ def build_parser() -> argparse.ArgumentParser:
             "--elevenlabs-base-url",
             dest="elevenlabs_base_url",
             default=_elevenlabs_default_base_url() if use_defaults else default_suppress,
-            help="ElevenLabs API base URL, or set $ELEVENLABS_BASE_URL. Default: https://api.elevenlabs.io.",
+            help="ElevenLabs API base URL. Default: https://api.elevenlabs.io.",
         )
         parser.add_argument(
             "--elevenlabs-api-key",
@@ -323,13 +574,13 @@ def build_parser() -> argparse.ArgumentParser:
         parser.add_argument(
             "--elevenlabs-model",
             dest="elevenlabs_model",
-            default=_env("ELEVENLABS_MUSIC_MODEL", "music_v1") if use_defaults else default_suppress,
+            default="music_v1" if use_defaults else default_suppress,
             help="ElevenLabs Music model id. Default: music_v1.",
         )
         parser.add_argument(
             "--elevenlabs-output-format",
             dest="elevenlabs_output_format",
-            default=_env("ELEVENLABS_MUSIC_OUTPUT_FORMAT") if use_defaults else default_suppress,
+            default=None if use_defaults else default_suppress,
             help="Optional ElevenLabs native output_format override, e.g. mp3_44100_128.",
         )
         parser.add_argument(
@@ -342,12 +593,12 @@ def build_parser() -> argparse.ArgumentParser:
             "--composition-mode",
             dest="composition_mode",
             choices=("auto", "prompt", "plan"),
-            default=_env("ABSTRACTMUSIC_COMPOSITION_MODE", "auto") if use_defaults else default_suppress,
+            default="auto" if use_defaults else default_suppress,
             help="Structured composition routing for capable remote backends. Default: auto.",
         )
         parser.add_argument(
             "--revision",
-            default=_env("ABSTRACTMUSIC_REVISION") if use_defaults else default_suppress,
+            default=None if use_defaults else default_suppress,
             help="Optional Hugging Face revision (commit/tag).",
         )
         parser.add_argument(
@@ -357,39 +608,62 @@ def build_parser() -> argparse.ArgumentParser:
             default=None if use_defaults else default_suppress,
             help="Allow downloading Hugging Face model files when missing. "
             "MiniMax-Music3 (~28.6 GB) downloads only with an explicit --download. "
-            "Default: enabled unless $HF_HUB_OFFLINE / $TRANSFORMERS_OFFLINE / $DIFFUSERS_OFFLINE "
-            "or $ABSTRACTMUSIC_LOCAL_FILES_ONLY is set. Use --no-download to require cache only.",
+            "Default: enabled for the other engines; --no-download requires the Hugging Face cache only.",
         )
         parser.add_argument(
             "--runtime",
             choices=("auto", "mlx", "torch"),
-            default=_env("ABSTRACTMUSIC_RUNTIME", "auto") if use_defaults else default_suppress,
+            default="auto" if use_defaults else default_suppress,
             help="MiniMax-Music3 runtime: auto (MLX on Apple silicon when installed, else torch), mlx, or torch "
-            "(or set $ABSTRACTMUSIC_RUNTIME). Default: auto.",
+            "Default: auto.",
         )
         parser.add_argument(
             "--device",
-            default=_env("ABSTRACTMUSIC_DEVICE", "auto") if use_defaults else default_suppress,
+            default="auto" if use_defaults else default_suppress,
             help="auto|cuda|cuda:N|mps|cpu (MiniMax-Music3: a torch device; MLX always uses the Apple GPU)",
         )
         parser.add_argument(
             "--dtype",
-            default=_env("ABSTRACTMUSIC_TORCH_DTYPE", "auto") if use_defaults else default_suppress,
+            default="auto" if use_defaults else default_suppress,
             help="auto|float16|bfloat16|float32 (MiniMax-Music3: auto|bfloat16|float32; float16 is refused).",
+        )
+        parser.add_argument(
+            "--torch-compile",
+            dest="torch_compile",
+            action="store_true",
+            default=False if use_defaults else default_suppress,
+            help="stable-audio, stable-audio-3: compile the model with torch.compile (replaces $ENABLE_TORCH_COMPILE). "
+            "Default: off.",
+        )
+        parser.add_argument(
+            "--lm-bits",
+            dest="lm_bits",
+            type=int,
+            choices=(8,),
+            default=None if use_defaults else default_suppress,
+            help="MiniMax-Music3 with the MLX runtime: load the language model with 8-bit weights. Default: off.",
         )
         parser.add_argument(
             "--memory-mode",
             dest="memory_mode",
             choices=("auto", "resident", "staged"),
-            default=_env("ABSTRACTMUSIC_MEMORY_MODE", "auto") if use_defaults else default_suppress,
+            default="auto" if use_defaults else default_suppress,
             help="MiniMax-Music3 memory mode: auto picks resident when the device has room and staged otherwise "
             "(the run line says which); resident keeps every component loaded (measured peak 22 to 29 GB); "
             "staged loads each stage's components only while it runs (same audio, about 17 GB peak). "
             "Default: auto.",
         )
         parser.add_argument(
+            "--allow-cpu-retry",
+            dest="allow_cpu_retry",
+            action="store_true",
+            default=False if use_defaults else default_suppress,
+            help="acestep, stable-audio, stable-audio-3, diffusers with --device auto: after a failure on Apple MPS, "
+            "retry once on the CPU (the run line and metadata say so). Off by default: a failure is an error.",
+        )
+        parser.add_argument(
             "--pipeline-class",
-            default=_env("ABSTRACTMUSIC_PIPELINE_CLASS") if use_defaults else default_suppress,
+            default=None if use_defaults else default_suppress,
             help="Optional diffusers pipeline class name (e.g. AudioLDMPipeline). Usually not needed.",
         )
         parser.add_argument(
@@ -402,9 +676,9 @@ def build_parser() -> argparse.ArgumentParser:
         parser.add_argument(
             "--duration",
             type=float,
-            # None = not given: `_duration` applies $ABSTRACTMUSIC_DURATION_S, then the engine default.
+            # None = not given: `_duration` applies the engine default.
             default=None if use_defaults else default_suppress,
-            help="Length of the generated audio in seconds. Default: $ABSTRACTMUSIC_DURATION_S when set, otherwise "
+            help="Length of the generated audio in seconds. Default: "
             "10 for every engine except MiniMax-Music3, whose default is 30 (the same as its Python and "
             "AbstractCore default). MiniMax-Music3: the result is exactly this long (max 360) unless "
             "--allow-early-end.",
@@ -444,70 +718,68 @@ def build_parser() -> argparse.ArgumentParser:
         parser.add_argument(
             "--format",
             choices=("wav", "mp3", "flac"),
-            default=_env("ABSTRACTMUSIC_FORMAT", "wav") if use_defaults else default_suppress,
-            help="Output audio format when supported by the selected backend. Default: wav.",
+            default=None if use_defaults else default_suppress,
+            help="Output audio format. Default: the model's own first format (WAV for the local engines, MP3 for "
+            "ElevenLabs); a format the model cannot write is an error.",
         )
-        bpm_env = _env("ABSTRACTMUSIC_BPM")
         parser.add_argument(
             "--bpm",
             # Checked by `_validate_music_args` for a one-line message (119.6 or 500 is refused there).
             type=str,
-            default=bpm_env if use_defaults and bpm_env is not None else default_suppress,
+            default=None if use_defaults else default_suppress,
             help="Optional target BPM (20 to 300) for engines that support music metadata "
             "(MiniMax-Music3: written into the caption as 'bpm is N.').",
         )
         parser.add_argument(
             "--keyscale",
-            default=_env("ABSTRACTMUSIC_KEYSCALE") if use_defaults else default_suppress,
+            default=None if use_defaults else default_suppress,
             help="Optional musical key/scale, e.g. C major or A minor "
             "(MiniMax-Music3: written into the caption as 'key is A, and scale is minor.').",
         )
         parser.add_argument(
             "--timesignature",
-            default=_env("ABSTRACTMUSIC_TIMESIGNATURE") if use_defaults else default_suppress,
+            default=None if use_defaults else default_suppress,
             help="Optional time signature metadata: beats per bar or N/M, e.g. 4, 3 or 6/8.",
         )
         parser.add_argument(
             "--vocal-language",
-            default=_env("ABSTRACTMUSIC_VOCAL_LANGUAGE", _env("ABSTRACTMUSIC_ACESTEP_VOCAL_LANGUAGE"))
-            if use_defaults
-            else default_suppress,
+            default=None if use_defaults else default_suppress,
             help="Optional vocal language, e.g. en. ACE-Step: its vocal_language input; MiniMax-Music3: written into "
             "the caption as 'The lyrics are sung in English.' (sung lyrics only). Default leaves language as unknown.",
         )
         parser.add_argument(
             "--enhance-prompt",
             action=argparse.BooleanOptionalAction,
-            default=_env_flag("ABSTRACTMUSIC_ENHANCE_PROMPT", False) if use_defaults else default_suppress,
+            default=False if use_defaults else default_suppress,
             help="Locally expand short prompts into richer music captions before generation.",
         )
         parser.add_argument(
             "--structure-prompt",
             action=argparse.BooleanOptionalAction,
-            default=_env_flag("ABSTRACTMUSIC_STRUCTURE_PROMPT", True) if use_defaults else default_suppress,
+            default=True if use_defaults else default_suppress,
             help="Automatically add a compact section plan for long generations (>=45s). Default: on.",
         )
         parser.add_argument(
             "--text-planner",
-            default=_env("ABSTRACTMUSIC_TEXT_PLANNER", "deterministic") if use_defaults else default_suppress,
+            default="deterministic" if use_defaults else default_suppress,
             help="Text planning provider mode: deterministic|auto|required|off. Default: deterministic.",
         )
         parser.add_argument(
             "--auto-lyrics",
             action=argparse.BooleanOptionalAction,
-            default=_env_flag("ABSTRACTMUSIC_AUTO_LYRICS", False) if use_defaults else default_suppress,
+            default=False if use_defaults else default_suppress,
             help="Generate simple structured lyrics locally from the prompt.",
         )
         parser.add_argument(
             "--instrumental",
             action=argparse.BooleanOptionalAction,
-            default=_env_flag("ABSTRACTMUSIC_INSTRUMENTAL", False) if use_defaults else default_suppress,
+            default=False if use_defaults else default_suppress,
             help="Ask for an instrumental piece (no sung lyrics); each backend sends its own instrumental request.",
         )
         parser.add_argument(
             "--print-plan",
             action=argparse.BooleanOptionalAction,
-            default=_env_flag("ABSTRACTMUSIC_PRINT_PLAN", False) if use_defaults else default_suppress,
+            default=False if use_defaults else default_suppress,
             help="Print the effective caption, lyrics, and music metadata before generation.",
         )
         parser.add_argument(
@@ -519,7 +791,7 @@ def build_parser() -> argparse.ArgumentParser:
         parser.add_argument(
             "--shift",
             type=float,
-            default=float(_env("ABSTRACTMUSIC_ACESTEP_SHIFT", "3.0") or "3.0") if use_defaults else default_suppress,
+            default=3.0 if use_defaults else default_suppress,
             help="ACE-Step timestep shift. Default: 3.0 for turbo checkpoints.",
         )
         parser.add_argument(
@@ -574,7 +846,16 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Read the lyrics from a UTF-8 text file (one sung line per line); replaces --lyrics.",
     )
-    t2m.add_argument("--out", default="out.wav", help="Output audio path. Default: out.wav")
+    t2m.add_argument(
+        "--task",
+        choices=("text_to_music", "text_to_audio"),
+        default=None,
+        help="text_to_music (default) or text_to_audio (a sound effect). A model that does only one of them "
+        "gets that one when --task is not given (said on stderr); a task the model does not do is an error.",
+    )
+    t2m.add_argument(
+        "--out", default=None, help="Output audio path. Default: out.<format> (out.wav for the local engines)"
+    )
     t2m.add_argument(
         "--metadata-out",
         dest="metadata_out",
@@ -583,6 +864,65 @@ def build_parser() -> argparse.ArgumentParser:
         "warnings and, for MiniMax-Music3, the end-of-song signal): a path, or 'auto' for the --out path with a "
         ".json suffix.",
     )
+
+    models = sub.add_parser(
+        "models",
+        help="List the registry's models with their capabilities (filters: --needs, --language, --min-duration ...)",
+        description="List every registry model with its typed capabilities. A value that is not established "
+        "(shown as ?) never meets a filter.",
+    )
+    from .capabilities import capability_names
+
+    models.add_argument(
+        "--needs",
+        action="append",
+        default=[],
+        metavar="CAPABILITY[=VALUE]",
+        help="Keep models that take this (repeatable), optionally with a value the model must accept "
+        "(tempo=140, key='A minor', vocal_language=fr): " + ", ".join(capability_names()) + ".",
+    )
+    models.add_argument("--language", default=None, help="Keep models established to sing this language (fr, French).")
+    models.add_argument(
+        "--min-duration", dest="min_duration", type=float, default=None, help="Keep models that make at least this many seconds."
+    )
+    models.add_argument(
+        "--duration", dest="models_duration", type=float, default=None,
+        help="Keep models that accept a request of exactly this many seconds (within their minimum and maximum).",
+    )
+    models.add_argument(
+        "--fits-memory", dest="fits_memory", type=float, default=None, metavar="GB",
+        help="Keep models with a measured memory mode needing at most this many GB (remote models need none).",
+    )
+    models.add_argument("--exact-duration", dest="exact_duration", action="store_true", help="Keep models whose result has the requested length.")
+    models.add_argument("--task", default=None, help="Keep models with this task (text_to_music, text_to_audio ...).")
+    models.add_argument("--format", dest="models_format", default=None, help="Keep models that write this format.")
+    models.add_argument("--where", choices=["local", "remote"], default=None, help="Keep local or remote models.")
+    models.add_argument("--device", dest="models_device", default=None, help="Keep models whose runtime runs on this device (cuda, mps, cpu, apple-gpu).")
+    models.add_argument(
+        "--commercial",
+        choices=("allowed", "conditional", "not-allowed"),
+        default=None,
+        help="Keep models whose licence allows commercial use for anyone (allowed), under conditions such as a revenue "
+        "threshold (conditional), or not at all (not-allowed).",
+    )
+    models.add_argument("--engine", dest="models_engine", default=None, help="Keep one backend (acestep, minimax-music3 ...).")
+    shown = models.add_mutually_exclusive_group()
+    shown.add_argument(
+        "--all", dest="models_all", action="store_true",
+        help="Search the whole catalogue, including planned, research, incompatible and retired entries.",
+    )
+    shown.add_argument(
+        "--runnable", action="store_true",
+        help="Only models this package can run: the default (kept so scripts that pass it keep working).",
+    )
+    models.add_argument(
+        "--usable",
+        action="store_true",
+        help="Keep models usable on this machine now: runtime installed and weights cached (local), an API key set "
+        "(remote; not probed). No network request.",
+    )
+    models.add_argument("--json", dest="models_json", action="store_true", help="Print the typed capability blocks as JSON.")
+    models.add_argument("--markdown", dest="models_markdown", action="store_true", help="Print the matrix as a Markdown table.")
 
     repl = sub.add_parser("repl", help="Interactive modular prompt→audio loop", aliases=["cli"])
     _add_common_args(repl, use_defaults=False)
@@ -623,13 +963,14 @@ def _make_manager_from_args(args: argparse.Namespace):
     # Import lazily to avoid pulling torch/diffusers during `abstractmusic --help`.
     from .music_manager import MusicManager
 
-    backend_kind = str(getattr(args, "backend", DEFAULT_BACKEND) or DEFAULT_BACKEND).strip().lower()
+    backend_kind = _engine_name(args).strip().lower()
     model_id = str(getattr(args, "model_id", "") or "").strip()
-    if backend_kind not in {"acemusic", "elevenlabs"} and model_id:
+    if model_id:
         try:
-            model_id = require_hf_repo_id(model_id, field_name="--model-id / ABSTRACTMUSIC_MODEL_ID")
+            model_id = require_hf_repo_id(model_id, field_name="--model-id")
         except ValueError as e:
             raise MusicRequestError(str(e)) from e
+    _check_model_for_engine(backend_kind, model_id or None, _value_source(args, "model_id") or "--model-id")
 
     if backend_kind == "acemusic":
         from .backends.acemusic import AceMusicBackend, AceMusicBackendConfig
@@ -648,6 +989,7 @@ def _make_manager_from_args(args: argparse.Namespace):
             base_url=str(getattr(args, "elevenlabs_base_url", None) or _elevenlabs_default_base_url()),
             api_key=getattr(args, "elevenlabs_api_key", None) or _elevenlabs_default_api_key(),
             model=str(getattr(args, "elevenlabs_model", None) or "music_v1"),
+            # (a --model-id was checked above: it can only name elevenlabs/music_v1)
             output_format=str(getattr(args, "elevenlabs_output_format", "") or "").strip() or None,
             composition_mode=str(getattr(args, "composition_mode", "auto") or "auto"),
         )
@@ -663,6 +1005,7 @@ def _make_manager_from_args(args: argparse.Namespace):
             raise MusicRequestError("No default model is configured for engine=acestep; pass --model-id explicitly.")
         allow_download = _downloads_allowed(args)
         cfg = AceStepBackendConfig(
+            auto_retry_cpu_on_mps_error=bool(getattr(args, "allow_cpu_retry", False)),
             model_id=model_id,
             device=str(getattr(args, "device", "auto") or "auto"),
             torch_dtype=str(getattr(args, "dtype", "auto") or "auto"),
@@ -680,8 +1023,9 @@ def _make_manager_from_args(args: argparse.Namespace):
         from .backends.diffusers_audio import DiffusersAudioBackend, DiffusersAudioBackendConfig
 
         if not model_id:
-            raise MusicRequestError("Missing --model-id (or $ABSTRACTMUSIC_MODEL_ID) for backend=diffusers.")
+            raise MusicRequestError("Missing --model-id for backend=diffusers.")
         cfg = DiffusersAudioBackendConfig(
+            auto_retry_cpu_on_mps_error=bool(getattr(args, "allow_cpu_retry", False)),
             model_id=model_id,
             device=str(getattr(args, "device", "auto") or "auto"),
             torch_dtype=str(getattr(args, "dtype", "auto") or "auto"),
@@ -718,6 +1062,8 @@ def _make_manager_from_args(args: argparse.Namespace):
         if not model_id:
             raise MusicRequestError("No default model is configured for engine=stable-audio; pass --model-id explicitly.")
         cfg = StableAudioBackendConfig(
+            torch_compile=bool(getattr(args, "torch_compile", False)),
+            auto_retry_cpu_on_mps_error=bool(getattr(args, "allow_cpu_retry", False)),
             model_id=model_id,
             device=str(getattr(args, "device", "auto") or "auto"),
             duration_s=_duration(args),
@@ -735,6 +1081,8 @@ def _make_manager_from_args(args: argparse.Namespace):
         if not model_id:
             raise MusicRequestError("No default model is configured for engine=stable-audio-3; pass --model-id explicitly.")
         cfg = StableAudio3BackendConfig(
+            torch_compile=bool(getattr(args, "torch_compile", False)),
+            auto_retry_cpu_on_mps_error=bool(getattr(args, "allow_cpu_retry", False)),
             model_id=model_id,
             device=str(getattr(args, "device", "auto") or "auto"),
             torch_dtype=str(getattr(args, "dtype", "auto") or "auto"),
@@ -759,6 +1107,8 @@ def _make_manager_from_args(args: argparse.Namespace):
             overrides["num_inference_steps"] = int(getattr(args, "steps"))
         if getattr(args, "guidance_scale", None) is not None:
             overrides["guidance_scale"] = float(getattr(args, "guidance_scale"))
+        if getattr(args, "lm_bits", None) is not None:
+            overrides["lm_bits"] = int(getattr(args, "lm_bits"))
         try:
             cfg = MiniMaxMusic3BackendConfig(
                 model_id=model_id,
@@ -823,6 +1173,8 @@ def _format_run_summary(metadata: Any, data: bytes, *, wall_s: float) -> str:
     if meta.get("runtime"):
         parts.append(f"runtime={meta['runtime']}")
     parts.append(f"device={meta.get('device') or 'unreported'}")
+    if meta.get("device_fallback_from"):
+        parts.append(f"device_fallback_from={meta['device_fallback_from']} (--allow-cpu-retry)")
     dtype = meta.get("dtype")
     if dtype is None and isinstance(meta.get("model_half"), bool):
         dtype = "float16" if meta["model_half"] else "float32"
@@ -981,9 +1333,7 @@ def _duration_line(args: argparse.Namespace) -> Optional[str]:
 
     if str(getattr(args, "backend", "") or "").strip().lower() != "minimax-music3":
         return None
-    source = "--duration" if getattr(args, "duration", None) is not None else (
-        "$ABSTRACTMUSIC_DURATION_S" if _env("ABSTRACTMUSIC_DURATION_S") is not None else "default; --duration to change"
-    )
+    source = "--duration" if getattr(args, "duration", None) is not None else "default; --duration to change"
     early = "; the model may end it earlier (--allow-early-end)" if getattr(args, "allow_early_end", False) else ""
     return f"Generating {_duration(args):g} s with minimax-music3 ({source}){early}."
 
@@ -1002,7 +1352,7 @@ def _generate_asset(mm: Any, prompt: str, **kwargs: Any) -> tuple[bytes, dict[st
 def _backend_extra_kwargs(args: argparse.Namespace) -> dict[str, Any]:
     """Request keys only some backends understand, sent only to them."""
 
-    backend_kind = str(getattr(args, "backend", DEFAULT_BACKEND) or DEFAULT_BACKEND).strip().lower()
+    backend_kind = _engine_name(args).strip().lower()
     extra: dict[str, Any] = {}
     if backend_kind == "minimax-music3":
         if getattr(args, "allow_early_end", False):
@@ -1040,7 +1390,7 @@ def _resolve_generation_text(
 ) -> tuple[str, Optional[str], dict[str, Any], Optional[Any]]:
     """Resolve local prompt expansion, lyrics, and music metadata for one request."""
 
-    backend_kind = str(getattr(args, "backend", DEFAULT_BACKEND) or DEFAULT_BACKEND).strip().lower()
+    backend_kind = _engine_name(args).strip().lower()
     duration = _duration(args)
     positive_styles = _split_style_values(getattr(args, "positive_styles", None))
     negative_styles = _split_style_values(getattr(args, "negative_styles", None))
@@ -1075,6 +1425,8 @@ def _resolve_generation_text(
 
     if bool(getattr(args, "print_plan", False)):
         print("Effective music plan:", file=sys.stderr)
+        engine_source = _value_source(args, "backend") or ("--model-id" if getattr(args, "_engine_note", None) else "")
+        print(f"  engine: {_engine_name(args)}" + (f" (from {engine_source})" if engine_source else ""), file=sys.stderr)
         print(f"  prompt: {plan.prompt}", file=sys.stderr)
         print(f"  lyrics: {plan.lyrics or 'none'}", file=sys.stderr)
         print(f"  bpm: {plan.bpm if plan.bpm is not None else 'auto'}", file=sys.stderr)
@@ -1100,6 +1452,35 @@ def _resolve_generation_text(
     return compiled.prompt, compiled.lyrics, dict(compiled.metadata), compiled.composition_plan
 
 
+def _model_block(mm: Any) -> Any:
+    getter = getattr(getattr(mm, "backend", None), "get_capabilities", None)
+    caps = getter() if callable(getter) else None
+    return getattr(caps, "model_capabilities", None) if caps is not None else None
+
+
+def _planned_plan_for(mm: Any, planned: Any) -> Any:
+    """The planner's composition plan goes only to a model that takes one; its sections and
+    styles are already in the compiled prompt and lyrics, so nothing is dropped."""
+
+    block = _model_block(mm)
+    if block is not None and not block.inputs.composition_plan.supported:
+        return None
+    return planned
+
+
+def _task_for(args: argparse.Namespace, mm: Any) -> Optional[str]:
+    """--task, else None: MusicManager uses the model's own task and records it
+    (task_source); a model that does not make music says so here on stderr."""
+
+    task = getattr(args, "task", None)
+    if task:
+        return str(task)
+    block = _model_block(mm)
+    if block is not None and "text_to_music" not in block.tasks and len(block.tasks) == 1:
+        print(f"task: {block.tasks[0]} (the model's only task; --task to name it)", file=sys.stderr, flush=True)
+    return None
+
+
 def _check_writable(path: Path, flag: str) -> None:
     """Fail before generating, not after, when an output cannot be written."""
 
@@ -1114,44 +1495,117 @@ def _check_writable(path: Path, flag: str) -> None:
         raise MusicRequestError(f"{flag} {path}: not writable.")
 
 
+def _output_format(args: argparse.Namespace, mm: Any) -> str:
+    """--format, else the model's own first format (what MusicManager picks)."""
+
+    from .music_manager import _backend_capabilities, default_output_format
+
+    named = str(getattr(args, "format", None) or "").strip().lower()
+    if named:
+        return named
+    caps = _backend_capabilities(mm.backend)
+    fmt = default_output_format(caps, getattr(caps, "model_capabilities", None) if caps is not None else None)
+    if not fmt:
+        raise MusicRequestError("The selected engine does not say which format it writes: pass --format.")
+    return fmt
+
+
 def _cmd_t2m(args: argparse.Namespace) -> int:
+    mm = _make_manager_from_args(args)
+    if not getattr(args, "out", None):
+        args.out = f"out.{_output_format(args, mm)}"
     out_path = Path(str(args.out)).expanduser()
     _check_writable(out_path, "--out")
     metadata_path = _metadata_path(args, out_path)
     if metadata_path is not None:
         _check_writable(metadata_path, "--metadata-out")
-    mm = _make_manager_from_args(args)
     with _request_notes(sys.stderr):
         return _cmd_t2m_with_notes(args, mm)
 
 
-def _cmd_t2m_with_notes(args: argparse.Namespace, mm: Any) -> int:
-    prompt, lyrics, plan_meta, planned_composition_plan = _resolve_generation_text(
-        args, str(args.prompt), _lyrics_from_args(args)
-    )
-    composition_plan = _load_composition_plan(getattr(args, "composition_plan", None)) or planned_composition_plan
+def _planning_preflight(args: argparse.Namespace, mm: Any, lyrics: Optional[str]) -> None:
+    """S2/B5: the CLI plans the text itself, so what that planning would fold away unsung
+    (lyrics) or drop (negative styles) is decided first, by the shared `decide_request`;
+    the manager decides the rest on the compiled request."""
 
+    from .capabilities import decide_request
+
+    block = _model_block(mm)
+    if block is None:
+        return
+    features = {
+        "prompt": str(getattr(args, "prompt", "") or "x"),
+        "lyrics": lyrics,
+        "auto_lyrics": bool(getattr(args, "auto_lyrics", False)),
+        "negative_styles": list(_split_style_values(getattr(args, "negative_styles", None))) or None,
+    }
+    if getattr(args, "task", None):
+        features["task"] = args.task
+    model_id = getattr(getattr(mm.backend, "get_capabilities", lambda: None)(), "model_id", None)
+    decision = decide_request(block, features, planned=True, model_id=model_id)
+    if decision.refused:
+        raise MusicRequestError(decision.refusals[0])
+
+
+def _request_fields(args: argparse.Namespace, mm: Any, plan_meta: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """B1: (request fields, metadata). The user's --bpm/--keyscale/--timesignature/
+    --vocal-language are sent as theirs; a value the planner chose is sent only to a model
+    that takes it, and otherwise recorded under planner_values_not_sent."""
+
+    from .music_manager import route_planned_values
+
+    explicit = {key: getattr(args, key, None) for key in ("vocal_language", "bpm", "keyscale", "timesignature")}
+    send, not_sent = route_planned_values(_model_block(mm), explicit, plan_meta)
+    metadata = {k: v for k, v in plan_meta.items() if k not in not_sent}
+    if not_sent:
+        metadata["planner_values_not_sent"] = dict(not_sent)
+    fields = {k: v for k, v in send.items() if v is not None}
+    if bool(getattr(args, "instrumental", False)):
+        fields["instrumental"] = True  # B3: the manager decides from the model's capabilities
+    return fields, metadata
+
+
+def _drop_unset(kwargs: dict[str, Any]) -> dict[str, Any]:
+    """(c) Keys the user did not set are not sent at all."""
+
+    return {k: v for k, v in kwargs.items() if v is not None}
+
+
+def _cmd_t2m_with_notes(args: argparse.Namespace, mm: Any) -> int:
+    user_lyrics = _lyrics_from_args(args)
+    _planning_preflight(args, mm, user_lyrics)
+    prompt, lyrics, plan_meta, planned_composition_plan = _resolve_generation_text(args, str(args.prompt), user_lyrics)
+    fields, request_metadata = _request_fields(args, mm, plan_meta)
+    composition_plan = _load_composition_plan(getattr(args, "composition_plan", None)) or _planned_plan_for(
+        mm, planned_composition_plan
+    )
+
+    note = getattr(args, "_engine_note", None)
+    if note:
+        print(note, file=sys.stderr, flush=True)
+    task = _task_for(args, mm)
     line = _duration_line(args)
     if line:
         print(line, file=sys.stderr, flush=True)
     wav, run_metadata, wall_s = _generate_asset(
         mm,
         prompt,
-        duration_s=_duration(args),
-        format=str(getattr(args, "format", "wav") or "wav"),
-        num_inference_steps=int(args.steps) if args.steps is not None else None,
-        guidance_scale=args.guidance_scale,
-        seed=args.seed,
-        negative_prompt=args.negative,
-        lyrics=lyrics,
-        vocal_language=plan_meta["vocal_language"],
-        composition_plan=composition_plan,
-        composition_mode=getattr(args, "composition_mode", "auto"),
-        bpm=plan_meta["bpm"],
-        keyscale=plan_meta["keyscale"],
-        timesignature=plan_meta["timesignature"],
-        metadata=plan_meta,
-        **_backend_extra_kwargs(args),
+        **_drop_unset(
+            dict(
+                task=task,
+                duration_s=_duration(args),
+                format=getattr(args, "format", None) or None,
+                num_inference_steps=int(args.steps) if args.steps is not None else None,
+                guidance_scale=args.guidance_scale,
+                seed=args.seed,
+                negative_prompt=args.negative,
+                lyrics=lyrics,
+                composition_plan=composition_plan,
+                metadata=request_metadata,
+                **fields,
+                **_backend_extra_kwargs(args),
+            )
+        ),
     )
     out_path = Path(str(args.out)).expanduser()
     _write_bytes(out_path, wav)
@@ -1178,7 +1632,9 @@ class MusicREPL(cmd.Cmd):
     def __init__(self, args: argparse.Namespace) -> None:
         super().__init__()
         self.args = _copy_namespace(args)
-        self.args.backend = _normalize_backend(str(getattr(self.args, "backend", DEFAULT_BACKEND) or DEFAULT_BACKEND))
+        if not _engine_name(self.args):
+            raise MusicRequestError(_no_engine_message())  # no implicit engine (main resolves one first)
+        self.args.backend = _normalize_backend(_engine_name(self.args))
         self.out_dir = Path(str(getattr(self.args, "out_dir", ".") or ".")).expanduser()
         self.prefix = str(getattr(self.args, "prefix", "music") or "music").strip() or "music"
         self.open_outputs = bool(getattr(self.args, "open", False))
@@ -1221,7 +1677,7 @@ class MusicREPL(cmd.Cmd):
         return None
 
     def _effective_engine(self) -> str:
-        return str(getattr(self.args, "backend", DEFAULT_BACKEND) or DEFAULT_BACKEND).strip().lower()
+        return _engine_name(self.args).strip().lower()
 
     def _default_model_for_engine(self, engine: str) -> str | None:
         return _default_model_id_for_backend(str(engine))
@@ -1304,7 +1760,7 @@ class MusicREPL(cmd.Cmd):
     def _next_output_path(self) -> Path:
         self._render_count += 1
         stamp = _timestamp_id()
-        fmt = str(getattr(self.args, "format", "wav") or "wav").strip().lower() or "wav"
+        fmt = _output_format(self.args, self._get_manager())
         return self.out_dir / f"{self.prefix}-{stamp}-{self._render_count:03d}.{fmt}"
 
     @staticmethod
@@ -1380,12 +1836,15 @@ class MusicREPL(cmd.Cmd):
             self._generate_with_notes(mm, prompt, backend_kind, effective_model)
 
     def _generate_with_notes(self, mm: Any, prompt: str, backend_kind: str, effective_model: Optional[str]) -> None:
+        user_lyrics = decode_lyrics_text(getattr(self.args, "lyrics", None))
+        _planning_preflight(self.args, mm, user_lyrics)
         request_prompt, request_lyrics, plan_meta, planned_composition_plan = _resolve_generation_text(
-            self.args,
-            prompt,
-            decode_lyrics_text(getattr(self.args, "lyrics", None)),
+            self.args, prompt, user_lyrics
         )
-        composition_plan = _load_composition_plan(getattr(self.args, "composition_plan", None)) or planned_composition_plan
+        fields, request_metadata = _request_fields(self.args, mm, plan_meta)
+        composition_plan = _load_composition_plan(getattr(self.args, "composition_plan", None)) or _planned_plan_for(
+            mm, planned_composition_plan
+        )
         duration = _duration(self.args)
         model_suffix = ""
         if getattr(self.args, "model_id", None) is None and self._default_model_for_engine(backend_kind):
@@ -1395,21 +1854,22 @@ class MusicREPL(cmd.Cmd):
         wav, run_metadata, wall_s = _generate_asset(
             mm,
             request_prompt,
-            duration_s=duration,
-            format=str(getattr(self.args, "format", "wav") or "wav"),
-            num_inference_steps=int(getattr(self.args, "steps")) if getattr(self.args, "steps", None) is not None else None,
-            guidance_scale=getattr(self.args, "guidance_scale", None),
-            seed=getattr(self.args, "seed", None),
-            negative_prompt=getattr(self.args, "negative", None),
-            lyrics=request_lyrics,
-            vocal_language=plan_meta["vocal_language"],
-            composition_plan=composition_plan,
-            composition_mode=getattr(self.args, "composition_mode", "auto"),
-            bpm=plan_meta["bpm"],
-            keyscale=plan_meta["keyscale"],
-            timesignature=plan_meta["timesignature"],
-            metadata=plan_meta,
-            **_backend_extra_kwargs(self.args),
+            **_drop_unset(
+                dict(
+                    task=_task_for(self.args, mm),
+                    duration_s=duration,
+                    format=getattr(self.args, "format", None) or None,
+                    num_inference_steps=int(getattr(self.args, "steps")) if getattr(self.args, "steps", None) is not None else None,
+                    guidance_scale=getattr(self.args, "guidance_scale", None),
+                    seed=getattr(self.args, "seed", None),
+                    negative_prompt=getattr(self.args, "negative", None),
+                    lyrics=request_lyrics,
+                    composition_plan=composition_plan,
+                    metadata=request_metadata,
+                    **fields,
+                    **_backend_extra_kwargs(self.args),
+                )
+            ),
         )
         out_path = self._next_output_path()
         _write_bytes(out_path, wav)
@@ -1670,13 +2130,30 @@ class MusicREPL(cmd.Cmd):
             return out
         return sorted(set(out))
 
+    def _engine_formats(self) -> list[str]:
+        """The formats the selected engine's model writes (from its capabilities)."""
+
+        from .model_capabilities import default_registry
+
+        engine = self._effective_engine()
+        model_id = self._effective_model_id()
+        spec = self._spec_for_model_id(str(model_id)) if model_id else None
+        if spec is not None and spec.capabilities is not None:
+            formats = spec.capabilities.output.formats
+        elif engine == "diffusers":
+            formats = default_registry().generic_capabilities("diffusers").output.formats
+        else:
+            formats = ()
+        return [str(f).lower() for f in formats]
+
     def do_format(self, arg: str) -> None:
         value = str(arg or "").strip().lower()
         if not value:
-            print(str(getattr(self.args, "format", "wav") or "wav"))
+            print(str(getattr(self.args, "format", None) or "model default"))
             return
-        if value not in {"wav", "mp3", "flac"}:
-            print("Usage: /format [wav|mp3|flac]")
+        choices = self._engine_formats()
+        if value not in choices:
+            print(f"Usage: /format [{'|'.join(choices)}] (the formats engine {self._effective_engine()} writes)")
             return
         setattr(self.args, "format", value)
         print(f"format: {value}")
@@ -1978,7 +2455,7 @@ class MusicREPL(cmd.Cmd):
             ("engine", getattr(self.args, "backend", None)),
             ("model", getattr(self.args, "model_id", None) or "default"),
             ("prompt", self.current_prompt or "none"),
-            ("format", getattr(self.args, "format", "wav")),
+            ("format", getattr(self.args, "format", None) or "model default"),
             ("device", getattr(self.args, "device", "auto")),
             ("dtype", getattr(self.args, "dtype", "auto")),
             ("runtime", getattr(self.args, "runtime", "auto")),
@@ -2087,12 +2564,77 @@ def _safe_stdio() -> None:
             pass
 
 
+def _cmd_models(args: argparse.Namespace) -> int:
+    """`abstractmusic models`: the registry's models and their typed capabilities."""
+
+    from .capabilities import CapabilityQuery
+    from .model_capabilities import MusicModelCapabilitiesRegistry
+
+    registry = MusicModelCapabilitiesRegistry()
+    query = CapabilityQuery(
+        needs=tuple(args.needs or ()),
+        language=args.language,
+        min_duration_s=args.min_duration,
+        duration_s=args.models_duration,
+        task=args.task,
+        format=args.models_format,
+        location=args.where,
+        device=args.models_device,
+        commercial=args.commercial.replace("-", "_") if args.commercial else None,
+        exact_duration=bool(args.exact_duration),
+        fits_memory_gb=args.fits_memory,
+    )
+    specs = registry.find_models(query, backend=args.models_engine, include_unrunnable=bool(args.models_all))
+    shown = "the whole catalogue (--all)" if args.models_all else "models this package can run (--all for the whole catalogue)"
+    print(f"showing: {shown}", file=sys.stderr)
+    if args.usable:
+        specs = tuple(spec for spec in specs if _model_usable(spec))
+    if args.models_json:
+        payload = [
+            {
+                "model_id": spec.id,
+                "provider": spec.provider,
+                "backend_kinds": list(spec.backend_kinds),
+                "status": spec.status,
+                "capabilities": spec.capabilities.to_dict() if spec.capabilities is not None else None,
+            }
+            for spec in specs
+        ]
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+        return 0
+    if not specs:
+        print("No registry model meets every requirement (a value that is not established never does).", file=sys.stderr)
+        return 1
+    print(registry.capability_matrix(fmt="markdown" if args.models_markdown else "text", models=specs), end="")
+    return 0
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     _safe_stdio()
     parser = build_parser()
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
     args = parser.parse_args(argv)
+    args._explicit = _explicit_dests(parser, raw_argv)
+    args._option_names = {}
+    for option, dest in _option_dests(parser).items():
+        if option.startswith("--") and not option.startswith("--no-"):
+            args._option_names.setdefault(dest, option)
 
+    from ._retired_env import ignored_environment_note
+
+    note = ignored_environment_note("cli")
+    if note:
+        # A stray variable never changes the run and never breaks it: it is named, once.
+        print(f"NOTE: {note}", file=sys.stderr, flush=True)
+    if args.cmd == "models":
+        try:
+            return _cmd_models(args)
+        except ValueError as exc:
+            print(f"ERROR: {_one_line(exc)} (see: abstractmusic models --help)", file=sys.stderr)
+            return 2
     try:
+        _resolve_engine(args)
+        _check_engine_flags(args)
         _validate_music_args(args)
         if args.cmd == "t2m":
             return _cmd_t2m(args)
@@ -2144,6 +2686,10 @@ def _one_line(exc: BaseException) -> str:
     return " ".join(str(exc).split())
 
 
+#: The CLI has only the deterministic planner: `auto` chooses it, `off` skips planning.
+CLI_TEXT_PLANNER_MODES = ("deterministic", "auto", "off")
+
+
 def _validate_music_args(args: argparse.Namespace) -> None:
     """Refuse out-of-range music metadata before anything loads, with the accepted range."""
 
@@ -2166,6 +2712,15 @@ def _validate_music_args(args: argparse.Namespace) -> None:
     duration = _duration(args)
     if not float(duration) > 0:
         raise ValueError(f"--duration must be a positive number of seconds, got {duration:g}.")
+    steps = getattr(args, "steps", None)
+    if steps is not None and int(steps) < 1:
+        raise MusicRequestError(f"--steps must be at least 1, got {steps}.")
+    planner = str(getattr(args, "text_planner", "deterministic") or "deterministic").strip().lower()
+    if planner not in CLI_TEXT_PLANNER_MODES:
+        raise MusicRequestError(
+            f"--text-planner must be one of {', '.join(CLI_TEXT_PLANNER_MODES)}, got {planner!r}"
+            + (" (the CLI has no LLM planner: use the Python API or AbstractCore for one)." if planner == "required" else ".")
+        )
     if str(getattr(args, "backend", "") or "").strip().lower() == "minimax-music3":
         # The caption takes these as text: refuse forms it cannot state, before anything loads.
         from .prompt_planner import minimax_music3_language_name, minimax_time_signature, parse_keyscale

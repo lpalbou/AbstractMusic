@@ -14,10 +14,13 @@ from __future__ import annotations
 
 from .models.factory import create_model_from_config, create_model_from_config_path
 from .models.pretrained import get_pretrained_model
+from .models.utils import set_torch_compile, torch_compile_enabled
 
 __all__ = [
     "create_model_from_config",
     "create_model_from_config_path",
     "get_pretrained_model",
+    "set_torch_compile",
+    "torch_compile_enabled",
 ]
 

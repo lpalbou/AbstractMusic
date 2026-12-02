@@ -16,7 +16,7 @@ supported provider paths; accepted reference WAVs remain comparison artifacts on
 
 ## Status counts
 
-- Planned: 2
+- Planned: 3
 - Proposed: 9
 - Completed: 14
 - Deprecated: 5
@@ -31,13 +31,15 @@ supported provider paths; accepted reference WAVs remain comparison artifacts on
 
 ## Next recommended work
 
-1. Complete `planned/055_heartmula_optional_provider.md`.
-2. Complete `planned/060_yue_optional_provider.md`.
+1. Complete `planned/0096_minimax_music3_lower_peak_memory_cpu_and_small_machines.md`.
+2. Complete `planned/055_heartmula_optional_provider.md`.
+3. Complete `planned/060_yue_optional_provider.md`.
 
 ## Planned work
 
 | Priority | Item | Outcome |
 | --- | --- | --- |
+| P1 | `planned/0096_minimax_music3_lower_peak_memory_cpu_and_small_machines.md` | Measure the lower-memory MiniMax-Music3 configurations and lower the CPU path's 51 GB peak (16-bit language model on CPU, staged on CPU, staged with the 8-bit language model, quantization in the torch runtime if still needed). |
 | P2 | `planned/055_heartmula_optional_provider.md` | Evaluate and implement HeartMuLa as an optional lyrics/tags music provider if dependency and runtime boundaries are acceptable. |
 | P2 | `planned/060_yue_optional_provider.md` | Evaluate YuE as an optional multi-stage lyrics-to-music provider without claiming partial token generation is audio. |
 

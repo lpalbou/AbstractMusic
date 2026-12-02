@@ -13,15 +13,31 @@ import os
 import urllib.error
 import urllib.request
 import wave
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Dict, Optional, Sequence, Tuple
 
 from ..availability import RemoteEndpoint
 from ..errors import AbstractMusicError, CapabilityNotSupportedError
+from .base_backend import registry_block as _registry_block
+from . import _request_checks as _checks
 from ..types import AudioGenerationRequest, GeneratedAsset, MusicBackendCapabilities, ProviderModelInfo
 
 
 _DEFAULT_BASE_URL = "https://api.acemusic.ai"
+_BACKEND_NAME = "ACE Music (abstractmusic:acemusic)"
+_FORMATS = ("wav", "mp3", "flac")
+#: Request `extra` keys this backend sends (anything else set by the caller is refused).
+_ACCEPTED_EXTRA = frozenset({
+    "bpm", "keyscale", "timesignature", "instrumental", "sample_mode", "thinking", "use_format",
+    "use_cot_caption", "use_cot_language", "task_type", "batch_size", "temperature", "top_p",
+})
+#: Keys the CLI forwards to every engine with a value meaning "no choice".
+_NEUTRAL_EXTRA = {"composition_mode": ("auto",)}
+_FORMAT_OF_MIME = {
+    "audio/wav": "wav", "audio/x-wav": "wav", "audio/wave": "wav", "audio/vnd.wave": "wav",
+    "audio/mpeg": "mp3", "audio/mp3": "mp3", "audio/flac": "flac", "audio/x-flac": "flac",
+    "audio/ogg": "ogg", "audio/opus": "ogg",
+}
 
 
 def _env(*names: str) -> Optional[str]:
@@ -35,6 +51,31 @@ def _env(*names: str) -> Optional[str]:
 
 def _join_url(base_url: str, path: str) -> str:
     return f"{str(base_url).rstrip('/')}/{str(path).lstrip('/')}"
+
+
+class AceMusicEndpointRetiredError(AbstractMusicError):
+    """The server at the configured base URL has retired the ACE-Step chat-completions API."""
+
+
+def _retired_error(url: str) -> AceMusicEndpointRetiredError:
+    base = url.split("/v1/", 1)[0] if "/v1/" in url else url
+    return AceMusicEndpointRetiredError(
+        f"The ACE Music endpoint at {base} has retired this API ({url} answered that it is retired). This backend "
+        "speaks the ACE-Step chat-completions protocol (/v1/chat/completions, /v1/models) served by self-hosted "
+        "ACE-Step API servers; the hosted ACE Music service's task API (/v1/tasks) is not implemented in this "
+        "version. Set base_url to an ACE-Step API server, or use another engine."
+    )
+
+
+def _says_retired(parsed: Any) -> bool:
+    """The body the hosted service returns for a retired endpoint (recorded 2026-12-02):
+    {"error": {"code": 410, "message": "This ACE-Step API endpoint has been retired and is no longer
+    available.", "type": "service_offline"}}"""
+
+    err = parsed.get("error") if isinstance(parsed, dict) else None
+    if not isinstance(err, dict):
+        return False
+    return str(err.get("code")) == "410" or "has been retired" in str(err.get("message") or "")
 
 
 def _json_request(
@@ -64,6 +105,12 @@ def _json_request(
             detail = exc.read().decode("utf-8", errors="replace")
         except Exception:
             detail = str(exc)
+        try:
+            retired = int(exc.code) == 410 or _says_retired(json.loads(detail))
+        except Exception:
+            retired = int(exc.code) == 410
+        if retired:
+            raise _retired_error(str(url)) from exc
         raise AbstractMusicError(f"ACE Music API request failed with HTTP {exc.code}: {detail}") from exc
     except urllib.error.URLError as exc:
         raise AbstractMusicError(f"ACE Music API request failed: {exc}") from exc
@@ -74,6 +121,8 @@ def _json_request(
         raise AbstractMusicError("ACE Music API returned non-JSON response.") from exc
     if not isinstance(parsed, dict):
         raise AbstractMusicError("ACE Music API returned an unexpected JSON payload.")
+    if _says_retired(parsed):
+        raise _retired_error(str(url))
     return parsed
 
 
@@ -168,7 +217,7 @@ class AceMusicBackendConfig:
     """Configuration for ACE Music's OpenAI-compatible remote music API."""
 
     base_url: str = _DEFAULT_BASE_URL
-    api_key: Optional[str] = None
+    api_key: Optional[str] = field(default=None, repr=False)
     model: Optional[str] = None
     timeout_s: float = 600.0
     temperature: float = 0.85
@@ -182,10 +231,10 @@ class AceMusicBackendConfig:
 
     @classmethod
     def from_env(cls) -> "AceMusicBackendConfig":
-        return cls(
-            base_url=_env("ACEMUSIC_BASE_URL") or _DEFAULT_BASE_URL,
-            api_key=_env("ACEMUSIC_API_KEY"),
-        )
+        """Defaults plus the credential: only ACEMUSIC_API_KEY is read from the environment.
+        Every other setting (base_url, model, ...) is an explicit field."""
+
+        return cls(api_key=_env("ACEMUSIC_API_KEY"))
 
     def health_endpoint(self) -> Optional[RemoteEndpoint]:
         """Return a cheap read-only endpoint proving this API answers, if configured."""
@@ -214,25 +263,26 @@ class AceMusicBackend:
         key = self._config.api_key or _env("ACEMUSIC_API_KEY")
         if not key:
             raise AbstractMusicError(
-                "Missing ACE Music API key. Set ACEMUSIC_API_KEY. "
-                "Keys can be created from https://acemusic.ai/playground/api-key."
+                "Missing ACE Music API key. Set ACEMUSIC_API_KEY to a key for the ACE-Step API server at "
+                f"{self._config.base_url}."
             )
         return str(key)
 
     def get_capabilities(self) -> MusicBackendCapabilities:
-        return MusicBackendCapabilities(
-            supported_tasks=("text_to_music",),
-            output_formats=("wav", "mp3", "flac"),
-            supports_lyrics=True,
-            supports_negative_prompt=False,
-            supports_guidance_scale=True,
-            supports_reference_audio=False,
-            supports_video=False,
-            max_duration_s=300.0,
-            sample_rates_hz=None,
-            model_id=self._config.model or "acemusic/ace-step-api",
-            license=None,
-            commercial_allowed=None,
+        model_id = self._config.model or "acemusic/ace-step-api"
+        return _checks.flat_capabilities(
+            _registry_block(model_id),
+            model_id=model_id,
+            # A model the registry does not list: what this backend's code states.
+            unknown_model=dict(
+                supported_tasks=("text_to_music",),
+                output_formats=_FORMATS,
+                supports_lyrics=True,
+                supports_negative_prompt=False,
+                supports_guidance_scale=True,
+                supports_reference_audio=False,
+                supports_video=False,
+            ),
             official_8bit_available=False,
             preferred_precision="remote API",
         )
@@ -271,51 +321,93 @@ class AceMusicBackend:
         return tuple(out)
 
     def generate_audio(self, request: AudioGenerationRequest) -> GeneratedAsset:
-        fmt = str(request.format or "wav").strip().lower() or "wav"
-        if fmt not in {"wav", "mp3", "flac"}:
-            raise CapabilityNotSupportedError("ACE Music remote backend supports format='wav', 'mp3', or 'flac'.")
+        name = _BACKEND_NAME
+        # No format named: none is sent and the result's own container is reported.
+        fmt, format_source = _checks.resolve_format(request.format, _FORMATS, backend=name, default=None)
         if request.negative_prompt:
             raise CapabilityNotSupportedError("ACE Music remote backend does not support negative_prompt.")
+        if request.num_inference_steps is not None:
+            raise _checks.MusicRequestError(
+                f"{name}: num_inference_steps={request.num_inference_steps!r} cannot be sent: the hosted API runs "
+                "its own step count (not configurable in completion mode). Omit it."
+            )
+        if request.composition_plan is not None:
+            raise _checks.MusicRequestError(f"{name} takes no composition_plan: it would not be sent. Omit it.")
 
-        extra = dict(request.extra or {})
-        audio_config: Dict[str, Any] = {"format": fmt}
+        extra = _checks.refuse_unknown_extra(
+            request.extra, _ACCEPTED_EXTRA, backend=name, neutral=_NEUTRAL_EXTRA
+        )
+        audio_config: Dict[str, Any] = {"format": fmt} if fmt else {}
         if request.duration_s is not None:
             audio_config["duration"] = float(request.duration_s)
         if request.vocal_language:
             audio_config["vocal_language"] = str(request.vocal_language)
-        if extra.get("bpm") is not None:
-            audio_config["bpm"] = int(extra["bpm"])
+        bpm = _checks.parse_int(extra.get("bpm"), field="bpm", backend=name, minimum=1)
+        if bpm is not None:
+            audio_config["bpm"] = bpm
         if extra.get("keyscale") is not None:
             audio_config["key_scale"] = str(extra["keyscale"])
         if extra.get("timesignature") is not None:
             audio_config["time_signature"] = str(extra["timesignature"])
-        instrumental = bool(extra.get("instrumental", False)) or str(request.lyrics or "").strip() == "[Instrumental]"
+        lyrics_text = str(request.lyrics or "").strip()
+        lyrics_say_instrumental = _checks.is_instrumental_marker(lyrics_text)
+        instrumental_flag = _checks.parse_bool(extra.get("instrumental"), field="instrumental", backend=name)
+        if instrumental_flag and lyrics_text and not lyrics_say_instrumental:
+            raise _checks.MusicRequestError(
+                f"{name}: instrumental=True and lyrics were both given; the lyrics would not be sung. "
+                "Remove the lyrics or set instrumental=False."
+            )
+        if instrumental_flag is False and lyrics_say_instrumental:
+            raise _checks.MusicRequestError(
+                f"{name}: instrumental=False contradicts lyrics={request.lyrics!r} (the instrumental marker)."
+            )
+        instrumental = bool(instrumental_flag) or lyrics_say_instrumental
         if instrumental:
             audio_config["instrumental"] = True
 
-        sample_mode = bool(extra.get("sample_mode", self._config.sample_mode))
+        sample_mode = _checks.parse_bool(extra.get("sample_mode", self._config.sample_mode), field="sample_mode", backend=name)
+        task_type = str(extra.get("task_type") or "text2music").strip()
+        if task_type != "text2music":
+            raise _checks.MusicRequestError(
+                f"{name}: task_type={task_type!r} needs an input audio, which this backend does not send; "
+                "only 'text2music' is accepted."
+            )
+        batch_size = _checks.parse_int(extra.get("batch_size", self._config.batch_size), field="batch_size", backend=name)
+        if batch_size != 1:
+            raise _checks.MusicRequestError(
+                f"{name}: batch_size={batch_size!r}: this backend returns one audio per call; only 1 is accepted."
+            )
+        settings: Dict[str, Any] = {
+            "temperature": _checks.parse_float(extra.get("temperature", self._config.temperature), field="temperature", backend=name),
+            "top_p": _checks.parse_float(extra.get("top_p", self._config.top_p), field="top_p", backend=name),
+            "sample_mode": bool(sample_mode),
+            "thinking": bool(_checks.parse_bool(extra.get("thinking", self._config.thinking), field="thinking", backend=name)),
+            "use_format": bool(_checks.parse_bool(extra.get("use_format", self._config.use_format), field="use_format", backend=name)),
+            "use_cot_caption": bool(
+                _checks.parse_bool(extra.get("use_cot_caption", self._config.use_cot_caption), field="use_cot_caption", backend=name)
+            ),
+            "use_cot_language": bool(
+                _checks.parse_bool(extra.get("use_cot_language", self._config.use_cot_language), field="use_cot_language", backend=name)
+            ),
+            "task_type": task_type,
+            "batch_size": 1,
+        }
         prompt_raw = str(request.prompt or "")
         prompt_text = prompt_raw if sample_mode else _wrap_prompt_tag(prompt_raw)
         payload: Dict[str, Any] = {
             "messages": [{"role": "user", "content": prompt_text}],
             "stream": False,
             "audio_config": audio_config,
-            "temperature": float(self._config.temperature),
-            "top_p": float(self._config.top_p),
-            "sample_mode": sample_mode,
-            "thinking": bool(extra.get("thinking", self._config.thinking)),
-            "use_format": bool(extra.get("use_format", self._config.use_format)),
-            "use_cot_caption": bool(extra.get("use_cot_caption", self._config.use_cot_caption)),
-            "use_cot_language": bool(extra.get("use_cot_language", self._config.use_cot_language)),
-            "task_type": str(extra.get("task_type") or "text2music"),
-            "batch_size": max(1, int(extra.get("batch_size", self._config.batch_size))),
+            **settings,
         }
-        if self._config.model:
-            payload["model"] = str(self._config.model)
-        if request.lyrics and not instrumental:
+        requested_model = str(self._config.model).strip() if self._config.model else None
+        if requested_model:
+            payload["model"] = requested_model
+        if lyrics_text and not instrumental:
             payload["lyrics"] = str(request.lyrics)
-        if request.seed is not None:
-            payload["seed"] = int(request.seed)
+        seed = _checks.parse_seed(request.seed, backend=name)
+        if seed is not None:
+            payload["seed"] = int(seed)
         if request.guidance_scale is not None:
             payload["guidance_scale"] = float(request.guidance_scale)
 
@@ -326,6 +418,18 @@ class AceMusicBackend:
             payload=payload,
             timeout_s=float(self._config.timeout_s),
         )
+        served_model = response.get("model")
+        served_model = str(served_model).strip() if isinstance(served_model, str) and served_model.strip() else None
+        # Exact, case-sensitive comparison: the API doc tells callers to send an id from /v1/models
+        # and its example response writes that same id ("acemusic/acestep-v15-turbo"); it documents no
+        # alias or alternative spelling. "auto" is the doc's own default value for `model` ("the
+        # server chooses"), so it names no model and is not compared.
+        names_a_model = bool(requested_model) and requested_model != "auto"
+        if names_a_model and served_model and served_model != requested_model:
+            raise AbstractMusicError(
+                f"{name}: asked for model {requested_model!r}, the response says it was made by {served_model!r}. "
+                "The audio is not returned."
+            )
         choices = response.get("choices")
         if not isinstance(choices, list) or not choices:
             raise AbstractMusicError(f"ACE Music API returned no choices: {response!r}")
@@ -339,6 +443,8 @@ class AceMusicBackend:
             audios = audios_raw
         if not isinstance(audios, list) or not audios:
             raise AbstractMusicError(f"ACE Music API returned no audio payload: {response!r}")
+        if len(audios) != 1:
+            raise AbstractMusicError(f"{name}: asked for one audio, the API returned {len(audios)}.")
         first = audios[0]
         if not isinstance(first, dict):
             raise AbstractMusicError("ACE Music API returned malformed audio payload.")
@@ -357,29 +463,70 @@ class AceMusicBackend:
         else:
             raise AbstractMusicError("ACE Music API returned unsupported audio URL format.")
 
-        trim_report: Optional[Dict[str, Any]] = None
-        if fmt == "wav" and request.duration_s is not None:
-            try:
-                data, trim_report = _enforce_wav_duration(bytes(data), duration_s=float(request.duration_s))
-            except Exception:
-                trim_report = None
+        container, rate = _checks.sniff_audio(bytes(data))
+        if fmt is None:
+            if container not in _FORMATS:
+                raise AbstractMusicError(
+                    f"{name}: the API returned {container or 'bytes of no known audio format'} (declared {mime!r}); "
+                    f"this backend returns {', '.join(_FORMATS)}."
+                )
+            fmt = container
+        if container != fmt:
+            raise AbstractMusicError(
+                f"{name}: format={fmt!r} was requested; the API returned "
+                f"{container or 'bytes of no known audio format'} (declared {mime!r}). Nothing is relabelled."
+            )
+        declared = _FORMAT_OF_MIME.get(str(mime or "").strip().lower())
+        if declared is not None and declared != fmt:
+            raise AbstractMusicError(
+                f"{name}: format={fmt!r} was requested; the API declared {mime!r} for the audio."
+            )
+        _checks.check_sample_rate(request.sample_rate, rate, backend=name)
 
+        duration_report: Optional[Dict[str, Any]] = None
+        if request.duration_s is not None:
+            if fmt == "wav":
+                data, duration_report = _checks.fit_wav_to_duration(
+                    bytes(data), duration_s=float(request.duration_s), backend=name
+                )
+            else:
+                duration_report = {
+                    "requested_duration_s": float(request.duration_s),
+                    "checked": False,
+                    "reason": f"{fmt} output is not decoded here; the length is the service's",
+                }
+
+        model_id = served_model or (requested_model if names_a_model else None)
         metadata = {
             "backend": self.backend_id,
             "provider": self.backend_id,
             "remote": True,
-            "model": self._config.model or response.get("model") or "acemusic/ace-step-api",
+            "model_id": model_id,
+            "model": model_id,
+            "requested_model_id": requested_model,
+            "model_id_source": "response" if served_model else ("request" if names_a_model else "unstated"),
             "base_url": self._config.base_url,
             "format": fmt,
-            "mime_type": mime or _mime_for_format(fmt),
+            "format_source": format_source,
+            "mime_type": _mime_for_format(fmt),
+            "sampling_rate": rate,
             "audio_count": len(audios),
             "api_content": message.get("content"),
+            "request_settings": settings,
+            # What was SENT; the server applies it (or its own default when none is sent).
+            "guidance_scale": payload.get("guidance_scale"),
+            "guidance_scale_source": "request" if "guidance_scale" in payload else "server_default_not_stated",
+            "instrumental": instrumental,
         }
-        if trim_report:
-            metadata["duration_enforcement"] = trim_report
+        if seed is not None:
+            metadata["seed"] = int(seed)
+        if request.duration_s is not None:
+            metadata["duration_s"] = float(request.duration_s)
+        if duration_report:
+            metadata["duration_enforcement"] = duration_report
         return GeneratedAsset(
             data=bytes(data),
-            mime_type=str(mime or _mime_for_format(fmt)),
+            mime_type=_mime_for_format(fmt),
             media_type="audio",
             metadata=metadata,
         )

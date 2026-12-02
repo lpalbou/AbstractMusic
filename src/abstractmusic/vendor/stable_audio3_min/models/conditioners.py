@@ -9,8 +9,7 @@ from typing import List, Union
 from torch import Tensor, nn
 from einops import rearrange
 from .blocks import ExpoFourierFeatures
-from .utils import enable_torch_compile
-import os
+from .utils import torch_compile_enabled
 
 class PaddingMode(str, Enum):
     """Enum for handling padding in text conditioner embeddings."""
@@ -173,6 +172,7 @@ class T5GemmaConditioner(Conditioner):
             model_path: str = None,
             repo_id: str = None,
             subfolder: str = None,
+            token: str = None,
     ):
         assert model_name in self.T5GEMMA_MODELS, f"Unknown T5 model name: {model_name}"
         super().__init__(self.T5GEMMA_MODEL_DIMS[model_name], output_dim, project_out=project_out, padding_mode=padding_mode)
@@ -182,12 +182,17 @@ class T5GemmaConditioner(Conditioner):
         self.max_length = max_length
         self.enable_grad = enable_grad
 
-        # Set environment variables to disable progress bars BEFORE importing transformers
-        # This is the most reliable way to suppress HuggingFace progress bars
-        prev_hf_hub = os.environ.get("HF_HUB_DISABLE_PROGRESS_BARS")
-        prev_transformers = os.environ.get("TRANSFORMERS_VERBOSITY")
-        os.environ["HF_HUB_DISABLE_PROGRESS_BARS"] = "1"
-        os.environ["TRANSFORMERS_VERBOSITY"] = "error"
+        # AbstractMusic change: progress bars and transformers verbosity are quieted through the
+        # libraries' own APIs and restored afterwards, instead of writing HF_HUB_DISABLE_PROGRESS_BARS
+        # and TRANSFORMERS_VERBOSITY into the process environment. The token (a credential) is passed
+        # explicitly to from_pretrained.
+        from huggingface_hub.utils import are_progress_bars_disabled, disable_progress_bars, enable_progress_bars
+        from transformers.utils import logging as hf_logging
+
+        bars_were_disabled = are_progress_bars_disabled()
+        previous_verbosity = hf_logging.get_verbosity()
+        disable_progress_bars()
+        hf_logging.set_verbosity_error()
 
         # Suppress logging from transformers
         previous_level = logging.root.manager.disable
@@ -199,6 +204,8 @@ class T5GemmaConditioner(Conditioner):
                 from transformers import T5GemmaEncoderModel, AutoTokenizer, AutoConfig
                 logging.info(f"Loading T5Gemma tokenizer and model from: {load_from}")
                 hf_kwargs = {"subfolder": subfolder} if subfolder else {}
+                if token:
+                    hf_kwargs["token"] = token
                 self.tokenizer = AutoTokenizer.from_pretrained(load_from, **hf_kwargs)
                 config = AutoConfig.from_pretrained(load_from, **hf_kwargs)
                 config.is_encoder_decoder = False
@@ -206,19 +213,13 @@ class T5GemmaConditioner(Conditioner):
 
             finally:
                 logging.disable(previous_level)
-                # Restore environment variables
-                if prev_hf_hub is None:
-                    os.environ.pop("HF_HUB_DISABLE_PROGRESS_BARS", None)
-                else:
-                    os.environ["HF_HUB_DISABLE_PROGRESS_BARS"] = prev_hf_hub
-                if prev_transformers is None:
-                    os.environ.pop("TRANSFORMERS_VERBOSITY", None)
-                else:
-                    os.environ["TRANSFORMERS_VERBOSITY"] = prev_transformers
+                hf_logging.set_verbosity(previous_verbosity)
+                if not bars_were_disabled:
+                    enable_progress_bars()
 
         # Compile the model to reduce CPU-GPU kernel launch overhead,
         # which is sensitive to CPU contention from DataLoader workers
-        if enable_torch_compile:
+        if torch_compile_enabled():
             model = torch.compile(model)
 
         if self.enable_grad:

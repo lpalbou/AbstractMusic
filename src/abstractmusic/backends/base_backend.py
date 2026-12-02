@@ -6,9 +6,29 @@ Backends implement the actual inference/generation logic.
 
 from __future__ import annotations
 
-from typing import Optional, Protocol, Sequence
+from typing import TYPE_CHECKING, Optional, Protocol, Sequence
 
 from ..types import AudioGenerationRequest, GeneratedAsset, MusicBackendCapabilities, ProviderModelInfo
+
+if TYPE_CHECKING:  # pragma: no cover
+    from ..capabilities import MusicModelCapabilities
+
+
+def registry_block(model_id: Optional[str]) -> Optional["MusicModelCapabilities"]:
+    """The registry's capability block for the model a backend runs; None when the
+    registry does not list that id (its capabilities are then not established)."""
+
+    from ..model_capabilities import model_capabilities_for
+
+    return model_capabilities_for(model_id)
+
+
+def generic_block(backend_kind: str) -> "MusicModelCapabilities":
+    """The block of a backend that runs arbitrary checkpoints (what its code does)."""
+
+    from ..model_capabilities import default_registry
+
+    return default_registry().generic_capabilities(backend_kind)
 
 
 class MusicBackend(Protocol):

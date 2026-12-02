@@ -181,25 +181,26 @@ def test_injected_music_text_planner_is_used_in_auto_mode():
 
 
 @pytest.mark.unit
-def test_injected_music_text_planner_failure_falls_back_unless_required():
-    from abstractmusic.prompt_planner import MusicPlanningRequest, create_music_prompt_plan
+def test_a_configured_planner_that_fails_fails_the_request_in_every_mode():
+    """F8: never the template planner instead of the configured one (its lyrics would be sung)."""
+
+    from abstractmusic.prompt_planner import MusicPlanningRequest, MusicRequestError, create_music_prompt_plan
 
     class FailingPlanner:
         def create_plan(self, request):
             raise RuntimeError("planner unavailable")
 
     request = MusicPlanningRequest(prompt="ambient lofi", duration_s=60)
-    plan = create_music_prompt_plan(request, provider=FailingPlanner(), mode="auto")
-
-    assert plan.planner_backend == "deterministic-fallback"
-    assert "Long-form structure:" in plan.prompt
-    assert "text_planner_failed:RuntimeError" in plan.warnings
-
-    with pytest.raises(RuntimeError):
-        create_music_prompt_plan(request, provider=FailingPlanner(), mode="required")
-
-    with pytest.raises(TypeError, match="required"):
-        create_music_prompt_plan(request, mode="required")
+    for mode in ("auto", "required"):
+        with pytest.raises(RuntimeError, match="planner unavailable"):
+            create_music_prompt_plan(request, provider=FailingPlanner(), mode=mode)
+    # `auto` with no planner configured chooses the deterministic one, and says so.
+    assert create_music_prompt_plan(request, provider=None, mode="auto").planner_backend == "deterministic-fallback"
+    with pytest.raises(MusicRequestError, match="no planner"):
+        create_music_prompt_plan(request, provider=None, mode="required")
+    for mode in ("requred", "llm", "yes"):
+        with pytest.raises(MusicRequestError, match="Unknown text planner mode"):
+            create_music_prompt_plan(request, provider=FailingPlanner(), mode=mode)
 
 
 @pytest.mark.unit

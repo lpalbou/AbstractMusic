@@ -223,8 +223,17 @@ def test_plugin_registers_backend_factory():
         "abstractmusic:diffusers",
     }
     priorities = {r["backend_id"]: r["priority"] for r in reg.registrations}
-    assert priorities["abstractmusic:acemusic"] > priorities["abstractmusic:acestep"]
-    assert priorities["abstractmusic:elevenlabs-music"] > priorities["abstractmusic:acestep"]
+    # The hosted ACE Music API is retired: its capability is never the no-preference pick.
+    assert priorities["abstractmusic:acemusic"] < min(v for k, v in priorities.items() if k != "abstractmusic:acemusic")
+    assert sorted(priorities, key=priorities.get, reverse=True) == [
+        "abstractmusic:elevenlabs-music",
+        "abstractmusic:acestep",
+        "abstractmusic:minimax-music3",
+        "abstractmusic:stable-audio-3",
+        "abstractmusic:stable-audio",
+        "abstractmusic:diffusers",
+        "abstractmusic:acemusic",
+    ]
     assert all(callable(r["factory"]) for r in reg.registrations)
 
 
@@ -459,7 +468,9 @@ def test_capability_text_planner_required_mode_needs_provider():
     owner = _DummyOwner({"music_backend_instance": _CaptureBackend(), "music_text_planner_mode": "required"})
     cap = factory(owner)
 
-    with pytest.raises(TypeError, match="required"):
+    from abstractmusic.prompt_planner import MusicRequestError
+
+    with pytest.raises(MusicRequestError, match="required"):
         cap.t2m("raw user prompt", duration_s=30)
 
 
@@ -600,7 +611,8 @@ def test_capability_exposes_truthful_backend_and_model_discovery_without_vendor_
     reg = _Registry()
     register(reg)
     factory = _get_factory(reg, "abstractmusic:acestep")
-    cap = factory(_DummyOwner({}))
+    # The hosted ACE Music API is retired: ACE Music is a provider only with a self-hosted server.
+    cap = factory(_DummyOwner({"music_acemusic_base_url": "http://acemusic.self-hosted.local:8001"}))
 
     providers = cap.available_providers(task="t2m")
     provider_ids = {item["provider_id"] for item in providers}
@@ -672,7 +684,7 @@ def test_capability_exposes_truthful_backend_and_model_discovery_without_vendor_
     eleven_factory = _get_factory(reg, "abstractmusic:elevenlabs-music")
     eleven_cap = eleven_factory(_DummyOwner({}))
     eleven_ops = eleven_cap.list_operations(task="text_to_music")
-    assert eleven_ops[0]["metadata"]["formats"] == ["wav", "mp3"]
+    assert eleven_ops[0]["metadata"]["formats"] == ["mp3"]  # the API returns MP3 only
 
     catalog = cap.capability_catalog(task="text_to_music")
     assert catalog["capability"] == "music"

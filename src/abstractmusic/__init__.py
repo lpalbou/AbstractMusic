@@ -7,11 +7,6 @@ AbstractCore via the capability plugin system (`abstractcore.capabilities_plugin
 
 from __future__ import annotations
 
-import os
-
-if os.environ.get("DIFFUSERS_SLOW_IMPORT", "").strip().upper() in {"1", "ON", "YES", "TRUE"}:
-    os.environ["DIFFUSERS_SLOW_IMPORT"] = "0"
-
 from ._version import __version__
 from .model_capabilities import MusicModelCapabilitiesRegistry
 from .music_manager import MusicManager

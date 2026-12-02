@@ -8,7 +8,10 @@ and backend implementations.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, Optional, Sequence
+from typing import TYPE_CHECKING, Any, Dict, Optional, Sequence
+
+if TYPE_CHECKING:  # pragma: no cover
+    from .capabilities import MusicModelCapabilities
 
 
 @dataclass(frozen=True)
@@ -41,6 +44,12 @@ class MusicBackendCapabilities:
     commercial_allowed: Optional[bool] = None
     official_8bit_available: Optional[bool] = None
     preferred_precision: Optional[str] = None
+    #: The typed capability block of the model this backend runs (None when the registry
+    #: does not list it: its capabilities are not established). MusicManager checks
+    #: requests against it.
+    model_capabilities: Optional["MusicModelCapabilities"] = None
+    #: Pre-generation note codes the backend emits itself (MusicManager does not repeat them).
+    own_request_notes: Sequence[str] = ()
 
 
 @dataclass(frozen=True)
@@ -110,7 +119,9 @@ class AudioGenerationRequest:
     num_inference_steps: Optional[int] = None
     guidance_scale: Optional[float] = None
     seed: Optional[int] = None
-    format: str = "wav"
+    #: None = no format named: MusicManager uses the model's first format (format_source
+    #: "model_default"); a backend called directly uses its own (format_source "backend_default").
+    format: Optional[str] = None
     sample_rate: Optional[int] = None
     composition_plan: Optional[Any] = None
     # Backend-specific passthrough.

@@ -65,6 +65,15 @@ def resolve_snapshot(
                 f"MiniMax Music 3 directory {local} is incomplete; missing: {', '.join(missing)}."
             )
         return local
+    if local_files_only and not revision:
+        # The same rule discovery applies (abstractmusic.availability.resolve_cached_snapshot):
+        # a complete snapshot without refs/main (copied from another machine) loads.
+        from ...availability import resolve_cached_snapshot
+
+        root = Path(str(cache_dir)).expanduser() if cache_dir else None
+        return resolve_cached_snapshot(
+            str(model_id), check=lambda snapshot: not missing_components(snapshot), cache_root=root
+        )
     try:
         from huggingface_hub import snapshot_download  # type: ignore
     except Exception as e:  # pragma: no cover

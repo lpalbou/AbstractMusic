@@ -30,19 +30,22 @@ def test_music_model_registry_contains_reviewed_models():
 
 
 @pytest.mark.unit
-def test_acemusic_registry_metadata_tracks_light_remote_default():
-    from abstractmusic.model_capabilities import MusicModelCapabilitiesRegistry
+def test_acemusic_registry_record_is_the_retired_hosted_endpoint():
+    """The hosted ACE Music API is retired (HTTP 410): the record is kept as knowledge, is not
+    recommended, and is not offered by find_models unless the whole catalogue is asked for."""
 
-    spec = MusicModelCapabilitiesRegistry().get("acemusic/ace-step-api")
+    from abstractmusic.model_capabilities import MusicModelCapabilitiesRegistry, is_runnable_status
 
-    assert spec.recommended is True
+    reg = MusicModelCapabilitiesRegistry()
+    spec = reg.get("acemusic/ace-step-api")
+
+    assert spec.status == "retired-hosted-endpoint" and not is_runnable_status(spec.status)
+    assert spec.recommended is False
     assert spec.backend_kinds[0] == "acemusic"
     assert spec.dependency_extra == "remote"
-    assert spec.supports_lyrics is True
-    assert spec.supports_guidance_scale is True
-    assert set(spec.output_formats) == {"wav", "mp3", "flac"}
-    assert spec.raw["remote"] is True
-    assert spec.raw["local"] is False
+    assert spec.raw["remote"] is True and spec.raw["local"] is False
+    assert "acemusic/ace-step-api" not in {s.id for s in reg.find_models()}
+    assert "acemusic/ace-step-api" in {s.id for s in reg.find_models(include_unrunnable=True)}
 
 
 @pytest.mark.unit
@@ -57,7 +60,7 @@ def test_elevenlabs_registry_metadata_tracks_music_only_remote_backend():
     assert spec.supports_lyrics is True
     assert spec.supports_negative_prompt is True
     assert spec.supports_guidance_scale is False
-    assert set(spec.output_formats) == {"wav", "mp3"}
+    assert set(spec.output_formats) == {"mp3"}  # the API returns MP3; it lists no WAV output format
     assert spec.raw["remote"] is True
     assert spec.raw["local"] is False
     assert "text-to-speech" in spec.notes

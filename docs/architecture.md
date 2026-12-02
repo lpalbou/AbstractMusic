@@ -2,33 +2,42 @@
 
 AbstractMusic is organized around a small public contract:
 
-- `MusicManager`: user-facing facade that builds requests and delegates to a backend.
-- `MusicBackend`: provider interface for local or remote-compatible generation engines.
-- `AudioGenerationRequest`: normalized request object for text-to-music/audio, including optional
-  structured composition plans.
-- `GeneratedAsset`: binary media result with MIME type and metadata.
-- Model capability registry: packaged metadata describing known providers and model constraints.
+- `MusicManager`: the facade that builds a request, asks the capability registry whether the model
+  can honour it, and delegates generation to a backend.
+- `MusicBackend`: the provider interface implemented by each engine (remote or local).
+- `AudioGenerationRequest`: the normalized request (prompt, lyrics, duration, format, seed,
+  controls, optional composition plan, `extra` keys).
+- `GeneratedAsset`: the result: bytes, MIME type and metadata (what ran, and where each value came
+  from).
+- `MusicModelCapabilities` and `MusicModelCapabilitiesRegistry`: one typed capability block per
+  model, and the registry that loads, queries and applies them (`find_models`, `decide_request`,
+  `capability_matrix`). See [Capabilities](capabilities.md).
 
 ## Components
 
 ```mermaid
 flowchart TB
     subgraph entry ["Entry points"]
-        CLI["CLI / REPL<br/>abstractmusic"]
+        CLI["CLI / REPL<br/>abstractmusic t2m, repl, models"]
         LIB["Library<br/>MusicManager"]
         PLUGIN["AbstractCore plugin<br/>music capability"]
     end
 
-    subgraph core ["Core contract"]
+    subgraph decide ["Capability layer"]
+        REGISTRY["Capability registry<br/>MusicModelCapabilities per model<br/>(packaged JSON)"]
+        DECIDE["decide_request<br/>accept / refuse / unknown"]
+        FIND["find_models<br/>abstractmusic models"]
+    end
+
+    subgraph core ["Request path"]
         MANAGER["MusicManager"]
         PLANNER["Prompt planner<br/>MusicPlanningRequest to MusicPromptPlan"]
         REQUEST["AudioGenerationRequest"]
-        REGISTRY["Model capability registry<br/>packaged JSON metadata"]
-        AVAIL["availability<br/>cache probe + endpoint probe"]
+        AVAIL["availability<br/>cache check + endpoint probe"]
     end
 
     subgraph backends ["MusicBackend implementations"]
-        REMOTE["Remote<br/>acemusic, elevenlabs"]
+        REMOTE["Remote<br/>elevenlabs, acemusic (self-hosted ACE-Step API)"]
         LOCAL["Local<br/>acestep, stable-audio,<br/>stable-audio-3, diffusers, musicgen"]
         MINIMAX["Local<br/>minimax-music3"]
     end
@@ -43,15 +52,18 @@ flowchart TB
     ASSET["GeneratedAsset<br/>bytes + MIME + metadata"]
     STORE["MediaStore<br/>optional artifact persistence"]
 
+    CLI --> FIND
     CLI --> MANAGER
     LIB --> MANAGER
     PLUGIN --> MANAGER
-    PLUGIN --> REGISTRY
     PLUGIN --> AVAIL
+    PLUGIN --> REGISTRY
+    FIND --> DECIDE
+    MANAGER --> DECIDE
+    DECIDE --> REGISTRY
     MANAGER --> PLANNER
     PLANNER --> REQUEST
     MANAGER --> REQUEST
-    MANAGER --> REGISTRY
     REQUEST --> REMOTE
     REQUEST --> LOCAL
     REQUEST --> MINIMAX
@@ -67,8 +79,42 @@ flowchart TB
     ASSET --> STORE
 ```
 
-Heavy model runtimes load only inside a local backend, on the generation path. Every other box in
-this diagram runs on the standard library plus packaged metadata.
+The capability layer sits between the entry points and the backends: every request reaches a
+backend only after `decide_request` accepted it for the model that backend runs. Heavy model
+runtimes load only inside a local backend, on the generation path; every other box runs on the
+standard library plus packaged metadata.
+
+## Request Lifecycle
+
+```mermaid
+sequenceDiagram
+    participant U as CLI / Python / AbstractCore
+    participant M as MusicManager
+    participant R as Capability registry
+    participant P as Prompt planner
+    participant B as Backend
+    U->>M: generate_audio(prompt, **request)
+    M->>M: model named by the manager = model the backend runs?
+    M->>R: decide_request(model block, request)
+    alt refuse
+        R-->>M: refusals
+        M-->>U: MusicRequestError (names the value and what is accepted)
+    else accept or unknown
+        R-->>M: notes (emitted as warnings)
+        opt planning, auto_lyrics or lyrics="auto"
+            M->>P: plan, then compile for this model
+            P-->>M: prompt, lyrics, values the model takes (others recorded, not sent)
+        end
+        M->>B: AudioGenerationRequest
+        B->>B: own checks (limits, device, dtype, seed, extra keys)
+        B-->>M: GeneratedAsset (exact length or an error)
+        M-->>U: asset with format_source, task_source, capability_check
+    end
+```
+
+The CLI adds its own checks before the manager: an engine must be named (`--backend`) or derived
+from a registry `--model-id`; an option the selected engine does not read is an error; the output
+paths must be writable.
 
 ## Runtimes Layer
 
@@ -134,26 +180,28 @@ flowchart LR
 
 ## Provider Boundary
 
-Provider-specific logic belongs in backends. The public API should not become ACE-Step-specific,
-HeartMuLa-specific, or Diffusers-specific. Common concepts such as prompt, lyrics, duration,
-format, seed, sample rate, and vocal language can be first-class request fields. Specialized
-options should be explicit and documented.
+Provider-specific logic belongs in backends, and every backend states what it does with a request
+in its model's capability block. The public API stays provider-neutral: prompt, lyrics, duration,
+format, seed, sample rate, vocal language and the controls are first-class request fields, and a
+field a model cannot honour is refused rather than ignored. Engine-specific options (runtime,
+memory mode, shift, pipeline class, base URLs) are explicit flags, Python arguments or host config
+keys, accepted only by the engines that read them.
 
 ## Text Planning Boundary
 
 Text planning is a separate layer from backend generation. `MusicPlanningRequest` captures the
 raw prompt, lyrics, duration, metadata hints, and model/backend context. A planner returns a
-`MusicPromptPlan`; `compile_music_prompt_plan(...)` renders that plan into the deterministic
-prompt/lyrics/metadata contract required by the selected backend. A planner can also provide a
-provider-neutral `MusicCompositionPlan`; compatible backends translate it into their native
-structured request shape, and incompatible backends ignore it rather than learning provider-specific
-planning logic.
+`MusicPromptPlan`; `compile_music_prompt_plan(...)` renders that plan for the selected backend.
+Values the planner chose (a tempo, a key, a language) are sent only to a model that takes them and
+are otherwise recorded under `planner_values_not_sent`. A composition plan goes only to a model
+that takes one (ElevenLabs); a caller's plan on any other model is refused.
 
-The built-in planner is dependency-free and low-confidence by design. AbstractMusic must not import
+The built-in planner is dependency-free and low-confidence by design. AbstractMusic does not import
 AbstractCore or any LLM runtime for planning. Hosts can inject a planner through `MusicManager` or
 through AbstractCore plugin config (`music_text_planner`, `music_text_planner_instance`, or
-`music_text_planner_factory`). This keeps the intelligence layer swappable while preserving a stable
-backend request contract.
+`music_text_planner_factory`). In `auto` mode the configured planner is used, or the deterministic
+one when none is configured (recorded); a configured planner that fails raises; `required` without a
+planner raises.
 
 For `minimax-music3`, whose caption is its only conditioning input, the compile step bounds what a
 planner may change: without prompt enhancement a planner changes nothing but lyrics requested with
@@ -168,9 +216,14 @@ host supplies one structurally through context/config. AbstractMusic only calls 
 or `generate_structured(...)`, records planner provenance, and never receives raw AbstractCore
 provider/facade objects.
 
-The plugin surface is bidirectional: AbstractCore can also discover AbstractMusic providers,
-models, and operations through lightweight `available_providers(...)`, `provider_details(...)`,
-`list_models(...)`, `list_operations(...)`, and `capability_catalog(...)` methods.
+## Configuration Boundary
+
+Environment variables carry credentials only: `ELEVENLABS_API_KEY`, `ACEMUSIC_API_KEY`, and the
+Hugging Face token variables (`HF_TOKEN`, `HUGGINGFACE_HUB_TOKEN`, `HUGGING_FACE_HUB_TOKEN`);
+Hugging Face's own cache variables locate the cache. Every setting is a CLI flag, a Python argument
+or an AbstractCore host config key (`music_<name>`, or `music_<backend>_<name>` for one backend,
+which wins). A configuration variable that earlier versions read changes nothing: the CLI names it
+in one `NOTE:` line with its replacement, and plugin results list it under `ignored_environment`.
 
 ## Discovery Boundary
 
@@ -182,38 +235,44 @@ which is standard-library only:
   already has weights in the Hugging Face cache. Cache-root resolution mirrors `huggingface_hub`,
   so discovery looks where the loader will look, and presence honours the checked-out revision and
   shard index files.
-- A remote provider is usable when an API key is configured and its endpoint answers. Remote
-  providers are probed concurrently under a single 5-second deadline, and results are reused for a
-  short window so repeated discovery calls do not re-probe.
+- A remote provider is usable when an API key is configured and its endpoint answers with a success
+  status. HTTP 401 and 403 are `unauthorized`, 410 `retired`, 404, 429 and other errors
+  `unavailable`, no answer `unreachable`. Remote providers are probed concurrently under a single
+  5-second deadline, and results are reused for a short window so repeated discovery calls do not
+  re-probe.
 
 `available_providers(...)` returns usable providers; `provider_details(...)` returns every known
 provider with a `usable` flag and the reason it is not, so an empty list is always explainable.
+When the host states no preference, the plugin's provider priorities are ElevenLabs 45, ACE-Step
+30, MiniMax-Music3 20, Stable Audio 3 10, Stable Audio 8, Diffusers 0, ACE Music -10.
+
+The CLI's `abstractmusic models --usable` and the no-engine message use the same local rule but
+never probe a remote endpoint: a remote engine counts as usable when its key is set.
 
 ## Dependency Boundary
 
-Heavy runtime stacks must be imported lazily. The base package stays focused on contracts, manager
-code, artifact helpers, docs, CLI/plugin shells, provider metadata, and stdlib-only remote clients.
-The base default is `acemusic`, which calls a configured hosted ACE Music-compatible API and does
-not install local ML libraries. The second remote client is `elevenlabs`, which is scoped to
-ElevenLabs Music endpoints only. Local model engines live behind explicit extras such as `acestep`,
-`stable-audio-3`, `minimax-music3`, `minimax-music3-mlx`, `diffusers`, `apple`, `gpu`, `all-apple`,
-and `all-gpu`.
-The `acestep` extra installs the supported local ACE-Step provider.
-The `minimax-music3` extra installs only NumPy, Torch, Safetensors, Tokenizers, and Hugging Face
-Hub for the torch runtime; `minimax-music3-mlx` installs MLX (macOS arm64 only), NumPy, Tokenizers,
-and Hugging Face Hub for the MLX runtime.
-The `stable-audio-3` extra installs only the top-level libraries needed by the internal Small Music
-text-to-music path and intentionally excludes upstream Stable Audio runtime packages, UI, training,
-LoRA, Flash-Attn, and audio codec libraries.
+Heavy runtime stacks are imported lazily. The base package holds contracts, manager code, artifact
+helpers, the CLI and plugin shells, the registry, and standard-library remote clients (ElevenLabs
+Music, and the ACE-Step chat-completions protocol of self-hosted ACE-Step API servers). Local
+engines live behind explicit extras such as `acestep`, `stable-audio`, `stable-audio-3`,
+`musicgen`, `minimax-music3`, `minimax-music3-mlx`, `diffusers`, `apple`, `gpu`, `all-apple`, and
+`all-gpu`. The `minimax-music3` extra installs only NumPy, Torch, Safetensors, Tokenizers, and
+Hugging Face Hub for the torch runtime; `minimax-music3-mlx` installs MLX (macOS arm64 only),
+NumPy, Tokenizers, and Hugging Face Hub. Stable Audio Open Small and Stable Audio 3 run on inference
+code bundled under `abstractmusic.vendor` (modified copies of Stability AI's MIT-licensed code), so
+their extras exclude the upstream runtime packages, UI, training, LoRA and Flash-Attn.
 
-## Precision Policy
+## Precision And Device Policy
 
 When official 8-bit model artifacts exist, prefer them for local providers. If no official 8-bit
-artifact exists, prefer the smallest official 16-bit path before larger precision formats. Do not
-invent unofficial quantized checkpoints as defaults.
+artifact exists, prefer the smallest official 16-bit path. Do not invent unofficial quantized
+checkpoints as defaults.
 
-On Apple hardware, prefer PyTorch MPS for standalone providers when supported. For local ACE-Step,
-the `acestep` backend has an explicit CPU float32 fallback when MPS returns non-finite audio.
+An explicit device or precision is used as named, or refused when the backend knows it cannot run
+it. `auto` lets the backend choose and record its choice. A failure on Apple MPS is an error; with
+`device="auto"` and the opt-in `auto_retry_cpu_on_mps_error` (CLI `--allow-cpu-retry`, plugin
+`music_allow_cpu_retry`), ACE-Step, Stable Audio, Stable Audio 3 and Diffusers retry once on the CPU
+and record `device_fallback_from`.
 
 `minimax-music3` has no official 8-bit artifact. Its automatic precision runs the large components
 in bfloat16 and the condition encoder and vocoder in float32 (an explicit `bfloat16` changes only
