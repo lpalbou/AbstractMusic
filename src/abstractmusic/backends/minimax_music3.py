@@ -1260,7 +1260,13 @@ class MiniMaxMusic3Backend:
         except MusicRequestError as error:
             raise MiniMaxMusic3RequestError(str(error)) from None
         instrumental = instrumental_flag or lyrics_in is None or is_instrumental_lyrics(lyrics_in)
-        lyrics_dropped = bool(instrumental_flag and lyrics_in is not None and not is_instrumental_lyrics(lyrics_in))
+        if instrumental_flag and lyrics_in is not None and not is_instrumental_lyrics(lyrics_in):
+            # Never a dropped request field: the two contradict, the caller removes one.
+            raise MiniMaxMusic3RequestError(
+                "MiniMax-Music3: instrumental=True and lyrics were both given; the lyrics would not be sung. "
+                "Remove one of the two: the lyrics (CLI: --lyrics/--lyrics-file) for an instrumental piece, or "
+                "instrumental=True (CLI: --instrumental) to sing them."
+            )
         if instrumental:
             lyrics = contract.INSTRUMENTAL_LYRICS
         else:
@@ -1280,12 +1286,6 @@ class MiniMaxMusic3Backend:
         advisories.extend(conflicts)
         if _tempo_was_requested(users_caption, extra):
             advisories.append(("tempo_request_is_a_hint", TEMPO_HINT_NOTE))
-        if lyrics_dropped:
-            advisories.append((
-                "lyrics_dropped_for_instrumental",
-                "Both lyrics and instrumental=True were given: the instrumental request wins and the lyrics are not "
-                "sung. Drop instrumental=True (CLI: --instrumental) to sing them.",
-            ))
         if instrumental and lyrics_in is None and not instrumental_flag and _prompt_asks_for_a_voice(users_caption):
             advisories.append((
                 "no_lyrics_instrumental",
@@ -1513,8 +1513,6 @@ class MiniMaxMusic3Backend:
             "license_url": LICENSE_URL,
             "license_conditions": LICENSE_CONDITIONS,
         }
-        if lyrics_dropped:
-            metadata["lyrics_dropped_for_instrumental"] = True
         warning_codes: List[str] = [code for code, _message in advisories]
         if advisories:
             metadata["notes"] = tuple(message for _code, message in advisories)

@@ -30,6 +30,10 @@ from .backends.base_backend import MusicBackend
 _UNSET = object()
 
 
+#: Request keys a backend reads as the length, besides duration_s.
+_DURATION_ALIASES = ("seconds", "music_length_ms")
+
+
 @dataclass
 class MusicManager:
     """High-level orchestrator for music/audio generation tasks."""
@@ -189,6 +193,12 @@ class MusicManager:
         vocal_language = kwargs.pop("vocal_language", None)
         negative_prompt = kwargs.pop("negative_prompt", None)
         duration_s = kwargs.pop("duration_s", None)
+        # A length the caller gave under a backend's own name (MiniMax-Music3 `seconds`) is theirs too.
+        given = duration_s is not None or any(kwargs.get(k) is not None for k in _DURATION_ALIASES)
+        duration_source = "request" if given else None
+        if not given and block is not None and block.output.default_duration_s is not None:
+            # One default per model on every surface: the block's, recorded with its source.
+            duration_s, duration_source = block.output.default_duration_s, "model_default"
         num_inference_steps = kwargs.pop("num_inference_steps", None)
         guidance_scale = kwargs.pop("guidance_scale", None)
         seed = kwargs.pop("seed", None)
@@ -201,6 +211,9 @@ class MusicManager:
             format_source = "model_default" if output_format else None
         sample_rate = kwargs.pop("sample_rate", None)
         composition_plan = kwargs.pop("composition_plan", None)
+        # A plan a planning step compiled outside the manager (the CLI plans itself): not the
+        # caller's request value; attached below only to a model that takes a plan.
+        planned_plan = kwargs.pop("planned_composition_plan", None)
 
         model_name = (getattr(caps, "model_id", None) if caps is not None else None) or self.model_id
         if block is not None:
@@ -290,6 +303,14 @@ class MusicManager:
             else:
                 request_metadata = plan_meta
 
+        if composition_plan is None and planned_plan is not None and (
+            block is None or block.inputs.composition_plan.supported
+        ):
+            composition_plan = planned_plan
+            if isinstance(request_metadata, dict):
+                request_metadata = {**request_metadata, "composition_plan_source": "planner"}
+            else:
+                request_metadata = {"composition_plan_source": "planner"}
         if instrumental and not (block is not None and block.controls.instrumental_switch.support == "inherent"):
             # Backends read the flag from `extra` (an "inherent" switch is satisfied by
             # construction and is not sent).
@@ -330,6 +351,8 @@ class MusicManager:
             merged["format_source"] = format_source
         merged["task"] = task
         merged["task_source"] = task_source
+        if duration_source and "duration_source" not in merged:
+            merged["duration_source"] = duration_source
         asset = replace(asset, metadata=merged)
         return self._maybe_store(asset, tags={"kind": "generated_media", "modality": "audio", "task": task})
 

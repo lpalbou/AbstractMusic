@@ -1,8 +1,7 @@
 """Packaged model capability registry for AbstractMusic.
 
-The asset `assets/music_model_capabilities.json` is the source of truth (edited by hand;
-the one-off migration scripts under `untracked/` produced earlier versions and are not
-re-run). Every record carries a typed `capabilities` block (see `capabilities.py`); the
+The asset `assets/music_model_capabilities.json` is the source of truth, edited by hand.
+Every record carries a typed `capabilities` block (see `capabilities.py`); the
 older flat keys (`supports_lyrics`, `max_duration_s`, ...) are derived from it.
 """
 

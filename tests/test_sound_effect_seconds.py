@@ -139,8 +139,10 @@ def test_switching_checkpoint_unloads_the_previous_one(sa3_capability):
 @pytest.mark.unit
 def test_unknown_sa3_model_is_refused_not_replaced(sa3_capability):
     cap = sa3_capability()
-    with pytest.raises(ValueError, match="StableAudio3Backend supports model_id"):
+    with pytest.raises(ValueError, match="abstractmusic:stable-audio-3 does not run"):
         cap.generate("laser gunshot", task="text_to_audio", model="stabilityai/stable-audio-open-small")
+    with pytest.raises(ValueError, match="StableAudio3Backend supports model_id"):
+        cap.generate("laser gunshot", task="text_to_audio", model="stabilityai/stable-audio-3-tiny-sfx")
 
 
 @pytest.mark.unit
@@ -185,13 +187,40 @@ def test_library_backend_default_length_follows_the_checkpoint(monkeypatch):
 
 
 @pytest.mark.unit
-def test_sound_effect_task_defaults_to_five_seconds_on_any_backend(sa3_capability):
-    """The 5 s default belongs to the TASK (text_to_audio), not only to the SFX checkpoint:
-    a sound effect routed to any backend without a length asks it for 5 s; music asks nothing."""
+def test_sound_effect_length_is_the_model_default_on_every_surface(sa3_capability, monkeypatch, tmp_path):
+    """One default per model: the block's output.default_duration_s (SA3 SFX: 5 s, SA3 music:
+    30 s), the same through AbstractCore, MusicManager and the CLI, recorded as
+    duration_source="model_default". No length is invented for a task."""
 
+    import abstractmusic.backends.stable_audio_3 as sa3
+    from abstractmusic.cli import main
+    from abstractmusic.model_capabilities import default_registry
+    from abstractmusic.music_manager import MusicManager
     from abstractmusic.types import GeneratedAsset
 
-    class Capture:
+    sfx_default = default_registry().get("stabilityai/stable-audio-3-small-sfx").capabilities.output.default_duration_s
+    assert sfx_default == 5.0
+    cap = sa3_capability()
+    cap.generate("laser gunshot", task="text_to_audio", model="small-sfx")
+    assert _FakeRuntime.instances[-1].calls[-1]["duration_s"] == sfx_default
+    assert cap.last_metadata["duration_source"] == "model_default"
+    cap.generate("calm piano", task="text_to_music", model="small-music")
+    assert _FakeRuntime.instances[-1].calls[-1]["duration_s"] == 30.0
+
+    monkeypatch.setattr(sa3, "_StableAudio3Runtime", _FakeRuntime)
+    manager = MusicManager(backend=sa3.StableAudio3Backend(config=sa3.StableAudio3BackendConfig(model_id="small-sfx")))
+    asset = manager.generate_audio("gunshot", task="text_to_audio")
+    assert _FakeRuntime.instances[-1].calls[-1]["duration_s"] == sfx_default
+    assert asset.metadata["duration_source"] == "model_default"
+    asset = manager.generate_audio("gunshot", task="text_to_audio", duration_s=2)
+    assert _FakeRuntime.instances[-1].calls[-1]["duration_s"] == 2 and asset.metadata["duration_source"] == "request"
+
+    out = tmp_path / "sfx.wav"
+    assert main(["--backend", "stable-audio-3", "--model-id", "stabilityai/stable-audio-3-small-sfx", "t2m", "gunshot",
+                 "--task", "text_to_audio", "--out", str(out), "--metadata-out", str(tmp_path / "m.json")]) == 0  # fmt: skip
+    assert _FakeRuntime.instances[-1].calls[-1]["duration_s"] == sfx_default
+
+    class Capture:  # an injected backend with no registry model: no default is invented
         backend_id = "capture"
         requests = []
 
@@ -201,6 +230,4 @@ def test_sound_effect_task_defaults_to_five_seconds_on_any_backend(sa3_capabilit
 
     cap = sa3_capability({"music_backend_instance": Capture()})
     cap.generate("laser gunshot", task="text_to_audio")
-    assert Capture.requests[-1].duration_s == 5.0
-    cap.generate("calm piano", task="text_to_music")
     assert Capture.requests[-1].duration_s is None

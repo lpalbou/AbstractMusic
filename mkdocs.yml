@@ -1,5 +1,5 @@
 site_name: AbstractMusic
-site_description: Model-agnostic local music and audio generation abstractions for the Abstract ecosystem
+site_description: Model-agnostic remote and local music and audio generation for the Abstract ecosystem, with a typed capability description per model
 site_url: https://lpalbou.github.io/AbstractMusic/
 repo_name: lpalbou/AbstractMusic
 repo_url: https://github.com/lpalbou/AbstractMusic
@@ -10,6 +10,7 @@ theme:
 nav:
   - Home: README.md
   - Getting Started: getting-started.md
+  - Capabilities: capabilities.md
   - REPL Guide: repl.md
   - API: api.md
   - Architecture: architecture.md

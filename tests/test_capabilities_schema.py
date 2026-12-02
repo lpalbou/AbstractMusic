@@ -51,7 +51,7 @@ EL, MM, MG, ACE, XL, HEART = (
     "ACE-Step/acestep-v15-xl-turbo-diffusers",
     "HeartMuLa/HeartMuLa-oss-3B-happy-new-year",
 )
-ADH = {"rate": 0.5, "n": 4, "metric": "share_of_clips", "note": None}
+ADH = [{"condition": "plain request", "rate": 0.5, "n": 4, "metric": "share_of_clips", "note": None}]
 
 
 # (model, path, value, message): one contradiction each.
@@ -66,15 +66,20 @@ CASES = [
     (ACE, "controls.structure.adherence", ADH, "support is not established but gives adherence"),
     (ACE, "controls.structure.requires", ["lyrics"], "support is not established but gives requires"),
     # adherence
-    (MM, "controls.tempo.adherence.rate", 1.5, "between 0 and 1"),
-    (MM, "controls.tempo.adherence.rate", -0.1, "between 0 and 1"),
-    (MM, "controls.tempo.adherence.rate", None, "rate must be a number"),
-    (MM, "controls.tempo.adherence.n", 0, "positive integer"),
-    (MM, "controls.tempo.adherence.n", None, "positive integer"),
-    (MM, "controls.tempo.adherence.n", True, "positive integer"),
-    (MM, "controls.tempo.adherence.n", 2.5, "positive integer"),
-    (MM, "controls.tempo.adherence.metric", "mean", "must be one of"),
-    (MM, "controls.tempo.adherence.metric", None, "metric must be one of"),
+    (MM, "controls.tempo.adherence.0.rate", 1.5, "between 0 and 1"),
+    (MM, "controls.tempo.adherence.0.rate", -0.1, "between 0 and 1"),
+    (MM, "controls.tempo.adherence.0.rate", None, "rate must be a number"),
+    (MM, "controls.tempo.adherence.0.n", 0, "positive integer"),
+    (MM, "controls.tempo.adherence.0.n", None, "positive integer"),
+    (MM, "controls.tempo.adherence.0.n", True, "positive integer"),
+    (MM, "controls.tempo.adherence.0.n", 2.5, "positive integer"),
+    (MM, "controls.tempo.adherence.0.metric", "mean", "must be one of"),
+    (MM, "controls.tempo.adherence.0.metric", None, "metric must be one of"),
+    (MM, "controls.tempo.adherence.0.condition", None, "condition is required"),
+    (MM, "controls.tempo.adherence.0.condition", "  ", "non-empty string"),
+    (MM, "controls.tempo.adherence", [], "non-empty list of records"),
+    (MM, "controls.tempo.adherence", {"condition": "x", "rate": 0.5, "n": 4, "metric": "share_of_clips", "note": None}, "non-empty list of records"),
+    (MM, "controls.key.adherence.1.condition", "--keyscale (the backend writes 'key is X, and scale is Y.' into the caption)", "lists a condition twice"),
     # ranges, defaults, values
     (MM, "controls.tempo.range", [300, 20], "min <= max"),
     (MM, "controls.tempo.range", [20, 100, 300], "[min, max]"),
@@ -371,3 +376,39 @@ def test_no_unrunnable_record_is_recommended():
     from abstractmusic.model_capabilities import is_runnable_status
 
     assert all(is_runnable_status(s.status) for s in reg.list_models() if s.recommended)
+
+
+@pytest.mark.unit
+def test_no_shipped_text_cites_a_scratch_path():
+    """Users read the registry through `abstractmusic models --json` and the plugin: no string in
+    it, and no file under src/, may point into the untracked scratch area."""
+
+    from pathlib import Path
+
+    def strings(value):
+        if isinstance(value, str):
+            yield value
+        elif isinstance(value, dict):
+            for item in value.values():
+                yield from strings(item)
+        elif isinstance(value, list):
+            for item in value:
+                yield from strings(item)
+
+    assert [s for s in strings(_asset()) if "untracked/" in s] == []
+    src = Path(__file__).resolve().parents[1] / "src"
+    offenders = [str(path.relative_to(src)) for path in src.rglob("*")
+                 if path.is_file() and path.suffix in {".py", ".json", ".md", ".txt", ".toml"}
+                 and "untracked/" in path.read_text(encoding="utf-8", errors="replace")]
+    assert offenders == []
+
+
+
+@pytest.mark.unit
+def test_adherence_is_one_record_per_condition_and_the_first_is_the_default_request():
+    caps = default_registry().capabilities(MM)
+    lyrics, key, tempo = caps.inputs.lyrics.adherence, caps.controls.key.adherence, caps.controls.tempo.adherence
+    assert [(a.rate, a.n) for a in lyrics] == [(0.55, 28), (0.97, 12)] and "one-line caption" in lyrics[0].condition
+    assert [(a.rate, a.n) for a in key] == [(0.75, 8), (0, 6), (0.5, 6)] and key[0].condition.startswith("--keyscale")
+    assert caps.controls.key.primary_adherence is key[0] and len(tempo) == 1 and caps.controls.seed.primary_adherence is None
+    assert caps.controls.time_signature.adherence is None

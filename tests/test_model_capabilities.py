@@ -155,7 +155,7 @@ def test_acestep_registry_tracks_supported_route():
 
     assert spec.recommended is True
     assert spec.default_for_backend is True
-    assert spec.status == "validated-mps-bf16-cpu-fallback"
+    assert spec.status == "validated-mps-bf16"  # the automatic CPU fallback no longer exists
     assert spec.backend_kinds[0] == "acestep"
     assert spec.dependency_extra == "acestep"
     assert "Public `acestep` catalog entry" in spec.notes

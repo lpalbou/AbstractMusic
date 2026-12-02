@@ -60,7 +60,8 @@ def _assert_complete(block: dict, where: str) -> None:
         assert set(block["controls"][name]) == _keyset(Feature), f"{where}.controls.{name}"
         adherence = block["controls"][name]["adherence"]
         if adherence is not None:
-            assert set(adherence) == _keyset(Adherence)
+            assert isinstance(adherence, list) and adherence, f"{where}.controls.{name}"
+            assert all(set(record) == _keyset(Adherence) for record in adherence)
     for name in ("vocals", "instrumental"):
         assert set(block["content"][name]) == _keyset(ContentMode), f"{where}.content.{name}"
     assert set(block["output"]) == _keyset(Output), where
@@ -116,7 +117,7 @@ def test_omitting_a_key_is_refused_and_null_is_accepted():
     "path, value, message",
     [
         (("inputs", "lyrics", "support"), "yes", "must be one of"),
-        (("controls", "seed", "adherence"), {"rate": 2, "n": 3, "metric": "share_of_clips", "note": None}, "between 0 and 1"),
+        (("controls", "seed", "adherence"), [{"condition": "plain", "rate": 2, "n": 3, "metric": "share_of_clips", "note": None}], "between 0 and 1"),
         (("output", "duration_semantics"), "fixed_set", "duration_set_s"),
         (("output", "channels"), 0, "positive integer"),
         (("evidence", "tasks"), ["code", "not_established"], "cannot be combined"),
@@ -283,8 +284,8 @@ def test_the_matrix_is_generated_from_the_blocks():
     row = next(line for line in lines if line.startswith("| MiniMaxAI/MiniMax-Music3 "))
     cells = [cell.strip() for cell in row.strip("|").split("|")]
     by_column = dict(zip(MATRIX_COLUMNS, cells))
-    assert by_column["tempo"] == "prompt (12% of 25)" and by_column["key"] == "prompt (68% of 25)"
-    assert by_column["lyrics"] == "native (median recall 77%, n=14)" and by_column["commercial"] == "conditional"
+    assert by_column["tempo"] == "prompt (10% of 20)" and by_column["key"] == "prompt (75% of 8)"
+    assert by_column["lyrics"] == "native (median recall 55%, n=28)" and by_column["instrumental_switch"] == "native (50% of 14)" and by_column["commercial"] == "conditional"
     assert by_column["languages"] == "en,zh,es,fr,ja" and by_column["max_s"] == "360" and by_column["fade"] == "post"
     full = reg.capability_matrix(include_unrunnable=True).strip().splitlines()
     ace = dict(zip(MATRIX_COLUMNS, [c.strip() for c in next(l for l in full if "| acemusic/" in l).strip("|").split("|")]))
@@ -450,7 +451,7 @@ def test_an_instrumental_request_to_a_model_without_instrumentals_is_refused():
     block = default_registry().capabilities("MiniMaxAI/MiniMax-Music3")
     raw = block.to_dict()
     raw["content"]["instrumental"] = {"support": "unsupported", "how": None, "values": None, "note": None}
-    raw["controls"]["instrumental_switch"] = {**raw["controls"]["instrumental_switch"], "support": "unsupported", "note": None}
+    raw["controls"]["instrumental_switch"] = {**raw["controls"]["instrumental_switch"], "support": "unsupported", "adherence": None, "excludes": None, "note": None}
     from abstractmusic.music_manager import MusicManager
 
     backend = _Backend(MusicModelCapabilities.from_dict(raw))
@@ -509,7 +510,7 @@ def test_a_loosely_followed_prompt_control_gets_one_note():
         manager.generate_audio("a song", bpm=120, keyscale="C major")
     codes = [getattr(w.message, "code", "") for w in caught]
     assert codes == ["tempo_request_is_a_hint"], codes  # key: 75% is not low
-    assert "12% of 25 clips" in str(caught[0].message) and "MiniMaxAI/MiniMax-Music3" in str(caught[0].message)
+    assert "10% of 20 clips" in str(caught[0].message) and "MiniMaxAI/MiniMax-Music3" in str(caught[0].message)
     # The backend that emits its own note is not repeated.
     manager, backend = _manager("MiniMaxAI/MiniMax-Music3", own_notes=("tempo_request_is_a_hint",))
     with warnings.catch_warnings(record=True) as caught:

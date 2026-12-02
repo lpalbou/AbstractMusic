@@ -1,0 +1,233 @@
+"""AbstractCore selection guards: no remote capability outranks a local one, a capability
+never runs a model it does not run (whatever route names it), and a host preference that
+AbstractCore did not resolve is refused instead of silently running another backend."""
+
+from __future__ import annotations
+
+import io
+import sys
+import types
+import wave
+
+import pytest
+
+from abstractmusic.model_capabilities import default_registry
+from abstractmusic.prompt_planner import MusicRequestError
+from abstractmusic.types import GeneratedAsset, MusicBackendCapabilities
+
+CAPABILITIES = {
+    "abstractmusic:acemusic": "acemusic",
+    "abstractmusic:elevenlabs-music": "elevenlabs",
+    "abstractmusic:acestep": "acestep",
+    "abstractmusic:stable-audio-3": "stable_audio_3",
+    "abstractmusic:minimax-music3": "minimax",
+    "abstractmusic:stable-audio": "stable_audio",
+    "abstractmusic:diffusers": "diffusers",
+}
+
+
+@pytest.fixture(autouse=True)
+def no_network(monkeypatch):
+    import urllib.request
+
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: (_ for _ in ()).throw(AssertionError("no network")))
+    for name in ("ACEMUSIC_API_KEY", "ELEVENLABS_API_KEY"):
+        monkeypatch.setenv(name, "fake-key")
+
+
+class _Registry:
+    def __init__(self, preferred=None):
+        self.factories = {}
+        self._preferred_backends = {"music": preferred} if preferred else {}
+        self._registrations = {"music": {}}
+
+    def register_music_backend(self, *, backend_id, factory, **kw):
+        self.factories[backend_id] = factory
+        self._registrations["music"][backend_id] = object()
+
+
+class _Owner:
+    def __init__(self, config=None):
+        self.config = dict(config or {})
+
+
+def _capability(backend_id, config=None, preferred=None):
+    from abstractmusic.integrations import abstractcore_plugin as plugin
+
+    registry = _Registry(preferred)
+    plugin.register(registry)
+    return registry.factories[backend_id](_Owner(config))
+
+
+def _wav() -> bytes:
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(8000)
+        w.writeframes(b"\0\0" * 80)
+    return buf.getvalue()
+
+
+class _Fake:
+    def __init__(self, backend_id, model_id):
+        self.backend_id, self.model_id, self.requests = backend_id, model_id, []
+
+    def get_capabilities(self):
+        return MusicBackendCapabilities(model_id=self.model_id, model_capabilities=default_registry().capabilities(self.model_id))
+
+    def generate_audio(self, request):
+        self.requests.append(request)
+        return GeneratedAsset(data=_wav(), mime_type="audio/wav", metadata={"backend": self.backend_id})
+
+
+# --------------------------------------------------------------------------- (a)
+
+
+@pytest.mark.unit
+def test_no_remote_capability_outranks_a_local_one():
+    from abstractmusic.integrations import abstractcore_plugin as plugin
+
+    seen = {}
+
+    class Reg:
+        def register_music_backend(self, *, backend_id, priority, **kw):
+            seen[backend_id] = priority
+
+    plugin.register(Reg())
+    remote = {"abstractmusic:acemusic", "abstractmusic:elevenlabs-music"}
+    assert max(seen[b] for b in remote) < min(p for b, p in seen.items() if b not in remote)
+
+
+# --------------------------------------------------------------------------- (b)
+
+
+def _other_model(backend_id: str) -> str:
+    return "ACE-Step/acestep-v15-xl-turbo-diffusers" if backend_id == "abstractmusic:minimax-music3" else "MiniMaxAI/MiniMax-Music3"
+
+
+def _base_config(backend_id: str) -> dict:
+    # Isolate the model check: ACE Music needs a self-hosted server, Diffusers a checkpoint.
+    if backend_id == "abstractmusic:acemusic":
+        return {"music_acemusic_base_url": "http://acemusic.self-hosted.local:8001"}
+    if backend_id == "abstractmusic:diffusers":
+        return {"music_model_id": "someone/audio-model"}
+    return {}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("backend_id", sorted(CAPABILITIES))
+@pytest.mark.parametrize("route", ["shared key", "per-backend key", "model", "model_id", "music_model_id"])
+def test_a_model_the_capability_does_not_run_is_refused_on_every_route(backend_id, route):
+    other = _other_model(backend_id)
+    runs_on = "abstractmusic:acestep" if backend_id == "abstractmusic:minimax-music3" else "abstractmusic:minimax-music3"
+    config, kwargs = _base_config(backend_id), {}
+    if route == "shared key":
+        config["music_model_id"] = other
+    elif route == "per-backend key":
+        config[f"music_{CAPABILITIES[backend_id]}_model_id"] = other
+    else:
+        kwargs[route] = other
+    cap = _capability(backend_id, config)
+    with pytest.raises(MusicRequestError) as info:
+        cap.t2m("a calm piano piece", planning=False, **kwargs)
+    message = str(info.value)
+    assert other in message and f"runs on {runs_on}" in message, message
+
+
+# --------------------------------------------------------------------------- (c)
+
+
+@pytest.fixture
+def core_2_41(monkeypatch):
+    """An AbstractCore whose selector table does not know minimax-music3 (2.41.0)."""
+
+    known = {"abstractmusic:acemusic", "abstractmusic:elevenlabs-music", "abstractmusic:acestep",
+             "abstractmusic:stable-audio", "abstractmusic:stable-audio-3", "abstractmusic:diffusers"}  # fmt: skip
+
+    def resolve_music_backend_id(*values, allow_unknown=False):
+        for value in values:
+            text = str(value or "").strip().lower().replace("_", "-")
+            if text in known:
+                return text
+            if f"abstractmusic:{text}" in known:
+                return f"abstractmusic:{text}"
+            if allow_unknown and text:
+                return text
+        return None
+
+    pkg = types.ModuleType("abstractcore")
+    caps = types.ModuleType("abstractcore.capabilities")
+    selectors = types.ModuleType("abstractcore.capabilities.music_selectors")
+    selectors.resolve_music_backend_id = resolve_music_backend_id
+    for name, module in (("abstractcore", pkg), ("abstractcore.capabilities", caps),
+                         ("abstractcore.capabilities.music_selectors", selectors)):  # fmt: skip
+        monkeypatch.setitem(sys.modules, name, module)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("preference", ["minimax-music3", "minimax", "MiniMaxAI/MiniMax-Music3", " abstractmusic:minimax-music3 "])
+@pytest.mark.parametrize("where", ["registry", "music_backend", "capabilities_preferred_backends"])
+def test_an_unresolved_preference_for_another_backend_is_refused(core_2_41, preference, where):
+    config = {"music_backend_instance": _Fake("abstractmusic:acestep", "ACE-Step/acestep-v15-xl-turbo-diffusers")}
+    if where == "music_backend":
+        config["music_backend"] = preference
+    elif where == "capabilities_preferred_backends":
+        config["capabilities_preferred_backends"] = {"music": preference}
+    cap = _capability("abstractmusic:acestep", config, preferred=preference if where == "registry" else None)
+    with pytest.raises(MusicRequestError) as info:
+        cap.t2m("a calm piano piece", planning=False)
+    message = str(info.value)
+    assert "this capability is abstractmusic:acestep" in message and "use the full id 'abstractmusic:minimax-music3'" in message
+    assert config["music_backend_instance"].requests == []
+
+
+@pytest.mark.unit
+def test_a_full_id_preference_is_accepted(core_2_41):
+    fake = _Fake("abstractmusic:minimax-music3", "MiniMaxAI/MiniMax-Music3")
+    # The real 2.41.0 table lacks minimax-music3, but the registry selects an exact registered id.
+    cap = _capability("abstractmusic:minimax-music3", {"music_backend_instance": fake}, preferred="abstractmusic:minimax-music3")
+    try:
+        cap.t2m("a calm piano piece", planning=False)
+    except MusicRequestError as error:
+        pytest.fail(f"a full id preference was refused: {error}")
+    assert len(fake.requests) == 1
+
+
+@pytest.mark.unit
+def test_a_per_request_provider_over_a_resolvable_preference_is_accepted(core_2_41):
+    # The host prefers ACE-Step (resolvable); a request's provider= chose Stable Audio 3, which
+    # AbstractCore removes before calling us: no refusal.
+    fake = _Fake("abstractmusic:stable-audio-3", "stabilityai/stable-audio-3-small-music")
+    cap = _capability("abstractmusic:stable-audio-3", {"music_backend_instance": fake}, preferred="abstractmusic:acestep")
+    cap.t2m("a calm piano piece", planning=False)
+    assert len(fake.requests) == 1
+
+
+@pytest.mark.unit
+def test_no_preference_is_accepted(core_2_41):
+    fake = _Fake("abstractmusic:acestep", "ACE-Step/acestep-v15-xl-turbo-diffusers")
+    cap = _capability("abstractmusic:acestep", {"music_backend_instance": fake})
+    cap.t2m("a calm piano piece", planning=False)
+    assert len(fake.requests) == 1
+
+
+@pytest.mark.unit
+def test_without_abstractcore_the_guard_does_nothing(monkeypatch):
+    monkeypatch.setitem(sys.modules, "abstractcore", None)
+    fake = _Fake("abstractmusic:acestep", "ACE-Step/acestep-v15-xl-turbo-diffusers")
+    cap = _capability("abstractmusic:acestep", {"music_backend_instance": fake}, preferred="minimax")
+    cap.t2m("a calm piano piece", planning=False)
+    assert len(fake.requests) == 1
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("route", ["model", "shared key"])
+def test_a_backend_qualified_model_id_names_its_backend(route):
+    """AbstractCore's provider/model form: "minimax-music3/MiniMaxAI/MiniMax-Music3"."""
+
+    qualified = "minimax-music3/MiniMaxAI/MiniMax-Music3"
+    config = {"music_model_id": qualified} if route == "shared key" else {}
+    cap = _capability("abstractmusic:acestep", config)
+    with pytest.raises(MusicRequestError, match="runs on abstractmusic:minimax-music3"):
+        cap.t2m("a calm piano piece", planning=False, **({"model": qualified} if route == "model" else {}))

@@ -349,6 +349,14 @@ def _check_model_for_engine(engine: str, model_id: Optional[str], source: str = 
         return
     if engine == "diffusers" or spec is None:
         return  # the named checkpoint is what loads (or the load fails with its own error)
+    from .model_capabilities import default_registry, is_runnable_status
+
+    if engine in {str(k) for k in spec.backend_kinds} and not is_runnable_status(spec.status):
+        runnable = [s.id for s in default_registry().find_models(backend=engine)]
+        raise MusicRequestError(
+            f"{model_id} ({source}) cannot run here (registry status: {spec.status}). "
+            + (f"Checkpoints that run on --backend {engine}: {', '.join(runnable)}." if runnable else "")
+        )
     if engine not in {str(k) for k in spec.backend_kinds}:
         raise MusicRequestError(
             f"Engine {engine} cannot run {model_id} ({source}); it runs on --backend {_engine_of(spec) or 'none'}."
@@ -384,9 +392,9 @@ def _downloads_enabled_default() -> bool:
     return True
 
 
-#: The CLI's length for engines without their own default; MiniMax-Music3 uses its backend's.
+#: The length for a model the registry gives no default to (a Diffusers checkpoint): the
+#: generic Diffusers backend's own default.
 CLI_DEFAULT_DURATION_S = 10.0
-_ENGINE_DEFAULT_DURATION_S = {"minimax-music3": 30.0}
 
 
 def _duration_given(args: argparse.Namespace) -> bool:
@@ -394,13 +402,30 @@ def _duration_given(args: argparse.Namespace) -> bool:
 
 
 def _duration(args: argparse.Namespace) -> float:
-    """The length to generate: --duration, else the engine's default."""
+    """The length to generate: --duration, else the model's own default (the registry
+    block's output.default_duration_s, the same on every surface)."""
 
+    return _duration_and_source(args)[0]
+
+
+def _duration_and_source(args: argparse.Namespace) -> tuple[float, str]:
     value = getattr(args, "duration", None)
     if value is not None:
-        return float(value)
-    backend = _engine_name(args).strip().lower()
-    return float(_ENGINE_DEFAULT_DURATION_S.get(backend, CLI_DEFAULT_DURATION_S))
+        return float(value), "request"
+    spec = _args_model_spec(args)
+    default = spec.capabilities.output.default_duration_s if spec is not None and spec.capabilities else None
+    if default is not None:
+        return float(default), "model_default"
+    return CLI_DEFAULT_DURATION_S, "cli_default"
+
+
+def _args_model_spec(args: argparse.Namespace) -> Any:
+    """The registry record of the model this command runs (None when the registry does not list it)."""
+
+    model_id = getattr(args, "model_id", None) or (
+        _default_model_id_for_backend(_engine_name(args)) if _engine_name(args) else None
+    )
+    return _registry_spec(str(model_id)) if model_id else None
 
 
 def _downloads_allowed(args: argparse.Namespace) -> bool:
@@ -975,6 +1000,14 @@ def _make_manager_from_args(args: argparse.Namespace):
     if backend_kind == "acemusic":
         from .backends.acemusic import AceMusicBackend, AceMusicBackendConfig
 
+        base_url = str(getattr(args, "acemusic_base_url", None) or "").strip()
+        if not base_url or base_url.rstrip("/") == _acemusic_hosted_base_url().rstrip("/"):
+            # No request ever leaves for a host known to have retired this API.
+            raise MusicRequestError(
+                f"The hosted ACE Music API ({_acemusic_hosted_base_url()}) is retired (HTTP 410): pass "
+                "--acemusic-base-url with the URL of a self-hosted ACE-Step API server."
+            )
+
         cfg = AceMusicBackendConfig(
             base_url=str(getattr(args, "acemusic_base_url", None) or _acemusic_default_base_url()),
             api_key=getattr(args, "acemusic_api_key", None) or _acemusic_default_api_key(),
@@ -1458,16 +1491,6 @@ def _model_block(mm: Any) -> Any:
     return getattr(caps, "model_capabilities", None) if caps is not None else None
 
 
-def _planned_plan_for(mm: Any, planned: Any) -> Any:
-    """The planner's composition plan goes only to a model that takes one; its sections and
-    styles are already in the compiled prompt and lyrics, so nothing is dropped."""
-
-    block = _model_block(mm)
-    if block is not None and not block.inputs.composition_plan.supported:
-        return None
-    return planned
-
-
 def _task_for(args: argparse.Namespace, mm: Any) -> Optional[str]:
     """--task, else None: MusicManager uses the model's own task and records it
     (task_source); a model that does not make music says so here on stderr."""
@@ -1533,11 +1556,28 @@ def _planning_preflight(args: argparse.Namespace, mm: Any, lyrics: Optional[str]
     block = _model_block(mm)
     if block is None:
         return
+    # The whole request as the user gave it, decided as MusicManager decides a direct call:
+    # every refusal the manager gives for a caller value is a refusal here too.
     features = {
         "prompt": str(getattr(args, "prompt", "") or "x"),
         "lyrics": lyrics,
         "auto_lyrics": bool(getattr(args, "auto_lyrics", False)),
+        "instrumental": bool(getattr(args, "instrumental", False)),
         "negative_styles": list(_split_style_values(getattr(args, "negative_styles", None))) or None,
+        "positive_styles": list(_split_style_values(getattr(args, "positive_styles", None))) or None,
+        "vocal_language": getattr(args, "vocal_language", None),
+        "negative_prompt": getattr(args, "negative", None),
+        "duration_s": _duration(args),
+        "num_inference_steps": getattr(args, "steps", None),
+        "guidance_scale": getattr(args, "guidance_scale", None),
+        "seed": getattr(args, "seed", None),
+        "format": getattr(args, "format", None),
+        "bpm": getattr(args, "bpm", None),
+        "keyscale": getattr(args, "keyscale", None),
+        "timesignature": getattr(args, "timesignature", None),
+        "composition_plan": _load_composition_plan(getattr(args, "composition_plan", None)),
+        "allow_early_end": bool(getattr(args, "allow_early_end", False)) or None,
+        "fade_out_s": getattr(args, "fade_out_s", None),
     }
     if getattr(args, "task", None):
         features["task"] = args.task
@@ -1560,6 +1600,7 @@ def _request_fields(args: argparse.Namespace, mm: Any, plan_meta: dict[str, Any]
     if not_sent:
         metadata["planner_values_not_sent"] = dict(not_sent)
     fields = {k: v for k, v in send.items() if v is not None}
+    metadata["duration_s"], metadata["duration_source"] = _duration_and_source(args)
     if bool(getattr(args, "instrumental", False)):
         fields["instrumental"] = True  # B3: the manager decides from the model's capabilities
     return fields, metadata
@@ -1576,9 +1617,9 @@ def _cmd_t2m_with_notes(args: argparse.Namespace, mm: Any) -> int:
     _planning_preflight(args, mm, user_lyrics)
     prompt, lyrics, plan_meta, planned_composition_plan = _resolve_generation_text(args, str(args.prompt), user_lyrics)
     fields, request_metadata = _request_fields(args, mm, plan_meta)
-    composition_plan = _load_composition_plan(getattr(args, "composition_plan", None)) or _planned_plan_for(
-        mm, planned_composition_plan
-    )
+    # The user's --composition-plan is theirs (checked as a request value); the planner's
+    # plan is handed over as planned: the manager attaches it only to a model that takes one.
+    composition_plan = _load_composition_plan(getattr(args, "composition_plan", None))
 
     note = getattr(args, "_engine_note", None)
     if note:
@@ -1601,6 +1642,7 @@ def _cmd_t2m_with_notes(args: argparse.Namespace, mm: Any) -> int:
                 negative_prompt=args.negative,
                 lyrics=lyrics,
                 composition_plan=composition_plan,
+                planned_composition_plan=None if composition_plan is not None else planned_composition_plan,
                 metadata=request_metadata,
                 **fields,
                 **_backend_extra_kwargs(args),
@@ -1842,9 +1884,7 @@ class MusicREPL(cmd.Cmd):
             self.args, prompt, user_lyrics
         )
         fields, request_metadata = _request_fields(self.args, mm, plan_meta)
-        composition_plan = _load_composition_plan(getattr(self.args, "composition_plan", None)) or _planned_plan_for(
-            mm, planned_composition_plan
-        )
+        composition_plan = _load_composition_plan(getattr(self.args, "composition_plan", None))
         duration = _duration(self.args)
         model_suffix = ""
         if getattr(self.args, "model_id", None) is None and self._default_model_for_engine(backend_kind):
@@ -1865,6 +1905,7 @@ class MusicREPL(cmd.Cmd):
                     negative_prompt=getattr(self.args, "negative", None),
                     lyrics=request_lyrics,
                     composition_plan=composition_plan,
+                    planned_composition_plan=None if composition_plan is not None else planned_composition_plan,
                     metadata=request_metadata,
                     **fields,
                     **_backend_extra_kwargs(self.args),

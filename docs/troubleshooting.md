@@ -106,8 +106,8 @@ CLI, a checkpoint alias such as `--backend stable-audio-3-medium` together with 
 ERROR: The ACE Music endpoint at https://api.acemusic.ai has retired this API (https://api.acemusic.ai/v1/chat/completions answered that it is retired). This backend speaks the ACE-Step chat-completions protocol (/v1/chat/completions, /v1/models) served by self-hosted ACE-Step API servers; the hosted ACE Music service's task API (/v1/tasks) is not implemented in this version. Set base_url to an ACE-Step API server, or use another engine.
 ```
 
-`--backend acemusic` without `--acemusic-base-url` sends to `https://api.acemusic.ai`, which has
-retired this API. Point it at a self-hosted ACE-Step API server, or use another engine:
+The hosted service at `https://api.acemusic.ai` has retired this API. Point the backend at a
+self-hosted ACE-Step API server, or use another engine:
 
 ```bash
 export ACEMUSIC_API_KEY=...   # the key of your ACE-Step API server
@@ -140,9 +140,8 @@ Music API access: upgrade to a plan with API access, or use another engine.
 
 Requests ElevenLabs refuses before any call: a duration outside 3 to 600 s; a prompt over 4,100
 characters; a format other than MP3; a seed in prompt mode (a seed is honoured only together with
-lyrics, a negative prompt or a composition plan); `--style` or `--negative-style` beside a prompt
-(they become a composition plan, and ElevenLabs takes a plan or a prompt, not both: on the CLI,
-write the styles into the prompt); an `--elevenlabs-output-format` that is not an `mp3_*` value.
+lyrics, a negative prompt or a composition plan); a composition plan beside a non-empty prompt (put
+the prompt's content in the plan); an `--elevenlabs-output-format` that is not an `mp3_*` value.
 
 `music_v1` is deprecated by ElevenLabs (removal 2027-01-31, replacement `music_v2_5`, not yet
 supported here); results carry a `deprecation` entry.
@@ -406,8 +405,12 @@ audio was saved, the CLI prints a warning and exits 0: the WAV is complete.
 
 Put every section tag on its own line (`[verse]`, `[chorus]`, ...); check the text sent with
 `--print-plan` (the metadata's `lyrics_sent` shows the lyrics as sent, including any structure
-fill). Lyrics much shorter than the duration are sung early, and the rest of the song is
-instrumental. Adherence varies with the seed: try a few. Read the
+fill). Write the description as a structured caption (`Global Metadata`, `Vocal Details`,
+`Arrangement`; see [Writing the description and the lyrics](minimax-music3.md#writing-the-description-and-the-lyrics)):
+in the measurements, lyrics under a structured caption were sung with a median of 97% of the words
+recognised, against 55% under a one-line description. Lyrics much shorter than the duration are
+sung early, and the rest of the song is instrumental. Adherence varies with the seed: try a few.
+Read the
 `NOTE:` lines printed before generation:
 
 - "the prompt asks for a voice but no lyrics were given": without lyrics the request is
@@ -419,11 +422,12 @@ instrumental. Adherence varies with the seed: try a few. Read the
 
 ### The tempo or key is not what I asked for
 
-`--bpm` is written into the caption, but the model follows it rarely (within 10% of the request on
-2 of 12 measured clips; a higher `--guidance-scale` did not change that much). Generate several
+`--bpm` is written into the caption, but the model does not follow tempo requests (within 10% of
+the request on 5 of 20 measured clips; `--guidance-scale 2.5` did not fix it). Generate several
 seeds on short clips, measure or listen, and render the closest at full length: a longer request
 with the same seed starts with the same music. `--keyscale` is followed in most cases (6 of 8
-measured clips); if a take is off, try another seed. See
+measured clips); a key written only as words in a one-sentence description was not (0 of 6). If a
+take is off, try another seed. See
 [How closely requests are followed](minimax-music3.md#how-closely-requests-are-followed).
 
 ### A NOTE says the prompt and an option disagree
@@ -434,9 +438,9 @@ option's value is added, so the model receives both. Remove one of them for a cl
 
 ### An instrumental piece contains vocal sounds
 
-Say in the description that the piece is instrumental (for example "instrumental, no vocals"). The
-model can still add brief vocalizations (0 to 3.5 s on four measured 30 s prompts); try another
-seed.
+Say in the description that the piece is instrumental (for example "instrumental, no vocals", or a
+`Vocal Details` section that says there are no vocals). The model can still add vocal sounds: on
+14 measured instrumental clips, 7 had none and 3 had 4 s or more. Try another seed.
 
 ### "non-finite audio" or a numerical error
 

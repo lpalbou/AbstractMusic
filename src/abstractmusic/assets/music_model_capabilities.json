@@ -915,7 +915,7 @@
       "dependency_extra": "minimax-music3",
       "dependency_extras": ["minimax-music3", "minimax-music3-mlx"],
       "source_url": "https://huggingface.co/MiniMaxAI/MiniMax-Music3",
-      "notes": "Lyrics plus a music description to a full song with vocals, or an instrumental, up to 6 minutes, 44.1 kHz stereo (the model card says 32 kHz; the published vocoder config and weights produce 44.1 kHz). AbstractMusic owns the inference runtime under abstractmusic.runtimes.minimax_music3 (MLX on Apple silicon; torch on CUDA, MPS and CPU) and reads only the Hugging Face component folders (~28.6 GB, downloaded only on explicit request); the repository's duplicate legacy-format weights (qwen_7B/, flowmatching_vae.pth, dav.pth) are never downloaded. The requested duration is the length of the result; allow_early_end lets the model end the song itself, which can make it shorter. Size lyrics to the duration (roughly 1.5 to 2.5 sung words per second): once the words run out the model fills the remaining time with instrumental or wordless vocal passages. No negative prompt and no reference audio. License: commercial_allowed is false in this registry's single meaning of the field (any user may use the model commercially under the published license without a separate agreement): above USD 20 million yearly revenue MiniMax's written authorization is required, the same reason the Stability AI Community License rows are false. Below that threshold commercial use is allowed under the conditions in license_conditions; the LICENSE file at license_url is the authority. The block's licence.commercial_use says conditional. Requests in the caption: a key request is followed in most cases (6 of 8 clips in the exact key), a tempo request rarely (1 of 12 clips within 5% of the requested bpm, 2 of 12 within 10%; 30 s clips, MLX); generate several seeds when the tempo matters.",
+      "notes": "Lyrics plus a music description to a full song with vocals, or an instrumental, up to 6 minutes, 44.1 kHz stereo (the model card says 32 kHz; the published vocoder config and weights produce 44.1 kHz). AbstractMusic owns the inference runtime under abstractmusic.runtimes.minimax_music3 (MLX on Apple silicon; torch on CUDA, MPS and CPU) and reads only the Hugging Face component folders (~28.6 GB, downloaded only on explicit request); the repository's duplicate legacy-format weights (qwen_7B/, flowmatching_vae.pth, dav.pth) are never downloaded. The requested duration is the length of the result; allow_early_end lets the model end the song itself, which can make it shorter. Size lyrics to the duration (roughly 1.5 to 2.5 sung words per second): once the words run out the model fills the remaining time with instrumental or wordless vocal passages. No negative prompt and no reference audio. License: commercial_allowed is false in this registry's single meaning of the field (any user may use the model commercially under the published license without a separate agreement): above USD 20 million yearly revenue MiniMax's written authorization is required, the same reason the Stability AI Community License rows are false. Below that threshold commercial use is allowed under the conditions in license_conditions; the LICENSE file at license_url is the authority. The block's licence.commercial_use says conditional. Requests in the caption: a key request through --keyscale is followed in most cases (6 of 8 clips in the exact key); a tempo request is not followed (2 of 20 clips within 5% of the requested bpm, 5 of 20 within 10%; 30 s clips, shipped CLI, MLX); generate several seeds when the tempo matters. Lyrics are sung far more completely with a structured caption (median word recall 0.97 on 12 clips) than with a one-line caption (0.55 on 28 clips).",
       "deprecation": null,
       "capabilities": {
         "schema_version": 1,
@@ -927,16 +927,26 @@
             "range": null,
             "default": null,
             "values": null,
-            "adherence": {
-              "rate": 0.77,
-              "n": 14,
-              "metric": "median_word_recall",
-              "note": "14 English vocal clips, AbstractMusic MLX runtime (untracked/minimax-music3/listen/ADHERENCE.md 'Answers so far' 9; the file was marked PARTIAL on 2026-12-01): median word recall 0.77, range 0.33-0.97, 6 of 14 at 0.8 or more; precision median 0.98. Speech recognition (Whisper large-v3 with a hallucination filter): a word it does not hear counts as missed, so recall is a lower bound. Lyrics sized to the duration sing more completely: 0.99 on the 180 s and 360 s songs (293 and 645 words)."
-            },
+            "adherence": [
+              {
+                "condition": "one-line caption with lyrics (the default request)",
+                "rate": 0.55,
+                "n": 28,
+                "metric": "median_word_recall",
+                "note": "Median share of the requested words recognized 0.55 (mean 0.51, range 0.00 to 1.00; at least 0.8 on 3 of 28 clips): 28 clips with a one-line caption and 60-word lyrics; 30 s clips, shipped CLI, MLX runtime, Apple silicon; speech recognition, the union of three Whisper passes (a lower bound; chance level 0.02 to 0.24)."
+              },
+              {
+                "condition": "structured caption (Global Metadata / Vocal Details / Arrangement) with lyrics",
+                "rate": 0.97,
+                "n": 12,
+                "metric": "median_word_recall",
+                "note": "Median share of the requested words recognized 0.97 (mean 0.93, range 0.82 to 1.00; at least 0.8 on 12 of 12 clips): 12 clips with dense, sparse, tongue-twister and numbers-and-names lyrics; 30 s clips, shipped CLI, MLX runtime, Apple silicon; speech recognition, the union of three Whisper passes (a lower bound; chance level 0.02 to 0.24)."
+              }
+            ],
             "requires": null,
             "excludes": null,
             "model_supports": null,
-            "note": "Size lyrics to the requested duration (see limits.lyrics_words_per_second)."
+            "note": "Size lyrics to the requested duration (see limits.lyrics_words_per_second), and use a structured caption: lyrics are sung far more completely with one (see adherence). Method: docs/minimax-music3.md, 'How closely requests are followed'."
           },
           "section_tags": {"support": "native", "range": null, "default": null, "values": ["intro", "verse", "pre-chorus", "chorus", "post-chorus", "bridge", "instrumental", "solo", "outro"], "adherence": null, "requires": null, "excludes": null, "model_supports": null, "note": null},
           "vocal_language": {
@@ -944,12 +954,15 @@
             "range": null,
             "default": null,
             "values": "any",
-            "adherence": {
-              "rate": 1,
-              "n": 5,
-              "metric": "share_of_clips",
-              "note": "English, Mandarin, Spanish, French, Japanese, one seed each: each detected as requested (untracked/minimax-music3/listen/ADHERENCE.md 'Answers so far' 10; word accuracy measured for English only)."
-            },
+            "adherence": [
+              {
+                "condition": "vocal_language (the backend writes the language into the caption), one clip per language",
+                "rate": 1,
+                "n": 5,
+                "metric": "share_of_clips",
+                "note": "One clip per language (English, Mandarin, Spanish, French, Japanese; one seed each), identified by speech-recognition language identification with an earlier method (runtime path, mono front end): not comparable with the other figures of this block; a wider run is pending. Word accuracy was not measured."
+              }
+            ],
             "requires": null,
             "excludes": null,
             "model_supports": null,
@@ -962,8 +975,8 @@
           "composition_plan": {"support": "unsupported", "range": null, "default": null, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": null, "note": "Refused by the backend; planning renders a plan's sections and styles into the lyrics and the caption."}
         },
         "content": {
-          "vocals": {"support": "supported", "how": "lyrics", "values": ["en", "zh", "es", "fr", "ja"], "note": "Measured: each language detected as requested on one clip (untracked/minimax-music3/listen/ADHERENCE.md)."},
-          "instrumental": {"support": "supported", "how": "no lyrics, or instrumental=True", "values": null, "note": "On four 30 s instrumental prompts, 0 to 3.5 s of stray vocal sounds remained (docs/minimax-music3.md, 'How closely requests are followed')."}
+          "vocals": {"support": "supported", "how": "lyrics", "values": ["en", "zh", "es", "fr", "ja"], "note": "Each language detected as requested on one clip by speech-recognition language identification (earlier method; a wider run is pending; see inputs.vocal_language.adherence)."},
+          "instrumental": {"support": "supported", "how": "no lyrics, or instrumental=True", "values": null, "note": "Not always clean: 7 of 14 instrumental requests had under 1 s of recognized singing, 3 of 14 had 4 s or more (see controls.instrumental_switch.adherence)."}
         },
         "output": {
           "formats": ["wav"],
@@ -975,7 +988,7 @@
           "duration_semantics": "exact",
           "duration_semantics_by_format": null,
           "duration_set_s": null,
-          "note": "The result has the requested length: every measured clip to the sample (untracked/minimax-music3/listen/ADHERENCE.md 'Answers so far' 1). allow_early_end lets the model end the song itself, which can make it shorter. Minimum: one audio frame (1/25 s). 44.1 kHz from the published vocoder (the model card says 32 kHz)."
+          "note": "The result has the requested length: exact to the sample on 99 of 99 clips from 20 to 180 s without allow_early_end (shipped CLI and the backend path, MLX runtime, Apple silicon). allow_early_end lets the model end the song itself, which can make it shorter (the 3 early-end clips measured stopped where the model ended). Minimum: one audio frame (1/25 s). 44.1 kHz from the published vocoder (the model card says 32 kHz)."
         },
         "controls": {
           "seed": {"support": "native", "range": [0, 4294967295], "default": null, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": null, "note": "Random when not given, reported in the metadata; the runtimes accept 0 to 2**32 - 1 (runtimes/minimax_music3/contract.py MAX_SEED)."},
@@ -986,38 +999,76 @@
             "range": [20, 300],
             "default": null,
             "values": null,
-            "adherence": {
-              "rate": 0.12,
-              "n": 25,
-              "metric": "share_of_clips",
-              "note": "Within 5% of the request on 3 of 25 clips, within 10% on 9 of 25, half/double on 1 of 25 (untracked/minimax-music3/listen/ADHERENCE.md 'Earlier matrix': MLX, runtime path, one seed per case, 'bpm is N.' in a structured caption, onset-based estimator). A separate tempo-only set (CLI, 30 s, 70/100/130/160 bpm, three seeds) gave 1 of 12 within 5% and 2 of 12 within 10% (docs/minimax-music3.md)."
-            },
+            "adherence": [
+              {
+                "condition": "--bpm (the backend writes 'bpm is N.' into the caption)",
+                "rate": 0.1,
+                "n": 20,
+                "metric": "share_of_clips",
+                "note": "Tempo requests are not followed: within 5% of the requested bpm on 2 of 20 clips, within 10% on 5 of 20, half or double on 2 of 20. 70, 100, 130 and 160 bpm requested through --bpm (the backend writes 'bpm is N.' into the caption), 12 clips at guidance 1.5 and 8 at guidance 2.5; 30 s clips, shipped CLI, MLX runtime, Apple silicon; onset-based tempo estimator (exact on 11 of 12 synthetic songs)."
+              }
+            ],
             "requires": null,
             "excludes": null,
             "model_supports": null,
-            "note": "Written into the caption ('bpm is N.'); a hint for this model."
+            "note": "Written into the caption ('bpm is N.'); not followed by this model (see adherence): generate several seeds and keep the one that fits."
           },
           "key": {
             "support": "prompt",
             "range": null,
             "default": null,
             "values": null,
-            "adherence": {
-              "rate": 0.68,
-              "n": 25,
-              "metric": "share_of_clips",
-              "note": "Exact key on 17 of 25 clips, relative/parallel/fifth on 5 of 25 (untracked/minimax-music3/listen/ADHERENCE.md 'Earlier matrix', MLX, one seed per case). A key-only set (30 s, two seeds each) gave 6 of 8 (docs/minimax-music3.md)."
-            },
+            "adherence": [
+              {
+                "condition": "--keyscale (the backend writes 'key is X, and scale is Y.' into the caption)",
+                "rate": 0.75,
+                "n": 8,
+                "metric": "share_of_clips",
+                "note": "Exact key on 6 of 8 clips, a related key (relative, parallel or fifth) on the other 2: C major, A minor, F major and D minor, two seeds each; 30 s clips, shipped CLI, MLX runtime, Apple silicon; key-profile estimator."
+              },
+              {
+                "condition": "the key written as free text in a short caption",
+                "rate": 0,
+                "n": 6,
+                "metric": "share_of_clips",
+                "note": "Exact key on 0 of 6 clips; 30 s clips, shipped CLI, MLX runtime, Apple silicon; key-profile estimator."
+              },
+              {
+                "condition": "the key written in a structured caption",
+                "rate": 0.5,
+                "n": 6,
+                "metric": "share_of_clips",
+                "note": "Exact key on 3 of 6 clips; 30 s clips, shipped CLI, MLX runtime, Apple silicon; key-profile estimator."
+              }
+            ],
             "requires": null,
             "excludes": null,
             "model_supports": null,
             "note": "Written into the caption ('key is X, and scale is Y.')."
           },
-          "time_signature": {"support": "prompt", "range": null, "default": null, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": null, "note": "Written into the caption ('time signature is 3/4.'); not measured."},
+          "time_signature": {"support": "prompt", "range": null, "default": null, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": null, "note": "Written into the caption ('time signature is 3/4.'). Adherence not established: the meter detector is not reliable enough to state a figure."},
           "style_tags": {"support": "prompt", "range": null, "default": null, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": null, "note": "positive_styles written into the caption."},
           "negative_styles": {"support": "unsupported", "range": null, "default": null, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": null, "note": "The planner does not render negative styles for this model (warning negative_styles_not_rendered_for_minimax_music3); the model has no negative input."},
           "structure": {"support": "native", "range": null, "default": null, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": null, "note": "Section tags in the lyrics; with structure_fill (default on) instrumental sections are added around short lyrics."},
-          "instrumental_switch": {"support": "native", "range": null, "default": null, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": null, "note": "instrumental=True sends the instrumental lyrics; lyrics given beside it are not sung, with a warning (lyrics_dropped_for_instrumental)."},
+          "instrumental_switch": {
+            "support": "native",
+            "range": null,
+            "default": null,
+            "values": null,
+            "adherence": [
+              {
+                "condition": "no lyrics, or instrumental=True (the same instrumental lyrics are sent)",
+                "rate": 0.5,
+                "n": 14,
+                "metric": "share_of_clips",
+                "note": "Clean (under 1 s of recognized singing) on 7 of 14 clips; 4 s or more of recognized singing on 3 of 14. Seven genres (piano, orchestral, house, jazz trio, metal, lo-fi, waltz), two seeds each, requested without lyrics (instrumental=True sends the same instrumental lyrics); 30 s clips (the orchestral ones 60 s), shipped CLI, MLX runtime, Apple silicon; singing measured by speech recognition after a hallucination filter."
+              }
+            ],
+            "requires": null,
+            "excludes": ["lyrics"],
+            "model_supports": null,
+            "note": "instrumental=True sends the instrumental lyrics; instrumental=True together with lyrics is refused. Not always clean (see adherence)."
+          },
           "early_end": {"support": "native", "range": null, "default": false, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": null, "note": "allow_early_end lets the model end the song itself."},
           "fade": {"support": "post", "range": null, "default": 1.0, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": null, "note": "fade_out_s at the cut (1 s, at most a quarter of the clip; 0 = none; at most the clip length); a fade to silence after the model's own end of song."}
         },
@@ -1032,7 +1083,7 @@
           "lyrics_words_per_second": {
             "range": [1.5, 2.5],
             "max": 3.5,
-            "note": "Measured on real weights: dense lyrics are sung at about 1.5 to 2.5 words per second overall; above 3.5 words per requested second the song ends before the lyrics do (backends/minimax_music3.py LYRICS_WORDS_PER_SECOND, MAX_SUNG_WORDS_PER_SECOND; docs/minimax-music3.md). untracked/minimax-music3/listen/ADHERENCE.md recommends 1.6 to 2.0 plus 10 to 23 s of intro."
+            "note": "Measured on real weights: dense lyrics are sung at about 1.5 to 2.5 words per second overall; above 3.5 words per requested second the song ends before the lyrics do (backends/minimax_music3.py LYRICS_WORDS_PER_SECOND, MAX_SUNG_WORDS_PER_SECOND; docs/minimax-music3.md). The project's listening measurements recommend 1.6 to 2.0 words per second plus 10 to 23 s of intro."
           }
         },
         "runtime": {
@@ -1486,12 +1537,12 @@
       "backend_kinds": ["acestep"],
       "recommended": true,
       "default_for_backend": true,
-      "status": "validated-mps-bf16-cpu-fallback",
+      "status": "validated-mps-bf16",
       "official_8bit_available": false,
-      "preferred_precision": "official Diffusers checkpoint dtype; prefer MPS bfloat16 when available, MPS float32 otherwise, and CPU float32 as final fallback because fp16 can overflow the transformer residual stream",
+      "preferred_precision": "official Diffusers checkpoint dtype; torch_dtype='auto' picks MPS bfloat16 when the stack supports it and MPS float32 otherwise (fp16 can overflow the transformer residual stream), bfloat16 on CUDA and float32 on the CPU; an explicit dtype is used as named or refused, never retried in another dtype; a CPU float32 retry after an MPS failure happens only when opted in (auto_retry_cpu_on_mps_error=True with device='auto'; CLI --allow-cpu-retry)",
       "dependency_extra": "acestep",
       "source_url": "https://huggingface.co/ACE-Step/acestep-v15-xl-turbo-diffusers",
-      "notes": "Public `acestep` catalog entry. Uses Diffusers AceStepPipeline with Hugging Face checkpoint files, not an external ACE-Step source tree or package. On Apple MPS, fp16 can overflow during transformer denoising; AbstractMusic prefers MPS bfloat16 when supported, then MPS float32, and only falls back to CPU float32 if MPS still fails. A 30-second CPU seed-123 smoke passed harmonic-diversity and spectrotemporal artifact gates against the accepted reference floor. Other trained AceStepPipeline-compatible checkpoints may work when selected explicitly, but they are not surfaced in discovery until they are reviewed.",
+      "notes": "Public `acestep` catalog entry. Uses Diffusers AceStepPipeline with Hugging Face checkpoint files, not an external ACE-Step source tree or package. On Apple MPS, fp16 can overflow during transformer denoising; with torch_dtype='auto' AbstractMusic picks MPS bfloat16 when supported, else MPS float32; an explicit dtype is used as named, never retried in another dtype. A failure on MPS is an error unless the CPU retry is opted in (auto_retry_cpu_on_mps_error=True with device='auto'; CLI --allow-cpu-retry), which then retries once on CPU float32. A 30-second CPU seed-123 smoke passed harmonic-diversity and spectrotemporal artifact gates against the accepted reference floor. Other trained AceStepPipeline-compatible checkpoints may work when selected explicitly, but they are not surfaced in discovery until they are reviewed.",
       "deprecation": null,
       "capabilities": {
         "schema_version": 1,
@@ -1629,7 +1680,7 @@
       "status": "smoke-validated-mps-bf16-seed-sensitive",
       "caption_sensitive": true,
       "official_8bit_available": false,
-      "preferred_precision": "official Diffusers checkpoint dtype; prefer MPS bfloat16 when available, MPS float32 otherwise, and CPU float32 as final fallback because fp16 can overflow the transformer residual stream",
+      "preferred_precision": "official Diffusers checkpoint dtype; torch_dtype='auto' picks MPS bfloat16 when the stack supports it and MPS float32 otherwise (fp16 can overflow the transformer residual stream), bfloat16 on CUDA and float32 on the CPU; an explicit dtype is used as named or refused, never retried in another dtype; a CPU float32 retry after an MPS failure happens only when opted in (auto_retry_cpu_on_mps_error=True with device='auto'; CLI --allow-cpu-retry)",
       "dependency_extra": "acestep",
       "source_url": "https://huggingface.co/ACE-Step/acestep-v15-xl-sft-diffusers",
       "notes": "Official ACE-Step v1.5 XL supervised fine-tuned checkpoint in the Diffusers repository layout, loadable through AceStepPipeline. Not guidance-distilled: AbstractMusic applies the model card's num_inference_steps=50, guidance_scale=7.0, shift=3.0 by default for non-turbo variants. Validation record (MPS bfloat16, raw short prompts): 2 of 5 distinct 30-second generations passed all quality gates, and maintainer listening confirmed one raw-prompt generation as good and the post-fix arcade regeneration as music; 3 runs missed one floor entropy ratio (backlog 0088). At 60 seconds the full-bundle, compact, and raw caption configurations all passed the automated gate set, but the full-bundle control failed maintainer listening review with a double-time opening the gates do not measure (backlog 0090). Marked caption_sensitive: long template captions reliably degraded 30-second output, sometimes to unpitched noise-sweep collapse (bpm/keyscale/timesignature conditioning isolated as harmless), so feature captions render compactly and the noise-texture screen flags the collapse signature. Kept unrecommended pending broader validation.",
@@ -1760,7 +1811,7 @@
       "status": "smoke-validated-mps-bf16-seed-sensitive",
       "caption_sensitive": true,
       "official_8bit_available": false,
-      "preferred_precision": "official Diffusers checkpoint dtype; prefer MPS bfloat16 when available, MPS float32 otherwise, and CPU float32 as final fallback because fp16 can overflow the transformer residual stream",
+      "preferred_precision": "official Diffusers checkpoint dtype; torch_dtype='auto' picks MPS bfloat16 when the stack supports it and MPS float32 otherwise (fp16 can overflow the transformer residual stream), bfloat16 on CUDA and float32 on the CPU; an explicit dtype is used as named or refused, never retried in another dtype; a CPU float32 retry after an MPS failure happens only when opted in (auto_retry_cpu_on_mps_error=True with device='auto'; CLI --allow-cpu-retry)",
       "dependency_extra": "acestep",
       "source_url": "https://huggingface.co/ACE-Step/acestep-v15-xl-base-diffusers",
       "notes": "Official ACE-Step v1.5 XL base checkpoint in the Diffusers repository layout, loadable through AceStepPipeline. Not guidance-distilled: AbstractMusic applies the model card's num_inference_steps=50, guidance_scale=7.0, shift=3.0 by default for non-turbo variants. Validation record (MPS bfloat16, raw short prompts): 2 of 3 distinct 30-second generations passed all quality gates, and maintainer listening confirmed the post-fix arcade regeneration as music; output remains seed-sensitive. Marked caption_sensitive: like XL SFT it degraded under long template captions at 30 seconds, so feature captions render compactly and the noise-texture screen flags the collapse signature. Kept unrecommended pending broader validation.",

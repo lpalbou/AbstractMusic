@@ -243,8 +243,9 @@ which is standard-library only:
 
 `available_providers(...)` returns usable providers; `provider_details(...)` returns every known
 provider with a `usable` flag and the reason it is not, so an empty list is always explainable.
-When the host states no preference, the plugin's provider priorities are ElevenLabs 45, ACE-Step
-30, MiniMax-Music3 20, Stable Audio 3 10, Stable Audio 8, Diffusers 0, ACE Music -10.
+When the host names no backend, the plugin's provider priorities decide, and every local backend
+ranks above every remote one, so such a request never leaves the machine: ACE-Step 30,
+MiniMax-Music3 20, Stable Audio 3 10, Stable Audio 8, Diffusers 0, ElevenLabs -5, ACE Music -10.
 
 The CLI's `abstractmusic models --usable` and the no-engine message use the same local rule but
 never probe a remote endpoint: a remote engine counts as usable when its key is set.

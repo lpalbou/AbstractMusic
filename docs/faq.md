@@ -76,10 +76,10 @@ To let the model end the song where it decides the song is over, pass `--allow-e
 
 ## Does MiniMax-Music3 follow the tempo and key I ask for?
 
-The key mostly: exact on 17 of 25 measured clips (with 5 more a relative, parallel or fifth away).
-The tempo rarely: within 5% of the request on 3 of 25 clips and within 10% on 9 of 25; a separate
-set at 70, 100, 130 and 160 bpm stayed between about 80 and 165 bpm whatever was asked. The backend
-says so in a note when you request a tempo. Treat `--bpm` as a hint: when
+The key mostly, the tempo no. Through `--keyscale` the key was exact on 6 of 8 measured clips (a
+related key on the other 2); written only as words in a one-sentence description it was exact on 0
+of 6. Through `--bpm` the tempo was within 5% of the request on 2 of 20 clips and within 10% on 5 of
+20: tempo requests are not followed, and the backend says so in a note when you request one. When
 the tempo matters, generate several seeds on short clips (a longer request with the same seed
 starts with the same music) and render the one that fits at full length. See
 [How closely requests are followed](minimax-music3.md#how-closely-requests-are-followed).
@@ -125,9 +125,7 @@ Write them in the prompt (for example: "jazz with saxophone and brushed drums").
 - CLI: `--style "saxophone, brushed drums, female vocalist"`
 - REPL: `/style saxophone, brushed drums, female vocalist`
 
-This nudges the model, but it is not a guaranteed identity selector (no voice cloning here). With
-ElevenLabs, style tags become a composition plan, which cannot be combined with a prompt; on the CLI
-write the styles into the prompt instead.
+This nudges the model, but it is not a guaranteed identity selector (no voice cloning here).
 
 ## Can HeartMuLa generate music?
 

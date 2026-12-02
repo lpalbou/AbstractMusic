@@ -365,7 +365,6 @@ def _has_explicit_lyrics(value: object) -> bool:
 
 # A prompt that merely mentions "instrumental" never overrides lyrics the user wrote.
 _PROMPT_INSTRUMENTAL_LYRICS_KEPT = "prompt_mentions_instrumental_explicit_lyrics_kept"
-LYRICS_DROPPED_FOR_INSTRUMENTAL = "lyrics_dropped_for_instrumental"
 PLANNER_CAPTION_REPLACED = "planner_caption_replaced_unrequested_facts"
 PLANNER_FIELD_NOT_TEXT = "planner_field_not_text"
 
@@ -520,11 +519,12 @@ def validate_music_prompt_plan(request: MusicPlanningRequest, plan: MusicPromptP
     if _looks_instrumental(request.prompt) and _has_explicit_lyrics(user_lyrics) and not request.instrumental:
         warnings.append(_PROMPT_INSTRUMENTAL_LYRICS_KEPT)
     if request.instrumental and _has_explicit_lyrics(user_lyrics):
-        warnings.append(LYRICS_DROPPED_FOR_INSTRUMENTAL)
-        warn_request(
-            "Both lyrics and instrumental were requested: the instrumental request wins and the lyrics are not "
-            "sung. Drop --instrumental (instrumental=True) to sing them.",
-            LYRICS_DROPPED_FOR_INSTRUMENTAL,
+        # Never a dropped request field: the planner hands no lyrics to an instrumental
+        # request, so the two together are refused here as every backend refuses them.
+        raise MusicRequestError(
+            "instrumental=True and lyrics were both given; the lyrics would not be sung. Remove one of the two: "
+            "the lyrics (CLI: --lyrics/--lyrics-file) for an instrumental piece, or instrumental=True "
+            "(CLI: --instrumental) to sing them."
         )
     if request_instrumental:
         lyrics = "[Instrumental]"

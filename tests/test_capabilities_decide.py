@@ -138,8 +138,8 @@ def test_planned_styles_and_negative_styles():
 def test_low_adherence_notes():
     mini = _caps("MiniMaxAI/MiniMax-Music3")
     decision = decide_request(mini, {"bpm": 120, "keyscale": "C major"}, model_id="M")
-    assert [code for code, _ in decision.notes] == ["tempo_request_is_a_hint"]  # key: 68% is not low
-    assert "12% of 25 clips" in decision.notes[0][1] and decision.notes[0][1].startswith("M treats")
+    assert [code for code, _ in decision.notes] == ["tempo_request_is_a_hint"]  # key: 75% is not low
+    assert "10% of 20 clips" in decision.notes[0][1] and decision.notes[0][1].startswith("M treats")
     assert decide_request(mini, {"bpm": 120}, own_notes=("tempo_request_is_a_hint",)).notes == ()
     # A median-recall figure is not a share of clips: no "followed on x% of n clips" note from it.
     assert decide_request(mini, {"lyrics": "la"}).notes == ()
@@ -212,7 +212,7 @@ def test_find_models_examples():
     assert "elevenlabs/music_v1" not in ids(needs=("seed",)) and "elevenlabs/music_v1" in ids(needs=("seed", "lyrics"))
     assert ids(needs=("tempo=400",)) == {"elevenlabs/music_v1"}  # a prompt hint without a range
     assert "MiniMaxAI/MiniMax-Music3" in ids(needs=("tempo=140",)) and "MiniMaxAI/MiniMax-Music3" not in ids(needs=("tempo=400",))
-    assert ids(needs=("instrumental_switch", "lyrics")) == {"MiniMaxAI/MiniMax-Music3"}
+    assert ids(needs=("instrumental_switch", "lyrics")) == set()  # every singing model refuses the pair
     assert ids(needs=("negative_styles",)) == {"elevenlabs/music_v1"}
     assert ids(fits_memory_gb=16) == {"elevenlabs/music_v1", "stabilityai/stable-audio-3-small-music",
                                       "stabilityai/stable-audio-3-small-sfx", "stabilityai/stable-audio-3-medium"}
@@ -350,8 +350,21 @@ def test_constructed_edge_cases():
 @pytest.mark.unit
 def test_a_median_recall_on_a_control_gives_no_hint_note():
     raw = _caps("MiniMaxAI/MiniMax-Music3").to_dict()
-    raw["controls"]["key"]["adherence"] = {"rate": 0.3, "n": 9, "metric": "median_word_recall", "note": None}
+    raw["controls"]["key"]["adherence"] = [{"condition": "plain", "rate": 0.3, "n": 9, "metric": "median_word_recall", "note": None}]
     caps = MusicModelCapabilities.from_dict(raw)
     assert decide_request(caps, {"keyscale": "C major"}).notes == ()
-    raw["controls"]["key"]["adherence"]["metric"] = "share_of_clips"
+    raw["controls"]["key"]["adherence"][0]["metric"] = "share_of_clips"
+    assert [c for c, _ in decide_request(MusicModelCapabilities.from_dict(raw), {"keyscale": "C major"}).notes] == ["key_request_is_a_hint"]
+
+
+
+@pytest.mark.unit
+def test_the_hint_note_reads_the_first_condition_only():
+    raw = _caps("MiniMaxAI/MiniMax-Music3").to_dict()
+    raw["controls"]["key"]["adherence"] = [
+        {"condition": "default", "rate": 0.9, "n": 9, "metric": "share_of_clips", "note": None},
+        {"condition": "other", "rate": 0.1, "n": 9, "metric": "share_of_clips", "note": None},
+    ]
+    assert decide_request(MusicModelCapabilities.from_dict(raw), {"keyscale": "C major"}).notes == ()
+    raw["controls"]["key"]["adherence"].reverse()
     assert [c for c, _ in decide_request(MusicModelCapabilities.from_dict(raw), {"keyscale": "C major"}).notes] == ["key_request_is_a_hint"]

@@ -180,8 +180,10 @@ selects a backend with a preference: an exact name (`acestep`, `elevenlabs-music
 `stable-audio`, `diffusers`, `acemusic`) or a full id (`abstractmusic:minimax-music3`). With AbstractCore
 2.41.0, MiniMax-Music3 is selectable only through a host preference naming its full id
 `abstractmusic:minimax-music3`; a per-request `provider="minimax-music3"` is not available. When the
-host states no preference, the plugin's priorities decide: ElevenLabs 45, ACE-Step 30, MiniMax-Music3
-20, Stable Audio 3 10, Stable Audio 8, Diffusers 0, ACE Music -10.
+host names no backend, the plugin's priorities decide, and every local backend ranks above every
+remote one, so such a request never leaves the machine: ACE-Step 30, MiniMax-Music3 20, Stable
+Audio 3 10, Stable Audio 8, Diffusers 0, ElevenLabs -5, ACE Music -10. A capability refuses a
+configured `music_model_id` it does not run.
 
 Host settings are config keys, never environment variables:
 

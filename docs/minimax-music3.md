@@ -78,12 +78,25 @@ interrupted download resumes the next time you pass `--download`.
 
 ## First song
 
-A complete vocal example. The description says what to play and who sings; the lyrics carry the
-words, one section tag per line, about 60 words for 30 seconds:
+A complete vocal example. The description says what to play and who sings, written in the model's
+structured layout: the heading lines `Global Metadata`, `Vocal Details` and `Arrangement`, each
+followed by `Label: value` lines. Write it this way whenever the words must be sung: in the
+measurements, lyrics under a structured caption were sung far more completely than under a
+one-line description (see [How closely requests are followed](#how-closely-requests-are-followed)).
+The lyrics carry the words, one section tag per line, about 60 words for 30 seconds:
 
 ```bash
-abstractmusic --backend minimax-music3 t2m \
-  "Warm acoustic folk ballad, fingerpicked guitar, soft piano, intimate female vocal, 96 bpm" \
+abstractmusic --backend minimax-music3 t2m "Global Metadata
+Basic Attributes: bpm is 100. key is G, and scale is major. Pop Rock.
+Global Emotional Progression: Upbeat and hopeful, lifting into the chorus.
+Sonics & Production Profile: Polished, wide and modern; clear vocal on top, punchy drums, full low end.
+Vocal Details
+Vocal Gender & Timbre: Singer A (Female). Bright, clear mezzo-soprano.
+Vocal Style: Melodic, crisp diction, catchy hook.
+Arrangement
+Primary: Electric guitars and piano.
+Secondary: Bass and a synth pad.
+Groove & Foundation Progression: Steady drum kit, snare on 2 and 4." \
   --lyrics "[verse]
 Morning light across the harbor
 Gulls are calling out the day
@@ -101,12 +114,18 @@ Carry me home" \
   --duration 30 \
   --seed 7 \
   --download \
-  --out ballad.wav
+  --out song.wav
 ```
 
-Drop `--download` once the weights are cached. In a shell, you can also write the lyrics on one
-line with `\n` (the two characters backslash and n) for each line break, or keep them in a UTF-8
-file, one sung line per line, and pass `--lyrics-file lyrics.txt` instead of `--lyrics` (not both).
+Drop `--download` once the weights are cached. To reuse the description, keep it in a text file
+and pass it with `"$(cat caption.txt)"` in place of the quoted text. You can also write the lyrics
+on one line with `\n` (the two characters backslash and n) for each line break, or keep them in a
+UTF-8 file, one sung line per line, and pass `--lyrics-file lyrics.txt` instead of `--lyrics` (not
+both). Change the values after each label to describe your song; keep the heading lines and the
+labels. `bpm is N.` and `key is X, and scale is Y.` are the model's own phrasing for tempo and key:
+you can leave them out and pass `--bpm` and `--keyscale` instead, which add the same sentences to
+the `Basic Attributes` line (the tempo is a hint either way; see
+[How closely requests are followed](#how-closely-requests-are-followed)).
 
 Before generating, the CLI states the length on stderr (`Generating 30 s with minimax-music3
 (--duration).`) and prints a `NOTE:` line for anything about the request you should know first
@@ -114,15 +133,25 @@ Before generating, the CLI states the length on stderr (`Generating 30 s with mi
 stdout and a one-line run summary on stderr:
 
 ```text
-ballad.wav
+song.wav
 run: backend=abstractmusic:minimax-music3 model=MiniMaxAI/MiniMax-Music3 runtime=mlx device=gpu dtype=... audio=30.00s@44100Hz/2ch wall=...s memory_mode=resident ended_by_end_token=no seed=7 timings[...]
 ```
 
-An instrumental piece needs no lyrics; say in the description that it is instrumental:
+An instrumental piece needs no lyrics; say in the description that it is instrumental (the
+`Vocal Details` section says there are no vocals):
 
 ```bash
-abstractmusic --backend minimax-music3 t2m \
-  "Instrumental cinematic piece, solo piano and soft strings, slow and reflective, no vocals" \
+abstractmusic --backend minimax-music3 t2m "Global Metadata
+Basic Attributes: Solo Piano / Neo-Classical.
+Global Emotional Progression: Reflective, slowly blossoming.
+Sonics & Production Profile: Close-miked grand piano, natural room.
+Vocal Details
+Vocal Gender & Timbre: None. This is an instrumental track with no vocals.
+Vocal Style: No singing, no spoken words, no vocal samples.
+Arrangement
+Primary: Solo grand piano: right-hand singing melody over left-hand arpeggios.
+Secondary: Nothing else.
+Groove & Foundation Progression: Rubato but with a clear pulse; no drums." \
   --duration 30 --seed 11 --out piano.wav
 ```
 
@@ -136,6 +165,18 @@ backend = MiniMaxMusic3Backend(
     config=MiniMaxMusic3BackendConfig(local_files_only=False)  # allow the one-time ~28.6 GB download
 )
 music = MusicManager(backend=backend)
+
+caption = """Global Metadata
+Basic Attributes: bpm is 100. key is G, and scale is major. Pop Rock.
+Global Emotional Progression: Upbeat and hopeful, lifting into the chorus.
+Sonics & Production Profile: Polished, wide and modern; clear vocal on top, punchy drums, full low end.
+Vocal Details
+Vocal Gender & Timbre: Singer A (Female). Bright, clear mezzo-soprano.
+Vocal Style: Melodic, crisp diction, catchy hook.
+Arrangement
+Primary: Electric guitars and piano.
+Secondary: Bass and a synth pad.
+Groove & Foundation Progression: Steady drum kit, snare on 2 and 4."""
 
 lyrics = """[verse]
 Morning light across the harbor
@@ -152,17 +193,12 @@ Waves keep the time while the sailors rest
 Carry me home on the evening tide
 Carry me home"""
 
-song = music.generate_audio(
-    "Warm acoustic folk ballad, fingerpicked guitar, soft piano, intimate female vocal, 96 bpm",
-    lyrics=lyrics,
-    duration_s=30,
-    seed=7,
-)
-open("ballad.wav", "wb").write(song.data)
+song = music.generate_audio(caption, lyrics=lyrics, duration_s=30, seed=7)
+open("song.wav", "wb").write(song.data)
 print(song.metadata["runtime"], song.metadata["device"], song.metadata["duration_s"])
 
 piece = music.generate_audio(
-    "Instrumental cinematic piece, solo piano and soft strings, slow and reflective, no vocals",
+    "Instrumental solo piano piece, reflective and slowly blossoming, no vocals",
     instrumental=True,
     duration_s=30,
     seed=11,
@@ -179,6 +215,30 @@ longer from a cold disk); the backend keeps them loaded for later calls until yo
 **The description** (`prompt`) is the model's only style input. Name the genre, the instruments,
 the voice (gender, timbre, style), the mood, the tempo and the language you want sung. Line breaks
 are kept.
+
+**Write it as a structured caption.** The model's own description format has three heading lines,
+each followed by `Label: value` lines, one fact per line:
+
+```text
+Global Metadata
+Basic Attributes: <tempo and key sentences, then the genre>
+Global Emotional Progression: <mood and how it develops>
+Sonics & Production Profile: <sound and mix>
+Vocal Details
+Vocal Gender & Timbre: <who sings and the voice>
+Vocal Style: <how they sing>
+Arrangement
+Primary: <lead instruments>
+Secondary: <supporting instruments>
+Groove & Foundation Progression: <drums, rhythm, groove>
+```
+
+[First song](#first-song) shows it filled in. A description in this layout (recognised by the
+`Global Metadata` line together with `Vocal Details` or `Arrangement`) is sent as written; explicit
+values you pass are added to its `Basic Attributes` and `Vocal Style` lines (see the table below).
+In the measurements, lyrics under a structured caption were sung with a median of 97% of the words
+recognised (12 clips), against 55% under a one-line description (28 clips, other songs); the
+figures and their limits are in [How closely requests are followed](#how-closely-requests-are-followed).
 
 **Explicit values.** The model has no metadata inputs, so the backend writes each explicit option
 into the description (with planning off; Python keyword in brackets). The tempo, key and style
@@ -273,10 +333,9 @@ followed by the line `(instrumental)`, and ends the description with `Instrument
 (unless it already contains that sentence, or `Vocals: none` in a structured caption).
 
 Write the instrumental intent into the description as well. The model was trained on songs and
-can still add vocal sounds: on four 30 s instrumental prompts (including solo piano, orchestral
-and electronic), between 0 and 3.5 seconds of stray vocalization remained. If a
-take has vocals, try
-another seed.
+can still add vocal sounds: on 14 instrumental clips (seven genres, two seeds each, structured
+captions stating no vocals), 7 had no recognisable singing (under 1 s) and 3 had 4 s or more. If a
+take has vocals, try another seed.
 
 Lyrics you write are always sung: a description that merely mentions "instrumental" or "no vocals"
 does not drop them (a note says so). Passing `instrumental=True` (CLI: `--instrumental`) together
@@ -294,10 +353,10 @@ to 360 s. The test suite checks that every duration from 0.04 s to 360 s comes o
 requested sample count (by computation and through a stand-in runtime). On real weights, the MLX
 runtime returned exactly the requested length at 20, 30, 180 and 360 s (and, through the CLI with
 its defaults, at 20, 45, 60, 90 and 180 s); the torch runtime on MPS,
-through the CLI, returned exactly 20.00, 30.00 and 45.00 s. When you do not pass it, the CLI uses `$ABSTRACTMUSIC_DURATION_S` if set, otherwise 30 s for this backend (10 s for the
-other engines); Python and AbstractCore default to 30 s. The CLI names the length and where it
-came from before it starts: `Generating 30 s with minimax-music3 (default; --duration to change).`,
-`(--duration)` or `($ABSTRACTMUSIC_DURATION_S)`. In the REPL, `/duration default` returns to the
+through the CLI, returned exactly 20.00, 30.00 and 45.00 s. When you do not pass it, the length is
+30 s on the CLI, in Python and through AbstractCore. The CLI names the length and where it came
+from before it starts: `Generating 30 s with minimax-music3 (default; --duration to change).` or
+`(--duration)`. In the REPL, `/duration default` returns to the
 engine default, which `/status` and `/params` mark as "(engine default)". There is one duration
 setting; plan lyrics and sections to fit it (see "Size the lyrics to the duration" above).
 
@@ -431,7 +490,7 @@ The defaults are the model's reference recipe.
 | Device (torch) | `--device` | `device` | `auto` |
 | Precision | `--dtype` | `dtype` | `auto` |
 | Memory mode | `--memory-mode` | `memory_mode` | `auto` |
-| 8-bit language model (MLX) | — | `lm_bits=8` | off |
+| 8-bit language model (MLX) | `--lm-bits 8` | `lm_bits=8` | off |
 
 In Python, `num_inference_steps` and `guidance_scale` are config fields and per-request
 arguments. `fm_guidance_scale`, `ar_top_k`, `ar_guidance_top_k` and `ar_temperature` are config
@@ -448,12 +507,13 @@ an output format other than WAV, and a sample rate other than 44,100 Hz (resampl
 `--runtime auto` (the default) chooses MLX on Apple silicon when `mlx` is installed, otherwise
 torch, which then picks CUDA, MPS or the CPU in that order. An explicit torch device
 (`--device cuda`, `cuda:N`, `mps` or `cpu`) selects the torch runtime; `--runtime mlx` always runs
-on the Apple GPU. You can also set `ABSTRACTMUSIC_RUNTIME` and `ABSTRACTMUSIC_DEVICE`.
+on the Apple GPU. Through AbstractCore, the host config keys `music_runtime` and `music_device`
+(or `music_minimax_runtime`, `music_minimax_device`) do the same.
 
 | Platform | Runtime | What was run in this release |
 | --- | --- | --- |
 | Apple silicon (macOS) | MLX | Generation up to 360 s, checked with speech recognition on the vocals and tempo and key estimates |
-| Apple silicon (macOS) | torch on MPS | Generation at 20 and 30 s, checked with speech recognition on the vocals (four of four clips sing the lyrics) |
+| Apple silicon (macOS) | torch on MPS | Generation at 20, 30 and 45 s (exact lengths through the CLI), checked with speech recognition on the vocals at 30 s (four of four clips sing the lyrics) |
 | Apple silicon (macOS) | torch on CPU (float32) | One 8 s end-to-end generation passing the automated quality gates; no speech-recognition check; slow (see below) |
 | NVIDIA GPU | torch on CUDA (bfloat16) | Implemented (same code path as MPS); not run |
 | Linux, Windows | torch | Not run |
@@ -469,7 +529,8 @@ on the Apple GPU. You can also set `ABSTRACTMUSIC_RUNTIME` and `ABSTRACTMUSIC_DE
   - An unknown memory size resolves to `staged`.
 
   These thresholds are derived from the measured peaks; `staged` itself was measured on MLX
-  (17.5 GB) and on torch/MPS (about 17 GB). The run line prints the mode that ran (`memory_mode=resident`), and the metadata carries
+  (17.5 GB) and on torch/MPS (about 17 GB). The run line prints the mode that ran
+  (`memory_mode=resident`), and the metadata carries
   `memory_mode` (resolved), `memory_mode_requested` and `memory_mode_reason` (for example
   `auto: 128 GiB of memory (...) >= 48 GiB, resident peak is about 29 GB`).
 - `resident` keeps every component loaded: fastest for repeated generations.
@@ -485,8 +546,23 @@ condition encoder and vocoder stay in float32; `--dtype float32` runs everything
 (`abstractmusic.runtimes.minimax_music3.create_runtime(..., dtype={...})`) that asks for a
 half-precision vocoder is refused with the measured reason: on real latents the float16 vocoder
 produced non-finite audio, and the bfloat16 vocoder measured 37.9 to 41.6 dB SNR against float32.
-With MLX, `lm_bits=8` loads the language model with 8-bit weights (Python config or the plugin's
-`music_lm_bits`), which lowers memory and time.
+With MLX, `--lm-bits 8` (Python `lm_bits=8`, plugin `music_lm_bits`) loads the language model with
+8-bit weights, which lowers memory and time.
+
+Peak memory by mode, measured on an Apple M5 Max (128 GB) on 8 to 60 s requests:
+
+| Runtime and mode | Peak memory |
+| --- | --- |
+| MLX, resident | 29.0 GB |
+| MLX, staged | 17.5 GB |
+| MLX, resident with the 8-bit language model | 22.5 GB |
+| torch on MPS, resident | about 22 GB allocated (26 GB driver) |
+| torch on MPS, staged | about 17 GB |
+| torch on CPU, float32, resident | 51 GB RAM (one 8 s clip) |
+
+A 360 s MLX song peaked at 34 GB (process footprint). The capability block records these figures
+(`runtime.memory_gb`) with the machine they were measured on, and
+`abstractmusic models --fits-memory GB` filters on them.
 
 ## Measured performance
 
@@ -525,46 +601,55 @@ stderr; the run summary line breaks the time down into `load`, `ar`, `flow`, `vo
 
 ## How closely requests are followed
 
-Generations were checked with speech recognition (Whisper large-v3) on the vocals and with tempo
-and key estimation, on an Apple M5 Max with MLX unless stated. Speech recognition on sung vocals
-under-counts (a single pass can miss a whole stretch that is audibly sung), so the recall figures
-below are lower bounds; figures of 0.99 and 1.00 are unaffected.
+These are measurements of this release, not guarantees. Unless a row says otherwise: the shipped
+CLI (`abstractmusic t2m --backend minimax-music3`), the MLX runtime, 30 s clips, Apple M5 Max.
+Lyric recall is the share of the requested words recognised in the song, counted when any of three
+speech-recognition passes (Whisper) heard the word in order; it is a lower bound (recognition on
+sung vocals misses words), and lyrics nobody sang score 0.02 to 0.24 by chance. Tempo was measured
+with an onset-based estimator (exact on 11 of 12 synthetic test songs), key with key-profile
+estimation (12 of 12).
 
-| Request | How it was checked | Result |
+| Request | Clips | Result |
 | --- | --- | --- |
-| Lyrics sized to the duration | 180 s and 360 s songs (293 and 645 words) | Sung in order: recall 0.99, including 0.99 in each third of the 360 s song |
-| Three lyric lines with structure fill | 90 s and 180 s, two seeds each | Every line sung once (recall 1.00) |
-| Lyrics on torch/MPS | 30 s, four clips | Lyrics sung on four of four clips |
-| Sung language | English, Mandarin, Spanish, French, Japanese | Detected as requested for all five (word accuracy measured for English only) |
-| Key (`--keyscale`) | C major, F major, D minor, A minor; 30 s, two seeds each (n = 8) | Exact on 6 of 8: C major, F major and D minor on 2 of 2 each; A minor on 0 of 2 (one a fifth away, one the parallel major) |
-| Tempo (`--bpm`) | 70, 100, 130, 160 bpm; 30 s, three seeds each (n = 12) | Within 5% of the request on 1 of 12, within 10% on 2 of 12; measured tempos stayed between about 80 and 165 bpm whatever was asked (70 and 160 were missed on every clip) |
-| Tempo with `--guidance-scale 2.5` | 30 s (n = 8) | Within 5% on 1 of 8, within 10% on 3 of 8; lyric recall and generation time unchanged |
-| Instrumental (no lyrics) | Four 30 s prompts | 0 to 3.5 s of stray vocal sounds |
-| Structured caption vs one-line caption | One pair of prompts | The structured caption was followed more closely |
+| Length (`--duration`) | 99 clips from 20 to 180 s (CLI and direct backend calls) | Exact to the sample on 99 of 99. With `--allow-early-end`, 3 more clips stopped where the model ended the song |
+| Lyrics, structured caption | 12 clips: dense (79 words), sparse (27), a tongue twister (39), numbers and names (44); three seeds each | Median recall 0.97 (mean 0.93, range 0.82 to 1.00); at least 0.8 on 12 of 12 |
+| Lyrics, one-line description | 28 clips: `Upbeat pop rock song with a female singer, electric guitars, piano and a steady drum kit.` with 60-word lyrics, plus `--bpm` or `--keyscale` | Median recall 0.55 (mean 0.51, range 0.00 to 1.00); at least 0.8 on 3 of 28; many clips sang only a line or two |
+| Caption form, same request written both ways | 7 pairs: a one-sentence description and a structured caption of the same intent | The structured caption scored higher in 6 of 7 pairs, by 9.9 points on average on a combined adherence score |
+| Short lyrics for a long song, structure fill on (19 words) | 4 clips: 90 s and 180 s, two seeds | Every word sung on 4 of 4. At 90 s the music plays to the cut; at 180 s the song ends at 134 to 149 s, then a 4 s fade and silence, with a note |
+| Key (`--keyscale`) | 8 clips: C major, A minor, F major, D minor; two seeds each | Exact on 6 of 8; a related key (relative, parallel or fifth) on the other 2 |
+| Key written only as words in a one-sentence description | 6 clips (the same key in a structured caption: 6 clips) | Exact on 0 of 6 (structured caption: 3 of 6) |
+| Tempo (`--bpm`) | 20 clips: 70, 100, 130 and 160 bpm; 12 at the default `--guidance-scale 1.5`, 8 at 2.5 | Within 5% on 2 of 20, within 10% on 5 of 20, half or double the request on 2 of 20 |
+| Instrumental (no lyrics) | 14 clips: seven genres, two seeds each, structured captions stating no vocals | No recognisable singing (under 1 s) on 7 of 14; 4 s or more of singing on 3 of 14 |
+| Sung language | 5 clips, one each: English, Mandarin, Spanish, French, Japanese (an earlier check) | The requested language identified on 5 of 5 (language identification only; word accuracy not measured) |
 
-The tempo and key requests were written into the caption by the backend (`bpm is N.`,
-`key is X, and scale is Y.`) with a plain vocal prompt; tempo was measured with an onset-based
-estimator that was exact on 11 of 12 synthetic test songs. A tempo request is therefore a hint for
-this model, and the backend says so in a note before generation (`tempo_request_is_a_hint`): when
-the tempo matters, generate several seeds and keep the one that fits. A longer request with the
-same seed starts with the same music, so you can choose the seed on short clips.
+Two figures need care. The lyric rows for the structured caption and the one-line description come
+from different songs, lyrics and seeds, so they show what to expect from each form rather than an
+exact effect of the form alone; where the same request was written both ways (the caption-form
+row), the structured caption came out ahead in 6 of 7 pairs. And the combined score of that row
+counts tempo, key and lyrics together.
 
-Other checks: on the model card's example, the 60 s MLX clip had 95% of the lyric words recognized,
-at 93 bpm for a requested 96 and in the requested C major; vocal styles at 30 s (female pop,
-gravelly male blues, fast rap, stacked harmonies, duet, a cappella, reggae) each had recognized
-sung words; a 120 s request with intro, verse, chorus, bridge and outro tags had at least 82 s of
-recognized singing.
+Not measured in this release: whether the voice (gender, timbre, duet, rap), the section structure,
+a time signature such as 3/4, and the generation settings (`--steps`, `--guidance-scale` beyond the
+tempo rows) are followed.
 
-To get what you ask for:
+**Tempo requests are not followed.** The backend writes `bpm is N.` into the description and says
+before generation that a tempo request is a hint (`tempo_request_is_a_hint`); raising
+`--guidance-scale` to 2.5 did not fix it. When the tempo matters, generate several seeds and keep
+the one that fits: a longer request with the same seed starts with the same music, so you can
+choose the seed on short clips.
 
-- Write lyrics sized to the duration (1.5 to 2.5 sung words per second).
-- Put each section tag on its own line.
+To be followed as closely as this model allows:
+
+- Write the description as a structured caption
+  ([template](#writing-the-description-and-the-lyrics), [filled-in example](#first-song)).
+- Give the key with `--keyscale` (or as `key is X, and scale is Y.` in the caption), never only as
+  words in a one-sentence description.
+- Size the lyrics to the duration (1.5 to 2.5 sung words per second); for shorter lyrics, keep the
+  structure fill on, or pass `--allow-early-end` if a natural ending suits you better than the
+  exact length.
 - For clips of 30 s or less, do not start the lyrics with an `[intro]` tag.
-- State the key (`--keyscale`): it is followed in most cases.
-- Treat the tempo (`--bpm`) as a hint and try several seeds.
+- For an instrumental, expect stray vocal sounds on about half the takes: try another seed.
 - Name the language with `--vocal-language`.
-- When the result must match closely, give a detailed description; the three-part structured
-  caption (`Global Metadata`, `Vocal Details`, `Arrangement`) is the model's native form.
 - Read the notes the CLI prints before and after the run.
 
 The automated quality gates in `abstractmusic.audio_analysis.evaluate_music_quality_gates` check
@@ -672,6 +757,19 @@ stay in the metadata.
   different backend instances, wait for each other. A runtime used directly
   (`create_runtime`) raises an error on a second concurrent call on the same instance instead of
   waiting; use one instance per thread or serialize the calls.
+
+## AbstractCore
+
+The AbstractCore plugin runs this backend as `abstractmusic:minimax-music3`. With AbstractCore
+2.41.0, select it with a host preference naming that full id, for example
+`create_llm(..., music_backend="abstractmusic:minimax-music3")`; a per-request
+`provider="minimax-music3"` is not available. Its settings are host config keys: `music_runtime`,
+`music_device`, `music_torch_dtype`, `music_memory_mode`, `music_lm_bits`, `music_duration_s`,
+`music_num_inference_steps`, `music_guidance_scale`, `music_revision`, `music_allow_early_end`,
+`music_structure_fill`, `music_silence_after_song_end`, `music_fade_out_s`; the same names with the
+`music_minimax_` prefix apply to this backend only and win. The plugin never downloads the weights:
+fetch them once with the CLI (`--download`), and discovery offers the model when every component
+folder is in the cache. See [API](api.md#abstractcore-plugin).
 
 ## Licence
 

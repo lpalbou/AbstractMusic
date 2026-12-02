@@ -22,6 +22,7 @@ np = pytest.importorskip("numpy")
 
 from dataclasses import replace  # noqa: E402
 
+from abstractmusic.prompt_planner import MusicRequestError  # noqa: E402
 from abstractmusic.runtimes.minimax_music3 import contract  # noqa: E402
 
 MODEL_ID = "MiniMaxAI/MiniMax-Music3"
@@ -312,11 +313,11 @@ def test_instrumental_requests_send_instrumental_lyrics_and_say_so_in_the_captio
 
 
 @pytest.mark.unit
-def test_instrumental_flag_wins_over_lyrics_and_is_recorded(make_backend):
+def test_instrumental_flag_with_lyrics_is_refused_before_loading(make_backend):
     backend, made = make_backend()
-    asset = backend.generate_audio(_request(lyrics="la la la", extra={"instrumental": True}))
-    assert made[0].calls[0]["lyrics"] == contract.INSTRUMENTAL_LYRICS
-    assert asset.metadata["lyrics_dropped_for_instrumental"] is True
+    with pytest.raises(MusicRequestError, match="Remove one of the two"):
+        backend.generate_audio(_request(lyrics="la la la", extra={"instrumental": True}))
+    assert not made or not made[0].calls
 
 
 @pytest.mark.unit
@@ -711,15 +712,16 @@ def test_registry_entry_matches_the_backend():
     # Measured peaks (Apple silicon): MLX 29.0 GB resident / 17.5 GB staged, CPU float32 51 GB.
     assert dict(runtime.memory_gb) == {"resident_bfloat16": 29, "staged": 17.5, "cpu_float32": 51}
     assert "not validated" in runtime.note and "cuda" not in runtime.validated_devices
-    # Measured request adherence: keys mostly followed, tempo rarely.
     controls = spec.capabilities.controls
-    # The widest measured samples: key 17 of 25 exact, tempo 3 of 25 within 5% (9 of 25 within 10%);
-    # the smaller CLI-only sets (key 6 of 8, tempo 1 of 12) are kept in the notes.
-    assert (controls.key.support, controls.key.adherence.rate, controls.key.adherence.n) == ("prompt", 0.68, 25)
-    assert (controls.tempo.support, round(controls.tempo.adherence.rate * 25), controls.tempo.adherence.n) == ("prompt", 3, 25)
-    assert "9 of 25" in controls.tempo.adherence.note and "1 of 12" in controls.tempo.adherence.note
-    assert "a key request is followed in most cases (6 of 8" in spec.notes
-    assert "a tempo request rarely (1 of 12 clips within 5% of the requested bpm, 2 of 12 within 10%" in spec.notes
+    # Regenerated measurements (shipped CLI, MLX, 30 s); adherence is one record per condition,
+    # the first being the default request.
+    key, tempo = controls.key.adherence, controls.tempo.adherence
+    assert (controls.key.support, key[0].rate, key[0].n) == ("prompt", 0.75, 8)
+    assert [(a.rate, a.n) for a in key[1:]] == [(0, 6), (0.5, 6)]
+    assert (controls.tempo.support, round(tempo[0].rate * 20), tempo[0].n) == ("prompt", 2, 20)
+    assert "5 of 20" in tempo[0].note and "not followed" in tempo[0].note
+    assert "a key request through --keyscale is followed in most cases (6 of 8" in spec.notes
+    assert "a tempo request is not followed (2 of 20 clips within 5% of the requested bpm, 5 of 20 within 10%" in spec.notes
     assert "44.1 kHz" in spec.notes and "32 kHz" in spec.notes
 
 
@@ -1370,10 +1372,14 @@ def test_explicit_lyrics_survive_a_prompt_that_says_instrumental():
             assert plan.lyrics == "hold me close", (backend, mode)
             assert plan.instrumental is False
             assert "prompt_mentions_instrumental_explicit_lyrics_kept" in plan.warnings
-            # Only the explicit flag selects the instrumental path.
+            # The explicit flag together with lyrics: refused, never a dropped field.
+            with pytest.raises(MusicRequestError, match="Remove one of the two"):
+                create_music_prompt_plan(
+                    MusicPlanningRequest(prompt="piano ballad", lyrics="hold me close", instrumental=True, backend=backend),
+                    mode=mode,
+                )
             flagged = create_music_prompt_plan(
-                MusicPlanningRequest(prompt="piano ballad", lyrics="hold me close", instrumental=True, backend=backend),
-                mode=mode,
+                MusicPlanningRequest(prompt="piano ballad", instrumental=True, backend=backend), mode=mode
             )
             assert flagged.lyrics == "[Instrumental]"
             # No lyrics at all: the prompt's word is enough.
@@ -2117,7 +2123,8 @@ FLAG_TEXT = [
 def test_each_request_flag_reaches_the_caption_in_the_trained_phrasing(flags, appended, structured, planning, fake_package_runtime, tmp_path):
     from abstractmusic.cli import main
 
-    argv = ["--backend", "minimax", "t2m", "a blues song", "--lyrics", "[verse]\nhey now", "--duration", "5",
+    lyrics = [] if "--instrumental" in flags else ["--lyrics", "[verse]\nhey now"]  # both together: refused
+    argv = ["--backend", "minimax", "t2m", "a blues song", *lyrics, "--duration", "5",
             "--text-planner", "off" if planning == "off" else "deterministic", "--out", str(tmp_path / "o.wav"), *flags]  # fmt: skip
     if planning == "enhanced":
         argv.append("--enhance-prompt")
@@ -2535,38 +2542,43 @@ def test_a_voice_without_lyrics_is_announced_as_instrumental(make_backend):
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("path", ["cli", "repl", "plugin", "manager-off"])
-def test_instrumental_with_lyrics_is_recorded_on_every_path(path, fake_package_runtime, tmp_path, capsys):
-    import warnings as _warnings
+@pytest.mark.parametrize("path", ["cli", "repl", "plugin", "manager-off", "manager-planned", "backend"])
+def test_instrumental_with_lyrics_is_refused_on_every_path(path, fake_package_runtime, tmp_path, capsys):
+    """Never a dropped request field: both together are refused before any generation, on
+    every surface, with a message that says to remove one of the two."""
 
+    from abstractmusic.backends.minimax_music3 import MiniMaxMusic3Backend
     from abstractmusic.cli import MusicREPL, build_parser, main
     from abstractmusic.music_manager import MusicManager
 
-    with _warnings.catch_warnings(record=True) as caught:
-        _warnings.simplefilter("always")
-        if path == "cli":
-            assert main(["--backend", "minimax", "t2m", "x", "--lyrics", "hold on", "--instrumental",
-                         "--out", str(tmp_path / "o.wav")]) == 0  # fmt: skip
-            text = capsys.readouterr().err
-        elif path == "repl":
-            repl = MusicREPL(build_parser().parse_args(["--backend", "minimax", "repl", "--out-dir", str(tmp_path)]))
-            for command in ("/lyrics hold on", "/instrumental on", "/prompt x", "/run"):
-                repl.onecmd(command)
-            text = capsys.readouterr().out
-        elif path == "plugin":
-            capability, _ = _capability(config={"music_text_planner_mode": "deterministic"})
-            capability.generate("x", lyrics="hold on", instrumental=True, duration_s=5, task="text_to_music")
-            text = " ".join(str(w.message) for w in caught)
-        else:
-            from abstractmusic.backends.minimax_music3 import MiniMaxMusic3Backend
-
-            asset = MusicManager(backend=MiniMaxMusic3Backend()).generate_audio("x", lyrics="hold on", instrumental=True, duration_s=5)
-            assert asset.metadata["lyrics_dropped_for_instrumental"] is True
-            text = " ".join(str(w.message) for w in caught)
-    assert fake_package_runtime[-1].calls[-1]["lyrics"] == contract.INSTRUMENTAL_LYRICS
-    assert "the instrumental request wins and the lyrics are not sung" in text, text
-    if path in ("cli", "repl"):
-        assert "NOTE: Both lyrics and instrumental were requested" in text
+    if path == "cli":
+        assert main(["--backend", "minimax", "t2m", "x", "--lyrics", "hold on", "--instrumental",
+                     "--out", str(tmp_path / "o.wav")]) != 0  # fmt: skip
+        text = capsys.readouterr().err
+    elif path == "repl":
+        repl = MusicREPL(build_parser().parse_args(["--backend", "minimax", "repl", "--out-dir", str(tmp_path)]))
+        for command in ("/lyrics hold on", "/instrumental on", "/prompt x", "/run"):
+            repl.onecmd(command)
+        captured = capsys.readouterr()
+        text = captured.out + captured.err
+    else:
+        with pytest.raises(MusicRequestError) as caught:
+            if path == "plugin":
+                capability, _ = _capability(config={"music_text_planner_mode": "deterministic"})
+                capability.generate("x", lyrics="hold on", instrumental=True, duration_s=5, task="text_to_music")
+            elif path == "backend":
+                MiniMaxMusic3Backend().generate_audio(_request(lyrics="hold on", extra={"instrumental": True}))
+            else:
+                MusicManager(backend=MiniMaxMusic3Backend()).generate_audio(
+                    "x", lyrics="hold on", instrumental=True, duration_s=5, planning=path == "manager-planned"
+                )
+        text = str(caught.value)
+    assert "instrumental" in text and "lyrics" in text, text
+    assert not list(tmp_path.glob("*.wav")) and not any(r.calls for r in fake_package_runtime)
+    if path in ("backend",):
+        assert "Remove one of the two" in text, text
+    else:  # decided from the block's `excludes` (the schema's wording)
+        assert "cannot be combined with lyrics" in text, text
 
 
 @pytest.mark.unit

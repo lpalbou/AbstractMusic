@@ -192,7 +192,7 @@ from abstractcore import create_llm
 llm = create_llm(
     "ollama",                  # any provider; the LLM does not synthesize audio
     model="qwen3:4b-instruct",
-    music_backend="acestep",   # or "abstractmusic:minimax-music3", "elevenlabs-music", ...
+    music_backend="abstractmusic:acestep",  # the full id; or "abstractmusic:minimax-music3", ...
 )
 wav_bytes = llm.music.t2m("ambient lo-fi study music", duration_s=10.0)
 open("lofi.wav", "wb").write(wav_bytes)
@@ -201,11 +201,14 @@ print(wav_bytes.metadata["backend"])  # GeneratedAudioBytes: bytes with .metadat
 
 Host settings are `music_*` config keys (for example `music_model_id`, `music_device`,
 `music_acemusic_base_url`); a per-backend key `music_<backend>_<name>` wins over the shared one.
-MiniMax-Music3 is selected by a host preference naming its full id `abstractmusic:minimax-music3`;
-a per-request `provider="minimax-music3"` is not available with AbstractCore 2.41.0. The plugin's
+Name a backend by its full id (`abstractmusic:acestep`, `abstractmusic:minimax-music3`, ...):
+AbstractCore 2.41.0 does not resolve a short name such as `minimax-music3`, and the plugin then
+refuses the request, naming the full id, rather than run another backend. A per-request
+`provider="minimax-music3"` is not available with AbstractCore 2.41.0. The plugin's
 discovery methods (`available_providers`, `provider_details`, `list_models`, `list_provider_models`,
 `list_operations`, `capability_catalog`) report only what can run now and attach each model's
-capability block; they never load a model. See [API](docs/api.md#abstractcore-plugin).
+capability block; they never load a model. A request that names no backend uses a local one (every
+local backend ranks above the remote ones), so it never leaves the machine. See [API](docs/api.md#abstractcore-plugin).
 
 ## Notes and limits
 

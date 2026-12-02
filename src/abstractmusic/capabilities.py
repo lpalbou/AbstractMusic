@@ -284,18 +284,23 @@ def _is_language_code(value: str) -> bool:
 
 @dataclass(frozen=True)
 class Adherence:
-    """How often a request was followed, as measured: `rate` over `n` clips, read as `metric`."""
+    """How often a request was followed under one `condition` (how it was asked), as
+    measured: `rate` over `n` clips, read as `metric`."""
 
+    condition: str
     rate: float
     n: int
     metric: str
     note: Optional[str]
 
-    KEYS = ("rate", "n", "metric", "note")
+    KEYS = ("condition", "rate", "n", "metric", "note")
 
     @classmethod
     def from_dict(cls, raw: Any, where: str) -> "Adherence":
         raw = _expect_keys(where, raw, cls.KEYS)
+        condition = _opt_text(f"{where}.condition", raw["condition"])
+        if condition is None:
+            raise CapabilitySchemaError(f"{where}.condition is required: how the request was made when it was measured")
         rate = _number(f"{where}.rate", raw["rate"])
         if not 0.0 <= rate <= 1.0:
             raise CapabilitySchemaError(f"{where}.rate must be between 0 and 1, got {rate}")
@@ -305,10 +310,10 @@ class Adherence:
         metric = _opt_enum(f"{where}.metric", raw["metric"], ADHERENCE_METRICS)
         if metric is None:
             raise CapabilitySchemaError(f"{where}.metric must be one of {', '.join(ADHERENCE_METRICS)}")
-        return cls(rate=rate, n=int(n), metric=metric, note=_opt_text(f"{where}.note", raw["note"]))
+        return cls(condition=condition, rate=rate, n=int(n), metric=metric, note=_opt_text(f"{where}.note", raw["note"]))
 
     def to_dict(self) -> Dict[str, Any]:
-        return {"rate": _number_out(self.rate), "n": self.n, "metric": self.metric, "note": self.note}
+        return {"condition": self.condition, "rate": _number_out(self.rate), "n": self.n, "metric": self.metric, "note": self.note}
 
 
 @dataclass(frozen=True)
@@ -317,7 +322,8 @@ class Feature:
 
     support: SUPPORT_VALUES or None. range: [min, max] of accepted values. default: the
     value used when the request has none. values: the established values (a list, or
-    "any"). adherence: how well it was followed when measured. requires: the feature is
+    "any"). adherence: how well it was followed when measured, one record per condition
+    (the first is the default request; `primary_adherence`). requires: the feature is
     honoured only when the request also uses one of these capabilities. excludes: the
     request is refused when it also uses one of these. model_supports: whether the
     provider documents that the model itself can do it (true with support "unsupported"
@@ -329,7 +335,7 @@ class Feature:
     range: Optional[Tuple[float, float]] = None
     default: Any = None
     values: Optional[Union[Tuple[str, ...], str]] = None
-    adherence: Optional[Adherence] = None
+    adherence: Optional[Tuple[Adherence, ...]] = None
     requires: Optional[Tuple[str, ...]] = None
     excludes: Optional[Tuple[str, ...]] = None
     model_supports: Optional[bool] = None
@@ -345,6 +351,12 @@ class Feature:
             return None
         return self.support in SUPPORTED
 
+    @property
+    def primary_adherence(self) -> Optional[Adherence]:
+        """The measurement of the default request (the first record), or None."""
+
+        return self.adherence[0] if self.adherence else None
+
     @classmethod
     def from_dict(cls, raw: Any, where: str) -> "Feature":
         raw = _expect_keys(where, raw, cls.KEYS)
@@ -359,7 +371,14 @@ class Feature:
             if not values:
                 raise CapabilitySchemaError(f"{where}.values must not be empty (null when not established)")
         adherence_raw = raw["adherence"]
-        adherence = Adherence.from_dict(adherence_raw, f"{where}.adherence") if adherence_raw is not None else None
+        adherence = None
+        if adherence_raw is not None:
+            if not isinstance(adherence_raw, (list, tuple)) or not adherence_raw:
+                raise CapabilitySchemaError(f"{where}.adherence must be a non-empty list of records (one per condition) or null")
+            adherence = tuple(Adherence.from_dict(item, f"{where}.adherence[{i}]") for i, item in enumerate(adherence_raw))
+            conditions = [a.condition for a in adherence]
+            if len(set(conditions)) != len(conditions):
+                raise CapabilitySchemaError(f"{where}.adherence lists a condition twice")
         names = capability_names()
         requires = _opt_str_list(f"{where}.requires", raw["requires"], allowed=names)
         excludes = _opt_str_list(f"{where}.excludes", raw["excludes"], allowed=names)
@@ -408,7 +427,7 @@ class Feature:
             "range": [_number_out(v) for v in self.range] if self.range is not None else None,
             "default": self.default,
             "values": list(self.values) if isinstance(self.values, tuple) else self.values,
-            "adherence": self.adherence.to_dict() if self.adherence is not None else None,
+            "adherence": [a.to_dict() for a in self.adherence] if self.adherence is not None else None,
             "requires": list(self.requires) if self.requires is not None else None,
             "excludes": list(self.excludes) if self.excludes is not None else None,
             "model_supports": self.model_supports,
@@ -1536,7 +1555,7 @@ def decide_request(
             low, high = feature.range
             if not low <= float(value) <= high:
                 refuse(f"{model}: {key} must be between {_num_text(low)} and {_num_text(high)}; got {value!r}.")
-        adherence = feature.adherence
+        adherence = feature.primary_adherence
         code = f"{name}_request_is_a_hint"
         if (
             feature.support == "prompt"
@@ -1779,7 +1798,7 @@ def _feature_cell(feature: Feature) -> str:
     cell = _SUPPORT_CELL[feature.support]
     if feature.support == "unsupported" and feature.model_supports:
         cell = "not implemented here"
-    adherence = feature.adherence
+    adherence = feature.primary_adherence
     if adherence is not None:
         what = "median recall" if adherence.metric == "median_word_recall" else "of"
         cell += f" ({adherence.rate:.0%} {what} {adherence.n})" if what == "of" else f" ({what} {adherence.rate:.0%}, n={adherence.n})"

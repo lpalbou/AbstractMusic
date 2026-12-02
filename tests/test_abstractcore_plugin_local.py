@@ -226,14 +226,18 @@ def test_plugin_registers_backend_factory():
     # The hosted ACE Music API is retired: its capability is never the no-preference pick.
     assert priorities["abstractmusic:acemusic"] < min(v for k, v in priorities.items() if k != "abstractmusic:acemusic")
     assert sorted(priorities, key=priorities.get, reverse=True) == [
-        "abstractmusic:elevenlabs-music",
         "abstractmusic:acestep",
         "abstractmusic:minimax-music3",
         "abstractmusic:stable-audio-3",
         "abstractmusic:stable-audio",
         "abstractmusic:diffusers",
+        "abstractmusic:elevenlabs-music",
         "abstractmusic:acemusic",
     ]
+    # A request that names no backend never leaves the machine: every remote capability
+    # ranks below every local one.
+    remote = {"abstractmusic:acemusic", "abstractmusic:elevenlabs-music"}
+    assert max(priorities[b] for b in remote) < min(v for b, v in priorities.items() if b not in remote)
     assert all(callable(r["factory"]) for r in reg.registrations)
 
 

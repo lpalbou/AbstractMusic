@@ -3,24 +3,23 @@
 The AbstractMusic REPL is an interactive shell for iterating on prompts, engines, models, and
 generation parameters without restarting the process.
 
-Launch it with either command (they are the same):
+Launch it with an engine (`repl` and `cli` are the same command). Like `t2m`, the REPL has no
+default engine: name one with `--backend` (alias `--engine`), or a registry model with `--model-id`.
 
 ```bash
-abstractmusic cli
-abstractmusic repl
+abstractmusic --backend acestep repl
+abstractmusic --engine minimax-music3 cli --duration 30 --out-dir renders
+abstractmusic repl --model-id stabilityai/stable-audio-3-small-sfx --out-dir sfx
 ```
 
-You can also set the starting engine and output directory:
-
-```bash
-abstractmusic cli --engine acemusic --duration 25 --out-dir smoke-artifacts/repl
-abstractmusic cli --engine acestep --duration 25 --out-dir smoke-artifacts/repl
-```
+Without an engine, the REPL exits with status 2 and lists the engines usable on this machine. See
+[Getting started](getting-started.md) for the engines and [Capabilities](capabilities.md) for what
+each model can do.
 
 ## Core concepts
 
-- **Engine**: the backend implementation (`acemusic`, `acestep`, `stable-audio-3`,
-  `minimax-music3`, …).
+- **Engine**: the backend implementation (`acestep`, `minimax-music3`, `stable-audio-3`,
+  `elevenlabs`, …).
 - **Model**: the provider model id from the packaged registry (for local engines, this is usually a
   Hugging Face repo id).
 
@@ -46,11 +45,10 @@ Use style tags to steer instrumentation and vocal character without rewriting yo
 /run
 ```
 
-Notes:
-
-- For `elevenlabs`, style tags are passed as a provider-neutral `composition_plan` (so it will run in plan mode).
-- For other engines, style tags are appended into the prompt text as lightweight “tags”.
-- This is **not** voice cloning or a guaranteed vocalist identity selector. For explicit voice selection / cloning, use AbstractVoice.
+With the deterministic planner (the default), style tags are written into the prompt; negative
+style tags go only into a composition plan, so an engine whose model takes no plan refuses them at
+`/run`. This is not voice cloning or a guaranteed vocalist identity selector; for voices, use
+AbstractVoice.
 
 ## Discover engines and models
 
@@ -81,17 +79,17 @@ Use `/engine <name>` when you want to force a backend implementation. If the cur
 belongs to a different engine, the REPL clears it back to that engine’s default to avoid accidental
 mismatches.
 
+## Requests the model cannot honour
+
+The REPL applies the same capability rules as `t2m`. A `/run` whose request the model cannot honour
+(lyrics to a model that does not sing, a duration beyond its maximum, a format it does not write)
+prints one `ERROR:` line with the reason and the REPL stays open: change the setting (for example
+`/lyrics clear`) and `/run` again.
+
 ## Downloads / offline mode
 
-Local engines load Hugging Face weights. By default, downloads are **enabled** unless any of these
-are set:
-
-- `ABSTRACTMUSIC_LOCAL_FILES_ONLY=1`
-- `HF_HUB_OFFLINE=1`
-- `TRANSFORMERS_OFFLINE=1`
-- `DIFFUSERS_OFFLINE=1`
-
-Within a REPL session, use:
+Local engines load Hugging Face weights and download missing ones by default (`--no-download` at
+startup requires the cache). Within a REPL session, use:
 
 ```text
 /download off
@@ -149,8 +147,8 @@ runtime, device, dtype, audio length, wall time, seed, stage timings).
 - `minimax-music3` supports up to 360s; the result is as long as the duration unless `/early-end on`
   lets the model end the song itself.
 
-Without `/duration` (or `--duration` at startup), the REPL uses `$ABSTRACTMUSIC_DURATION_S` when
-set, otherwise the engine default: 30 s for `minimax-music3`, 10 s for the other engines.
+Without `/duration` (or `--duration` at startup), the REPL uses the engine default: 30 s for
+`minimax-music3`, 10 s for the other engines.
 `/duration default` returns to it, and `/status` and `/params` mark it "(engine default)".
 
 If you request too long a duration for a model, `/model` may auto-adjust the current `/duration`
@@ -170,7 +168,7 @@ down to the model maximum.
 /negative-style <tags|clear>
 /steps <n|auto>
 /seed <n|auto>
-/format <wav|mp3|flac>
+/format <wav|mp3|flac>        (the model's own format when unset)
 /device <auto|mps|cuda|cpu>
 /dtype <auto|float16|bfloat16|float32>
 /runtime <auto|mlx|torch>

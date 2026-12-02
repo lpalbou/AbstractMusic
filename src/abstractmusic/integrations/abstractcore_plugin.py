@@ -1049,6 +1049,19 @@ def _backend_named_by(name: str) -> Optional[str]:
     return _BACKEND_KIND_TO_ID.get(kind)
 
 
+def _split_qualified_model(text: str) -> Optional[Tuple[str, str]]:
+    """("abstractmusic:<backend>", "<org>/<model>") for a backend-qualified model id such as
+    "minimax-music3/MiniMaxAI/MiniMax-Music3"; None for a plain Hugging Face id (one slash)."""
+
+    parts = str(text or "").strip().split("/")
+    if len(parts) < 3:
+        return None
+    backend_id = _backend_named_by(parts[0])
+    if backend_id is None:
+        return None
+    return backend_id, "/".join(parts[1:])
+
+
 def _same_model(requested: str, running: Optional[str], kind: str) -> bool:
     """The request names the model this capability runs (its id, or the registry id of it)."""
 
@@ -1866,6 +1879,9 @@ class _AbstractMusicCapabilityBase:
         engines that load any checkpoint they are given) an id the registry does not list."""
 
         kind = self._residency_kind()
+        qualified = _split_qualified_model(str(model_id))
+        if qualified is not None:
+            return qualified[0] == self.backend_id and self._runs_model(qualified[1])
         spec = _registry_spec_or_none(str(model_id).strip())
         if spec is not None:
             return kind in {str(k) for k in spec.backend_kinds}
@@ -1891,7 +1907,9 @@ class _AbstractMusicCapabilityBase:
         value, source = _setting(self._owner, kind, "model_id")
         if value is None or _same_model(str(value), self._residency_model_id_quiet(), kind) or self._runs_model(str(value)):
             return
-        error = _model_elsewhere_error(self.backend_id, str(value), _registry_spec_or_none(str(value)))
+        qualified = _split_qualified_model(str(value))
+        spec = _registry_spec_or_none(qualified[1] if qualified else str(value))
+        error = _model_elsewhere_error(self.backend_id, str(value), spec)
         raise type(error)(f"{source} = {value!r}: {error}")
 
     def _residency_model_id_quiet(self) -> Optional[str]:
@@ -1976,6 +1994,15 @@ class _AbstractMusicCapabilityBase:
         model_s = str(model or "").strip()
         if not model_s:
             return
+        qualified = _split_qualified_model(model_s)
+        if qualified is not None:
+            # "<backend>/<org>/<model>" (AbstractCore's provider/model form): this capability
+            # runs it only when the backend part names this capability.
+            backend_id, model_s = qualified
+            if backend_id != self.backend_id:
+                raise _model_elsewhere_error(
+                    self.backend_id, f"{model}", _registry_spec_or_none(model_s), self._residency_model_id_quiet()
+                )
         build = getattr(self, "_build_backend_for_model", None)
         with self._state_lock:
             current = self._get_backend()
@@ -1983,6 +2010,10 @@ class _AbstractMusicCapabilityBase:
             if _same_model(model_s, running, self._residency_kind()):
                 return
             canonical = getattr(self, "_canonical_model", None)
+            spec = _registry_spec_or_none(model_s)
+            if spec is not None and self._residency_kind() not in {str(k) for k in spec.backend_kinds}:
+                # A registry model of another backend: name the capability that runs it.
+                raise _model_elsewhere_error(self.backend_id, model_s, spec, running)
             if not callable(build) or not callable(canonical):
                 # F2: this capability runs one configured model; another name is an error.
                 raise _model_elsewhere_error(self.backend_id, model_s, _registry_spec_or_none(model_s), running)
@@ -2023,9 +2054,6 @@ class _AbstractMusicCapabilityBase:
         self._refuse_unresolved_preference()
         request_keys = [k for k, v in kwargs.items() if v is not None]  # before any default is filled in
         kwargs["duration_s"] = _requested_seconds(kwargs.pop("duration_s", None), kwargs.pop("seconds", None))
-        task_default_duration = kwargs["duration_s"] is None and sound_effect
-        if task_default_duration:
-            kwargs["duration_s"] = SOUND_EFFECT_DEFAULT_SECONDS
         requested_model = kwargs.pop("model", None) or kwargs.pop("model_id", None) or kwargs.pop("music_model_id", None)
         kwargs.pop("model_id", None)
         kwargs.pop("music_model_id", None)
@@ -2052,8 +2080,8 @@ class _AbstractMusicCapabilityBase:
 
         self.last_metadata = dict(out.metadata or {})
         sources = _settings_sources(self._owner, self._residency_kind(), request_keys)
-        if task_default_duration and "duration_s" in sources:
-            sources["duration_s"] = f"task default (text_to_audio: {SOUND_EFFECT_DEFAULT_SECONDS:g} s)"
+        if "duration_s" not in request_keys and self.last_metadata.get("duration_source") == "model_default":
+            sources["duration_s"] = "model default (registry)"
         self.last_metadata["settings_sources"] = sources
         from .._retired_env import ignored_environment
 
