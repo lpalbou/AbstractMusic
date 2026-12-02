@@ -2363,9 +2363,9 @@ class _AbstractMusicMiniMaxMusic3Capability(_AbstractMusicCapabilityBase):
         except NotImplementedError:
             pass
 
-        self._backend = self._build_backend_for_model(
-            _require_model_id(self._owner, "minimax-music3") or _MINIMAX_MUSIC3_MODEL_ID
-        )
+        # No model configured: the backend's default rule decides (the 8-bit MLX package where
+        # it can run with the host's settings, else the published weights).
+        self._backend = self._build_backend_for_model(_require_model_id(self._owner, "minimax-music3") or None)
         return self._backend
 
     def _canonical_model(self, model_id: str) -> str:
@@ -2373,7 +2373,7 @@ class _AbstractMusicMiniMaxMusic3Capability(_AbstractMusicCapabilityBase):
 
         return _canonical_model_id(model_id)
 
-    def _build_backend_for_model(self, model_id: str):
+    def _build_backend_for_model(self, model_id: Optional[str]):
         """A MiniMax-Music3 backend (cheap: no runtime import, weights load on first use)."""
 
         from ..backends.minimax_music3 import MiniMaxMusic3Backend, MiniMaxMusic3BackendConfig
@@ -2382,7 +2382,7 @@ class _AbstractMusicMiniMaxMusic3Capability(_AbstractMusicCapabilityBase):
         defaults = MiniMaxMusic3BackendConfig.__dataclass_fields__
         lm_bits = _int_setting(owner, kind, "lm_bits", None)
         settings = dict(
-            model_id=str(model_id),
+            model_id=str(model_id) if model_id else None,
             runtime=_choice_setting(owner, kind, "runtime", "auto", ("auto", "mlx", "torch")),
             device=_text_setting(owner, kind, "device", "auto"),
             dtype=_text_setting(owner, kind, "torch_dtype", "auto"),
@@ -2396,8 +2396,8 @@ class _AbstractMusicMiniMaxMusic3Capability(_AbstractMusicCapabilityBase):
             structure_fill=_bool_setting(owner, kind, "structure_fill", True),
             silence_after_song_end=_bool_setting(owner, kind, "silence_after_song_end", True),
             fade_out_s=_float_setting(owner, kind, "fade_out_s", None, minimum=0.0),
-            # Discovery only offers this model once its weights are cached; a ~28.6 GB
-            # download never starts from inside a capability call.
+            # Discovery only offers this model once its weights are cached; a download of
+            # many GB never starts from inside a capability call.
             local_files_only=True,
         )
         try:

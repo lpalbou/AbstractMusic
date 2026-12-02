@@ -79,3 +79,26 @@ def cache_model(hermetic_availability):
         return repo_dir
 
     return _cache
+
+
+@pytest.fixture
+def real_minimax_default():
+    """Ask for it to test MiniMax-Music3's default-model rule itself (see the fixture below)."""
+
+
+@pytest.fixture(autouse=True)
+def minimax_default_model_is_the_same_on_every_machine(request, monkeypatch):
+    """MiniMax-Music3's default model depends on the machine: the 8-bit MLX package on Apple
+    silicon with MLX installed, the published weights elsewhere. Tests that build the backend
+    without naming a model use tiny published-layout snapshots, so they run with the rule a
+    machine without MLX applies. Tests of the rule request `real_minimax_default`."""
+
+    if "real_minimax_default" in request.fixturenames:
+        return
+    from abstractmusic.backends import minimax_music3 as backend
+
+    monkeypatch.setattr(
+        backend,
+        "default_model_id",
+        lambda *args, **kwargs: (backend.MODEL_ID, "default for the torch runtime (the 8-bit package is for MLX)"),
+    )

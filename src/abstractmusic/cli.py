@@ -47,9 +47,22 @@ DEFAULT_BACKEND = None
 _DEFAULT_MODEL_ID_CACHE: dict[str, str | None] | None = None
 
 
-def _default_model_id_for_backend(backend_kind: str) -> str | None:
-    """Return the packaged default model id for a backend kind."""
+def _default_model_id_for_backend(backend_kind: str, args: Any = None) -> str | None:
+    """Return the default model id for a backend kind.
 
+    MiniMax-Music3: the backend's own rule (`default_model_id`): the 8-bit MLX package where it
+    can run with the given runtime settings, else the published weights.
+    """
+
+    if str(backend_kind) == "minimax-music3":
+        from .backends.minimax_music3 import default_model_id
+
+        return default_model_id(
+            getattr(args, "runtime", "auto"),
+            getattr(args, "device", "auto"),
+            getattr(args, "dtype", "auto"),
+            getattr(args, "lm_bits", None),
+        )[0]
     global _DEFAULT_MODEL_ID_CACHE
     if _DEFAULT_MODEL_ID_CACHE is None:
         mapping: dict[str, str | None] = {kind: None for kind in SUPPORTED_BACKENDS}
@@ -423,7 +436,7 @@ def _args_model_spec(args: argparse.Namespace) -> Any:
     """The registry record of the model this command runs (None when the registry does not list it)."""
 
     model_id = getattr(args, "model_id", None) or (
-        _default_model_id_for_backend(_engine_name(args)) if _engine_name(args) else None
+        _default_model_id_for_backend(_engine_name(args), args) if _engine_name(args) else None
     )
     return _registry_spec(str(model_id)) if model_id else None
 
@@ -437,7 +450,7 @@ def _downloads_allowed(args: argparse.Namespace) -> bool:
 
 def _download_explicitly_allowed(args: argparse.Namespace) -> bool:
     """True only when the user said --download (or /download on): engines whose weights are
-    too large to fetch unasked (MiniMax-Music3, ~28.6 GB) download only then."""
+    too large to fetch unasked (MiniMax-Music3: 12.6 GB for the default 8-bit package, 28.6 GB for the published weights) download only then."""
 
     return getattr(args, "download", None) is True
 
@@ -571,8 +584,9 @@ def build_parser() -> argparse.ArgumentParser:
             "Other trained official or compatible AceStepPipeline checkpoints can be selected explicitly. "
             "MusicGen: facebook/musicgen-small. Stable Audio Open: stabilityai/stable-audio-open-small. "
             "Stable Audio 3: stabilityai/stable-audio-3-small-music. "
-            "MiniMax-Music3: MiniMaxAI/MiniMax-Music3, or on Apple silicon its pre-quantized MLX packages "
-            "AbstractFramework/minimax-music3-8bit and AbstractFramework/minimax-music3-4bit; "
+            "MiniMax-Music3: default AbstractFramework/minimax-music3-8bit on the MLX runtime (Apple silicon), "
+            "MiniMaxAI/MiniMax-Music3 (the published weights) with the torch runtime, --lm-bits or --dtype float32; "
+            "AbstractFramework/minimax-music3-4bit is the smaller MLX package; "
             "the CLI reads the weights from the Hugging Face cache "
             "(a local snapshot directory works only through the Python API: "
             "MiniMaxMusic3BackendConfig(model_id='/path/to/snapshot')).",
@@ -638,7 +652,7 @@ def build_parser() -> argparse.ArgumentParser:
             # None = not said: each engine applies its own default (`_downloads_allowed`).
             default=None if use_defaults else default_suppress,
             help="Allow downloading Hugging Face model files when missing. "
-            "MiniMax-Music3 (~28.6 GB) downloads only with an explicit --download. "
+            "MiniMax-Music3 (12.6 GB for the default 8-bit package, 28.6 GB for the published weights) downloads only with an explicit --download. "
             "Default: enabled for the other engines; --no-download requires the Hugging Face cache only.",
         )
         parser.add_argument(
@@ -1136,11 +1150,9 @@ def _make_manager_from_args(args: argparse.Namespace):
     if backend_kind == "minimax-music3":
         from .backends.minimax_music3 import MiniMaxMusic3Backend, MiniMaxMusic3BackendConfig
 
-        if not model_id:
-            model_id = _default_model_id_for_backend("minimax-music3") or ""
-        if not model_id:
-            raise MusicRequestError("No default model is configured for engine=minimax-music3; pass --model-id explicitly.")
-        # Never start the ~28.6 GB download unasked: only an explicit --download allows it.
+        # No --model-id: the backend's default rule decides (the 8-bit MLX package where it can run
+        # with these settings, else the published weights) and records which.
+        # Never start a download of many GB unasked: only an explicit --download allows it.
         allow_download = _download_explicitly_allowed(args)
         overrides: dict[str, Any] = {}
         if getattr(args, "steps", None) is not None:
@@ -1151,7 +1163,7 @@ def _make_manager_from_args(args: argparse.Namespace):
             overrides["lm_bits"] = int(getattr(args, "lm_bits"))
         try:
             cfg = MiniMaxMusic3BackendConfig(
-                model_id=model_id,
+                model_id=model_id or None,
                 runtime=str(getattr(args, "runtime", "auto") or "auto"),
                 device=str(getattr(args, "device", "auto") or "auto"),
                 dtype=str(getattr(args, "dtype", "auto") or "auto"),
@@ -1451,7 +1463,7 @@ def _resolve_generation_text(
         backend=backend_kind,
         # Resolve the backend's default model when none was given, so
         # checkpoint-aware planning (caption sensitivity) sees the real target.
-        model_id=getattr(args, "model_id", None) or _default_model_id_for_backend(backend_kind),
+        model_id=getattr(args, "model_id", None) or _default_model_id_for_backend(backend_kind, args),
     )
     plan = create_music_prompt_plan(
         plan_request,
@@ -1729,7 +1741,7 @@ class MusicREPL(cmd.Cmd):
         return _engine_name(self.args).strip().lower()
 
     def _default_model_for_engine(self, engine: str) -> str | None:
-        return _default_model_id_for_backend(str(engine))
+        return _default_model_id_for_backend(str(engine), self.args)
 
     def _effective_model_id(self) -> str | None:
         explicit = getattr(self.args, "model_id", None)

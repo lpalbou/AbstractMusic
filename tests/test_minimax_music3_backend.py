@@ -690,7 +690,9 @@ def test_registry_entry_matches_the_backend():
     spec = MusicModelCapabilitiesRegistry().get(MODEL_ID)
     caps = MiniMaxMusic3Backend().get_capabilities()
     assert spec.backend_kinds == ("minimax-music3",)
-    assert spec.default_for_backend is True
+    # The engine's default is the 8-bit MLX package; the published weights are the default with torch.
+    assert spec.default_for_backend is False
+    assert MusicModelCapabilitiesRegistry().get("AbstractFramework/minimax-music3-8bit").default_for_backend is True
     assert spec.tasks == ("text_to_music",)
     assert spec.supports_lyrics is True and spec.raw["supports_vocals"] is True and spec.raw["supports_instrumental"] is True
     assert spec.supports_negative_prompt is False
@@ -3936,7 +3938,8 @@ def test_a_package_reports_its_own_id_and_the_published_models_capabilities():
     assert model.raw["download_gb"] == 12.6 and model.raw["quantized_package_of"] == "MiniMaxAI/MiniMax-Music3"
     reg = default_registry()
     parent, package = reg.get("MiniMaxAI/MiniMax-Music3"), reg.get(PACKAGE_4BIT)
-    assert package.default_for_backend is False and parent.default_for_backend is True
+    assert package.default_for_backend is False and parent.default_for_backend is False
+    assert reg.get(PACKAGE_8BIT).default_for_backend is True  # the engine's default model
     assert package.status == "validated-apple-silicon-mlx" and package.provider == "AbstractFramework"
     theirs, ours = parent.capabilities.to_dict(), package.capabilities.to_dict()
     assert ours["runtime"]["runtimes"] == {"mlx": ["apple-gpu"]} and ours["runtime"]["download_gb"] == 9.6
@@ -3976,3 +3979,107 @@ def test_the_weights_on_disk_must_match_what_was_asked(tmp_path):
         backend._check_package(published)
     backend._check_package(packaged)  # the package, on the MLX runtime: accepted
     assert built == []
+
+
+# --- the default model: the 8-bit MLX package where it can run ---------------------------
+
+
+@pytest.mark.unit
+def test_the_default_model_is_the_8bit_package_where_it_can_run(real_minimax_default, monkeypatch):
+    import abstractmusic.runtimes.minimax_music3 as runtimes
+    from abstractmusic.backends.minimax_music3 import MiniMaxMusic3BackendConfig as Config, default_model_id
+    from abstractmusic.errors import OptionalDependencyMissingError
+
+    def machine(*, apple, mlx, torch):
+        monkeypatch.setattr(runtimes, "_is_apple_silicon", lambda: apple)
+        monkeypatch.setattr(runtimes, "_has_module", lambda name: {"mlx": mlx, "torch": torch}.get(name.split(".")[0], False))
+
+    machine(apple=True, mlx=True, torch=True)  # an Apple silicon Mac with both runtimes
+    assert default_model_id() == (PACKAGE_8BIT, "default for the MLX runtime (8-bit package)")
+    assert default_model_id("mlx")[0] == PACKAGE_8BIT and default_model_id(dtype="bfloat16")[0] == PACKAGE_8BIT
+    # A named setting the package cannot honour selects the published weights: nothing is refused.
+    for settings in ({"runtime": "torch"}, {"device": "mps"}, {"device": "cpu"}, {"lm_bits": 8}, {"dtype": "float32"}):
+        model_id, why = default_model_id(**settings)
+        assert model_id == MODEL_ID and why.startswith("default "), settings
+        config = Config(**settings)
+        assert (config.model_id, config.model_id_source) == (MODEL_ID, why)
+    config = Config()
+    assert (config.model_id, config.model_id_source) == (PACKAGE_8BIT, "default for the MLX runtime (8-bit package)")
+    # A named model is used as named, whatever the default would be.
+    named = Config(model_id=MODEL_ID)
+    assert (named.model_id, named.model_id_source) == (MODEL_ID, "configured")
+    assert Config(model_id=PACKAGE_4BIT).model_id_source == "configured"
+
+    machine(apple=False, mlx=False, torch=True)  # Linux or Windows with torch
+    assert default_model_id()[0] == MODEL_ID and Config().model_id == MODEL_ID
+    machine(apple=True, mlx=False, torch=True)  # a Mac without the MLX extra: torch runs, on the published weights
+    assert default_model_id()[0] == MODEL_ID
+    machine(apple=True, mlx=False, torch=False)  # nothing installed: the Mac default; the load reports the extra
+    assert default_model_id()[0] == PACKAGE_8BIT
+    machine(apple=False, mlx=False, torch=False)
+    assert default_model_id()[0] == MODEL_ID
+    with pytest.raises(OptionalDependencyMissingError):
+        runtimes.select_runtime()
+
+
+@pytest.mark.unit
+def test_the_cli_and_the_plugin_use_the_default_rule(real_minimax_default, monkeypatch):
+    import argparse
+
+    import abstractmusic.runtimes.minimax_music3 as runtimes
+    from abstractmusic import cli
+    from abstractmusic.integrations import abstractcore_plugin as plugin
+
+    monkeypatch.setattr(runtimes, "_is_apple_silicon", lambda: True)
+    monkeypatch.setattr(runtimes, "_has_module", lambda name: True)
+    assert cli._default_model_id_for_backend("minimax-music3") == PACKAGE_8BIT
+    torch_args = argparse.Namespace(runtime="torch", device="auto", dtype="auto", lm_bits=None)
+    assert cli._default_model_id_for_backend("minimax-music3", torch_args) == MODEL_ID
+    assert cli._default_model_id_for_backend("acestep") == "ACE-Step/acestep-v15-xl-turbo-diffusers"
+
+    class Registry:
+        def __init__(self):
+            self.factories = {}
+
+        def register_music_backend(self, *, backend_id, factory, **kw):
+            self.factories[backend_id] = factory
+
+    registry = Registry()
+    plugin.register(registry)
+    make = registry.factories["abstractmusic:minimax-music3"]
+    assert make(type("Owner", (), {"config": {}})())._get_backend()._config.model_id == PACKAGE_8BIT
+    host = type("Owner", (), {"config": {"music_runtime": "torch"}})()
+    assert make(host)._get_backend()._config.model_id == MODEL_ID
+    named = type("Owner", (), {"config": {"music_model_id": PACKAGE_4BIT}})()
+    assert make(named)._get_backend()._config.model_id == PACKAGE_4BIT
+
+
+@pytest.mark.unit
+def test_missing_default_weights_name_what_is_on_the_machine(real_minimax_default, monkeypatch, hermetic_availability):
+    """The default package is absent and the published weights are present: the error says so and
+    how to use them. They are never used in the package's place."""
+
+    import abstractmusic.runtimes.minimax_music3 as runtimes
+    from abstractmusic.backends.minimax_music3 import MiniMaxMusic3Backend
+    from abstractmusic.errors import AbstractMusicError
+
+    monkeypatch.setattr(runtimes, "_is_apple_silicon", lambda: True)
+    monkeypatch.setattr(runtimes, "_has_module", lambda name: True)
+    snapshot = hermetic_availability / "models--MiniMaxAI--MiniMax-Music3" / "snapshots" / "abc"
+    for component, weights in (("language_model", "model.safetensors"), ("rvq_depth_decoder", "diffusion_pytorch_model.safetensors"),
+                               ("condition_encoder", "diffusion_pytorch_model.safetensors"), ("transformer", "diffusion_pytorch_model.safetensors"),
+                               ("vocoder", "diffusion_pytorch_model.safetensors")):  # fmt: skip
+        (snapshot / component).mkdir(parents=True)
+        (snapshot / component / "config.json").write_text("{}")
+        (snapshot / component / weights).write_bytes(b"x")
+    (snapshot / "tokenizer").mkdir()
+    (snapshot / "tokenizer" / "tokenizer.json").write_text("{}")
+
+    backend = MiniMaxMusic3Backend()
+    assert backend._config.model_id == PACKAGE_8BIT
+    with pytest.raises(AbstractMusicError) as info:
+        backend._resolve_snapshot()
+    message = str(info.value)
+    for piece in (f"weights for {PACKAGE_8BIT} (default for the MLX runtime (8-bit package)) are not complete",
+                  "12.6 GB", "--download", f"Complete on this machine: {MODEL_ID}", f"--model-id {MODEL_ID}"):  # fmt: skip
+        assert piece in message, (piece, message)

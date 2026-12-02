@@ -20,7 +20,7 @@ import re
 import secrets
 import threading
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
@@ -35,6 +35,9 @@ from ..types import AudioGenerationRequest, GeneratedAsset, MusicBackendCapabili
 MODEL_ID = contract.MODEL_ID
 #: Pre-quantized MLX packages of MODEL_ID this backend also runs (MLX runtime only).
 PACKAGE_MODEL_IDS = contract.PACKAGE_MODEL_IDS
+#: The model a request that names none runs on the MLX runtime: the 8-bit package (12.6 GB
+#: instead of 28.6 GB; it needs none of the published weights on the machine).
+DEFAULT_PACKAGE_ID = "AbstractFramework/minimax-music3-8bit"
 BACKEND_ID = "abstractmusic:minimax-music3"
 
 LICENSE_NAME = "MiniMax-Music3 Community License"
@@ -686,12 +689,47 @@ def _as_bool(name: str, raw: Any, default: bool) -> bool:
     raise MiniMaxMusic3RequestError(f"{name} must be true or false, got {raw!r}.")
 
 
+def default_model_id(
+    runtime: Any = "auto", device: Any = "auto", dtype: Any = "auto", lm_bits: Any = None
+) -> Tuple[str, str]:
+    """`(model id, why)` for a request that names no model.
+
+    The 8-bit MLX package wherever it can run as asked: the MLX runtime (Apple silicon),
+    its own widths, bfloat16. The published weights when the settings need them: the torch
+    runtime or a torch device, `lm_bits`, a float32 dtype, or a machine without MLX. A
+    named model is never replaced by this rule; the result's `model_id_source` says which
+    case applied.
+    """
+
+    from ..errors import OptionalDependencyMissingError
+    from ..runtimes.minimax_music3 import _is_apple_silicon, select_runtime
+
+    wanted = str(runtime or "auto").strip().lower()
+    dev = str(device or "auto").strip().lower()
+    dtype_name = str(dtype or "auto").strip().lower()
+    if wanted == "torch":
+        return MODEL_ID, "default for the torch runtime (the 8-bit package is for MLX)"
+    if dev not in {"auto", "mlx", "gpu"}:
+        return MODEL_ID, f"default for device {dev} (a torch device; the 8-bit package is for MLX)"
+    if lm_bits is not None:
+        return MODEL_ID, "default with lm_bits (load-time quantization applies to the published weights)"
+    if dtype_name not in {"auto", "bfloat16", "bf16"}:
+        return MODEL_ID, f"default with dtype {dtype_name} (the 8-bit package computes in bfloat16)"
+    try:
+        chosen = select_runtime(wanted, dev)[0]
+    except OptionalDependencyMissingError:
+        chosen = "mlx" if _is_apple_silicon() else "torch"  # the load then reports the missing runtime
+    if chosen == "mlx":
+        return DEFAULT_PACKAGE_ID, "default for the MLX runtime (8-bit package)"
+    return MODEL_ID, "default for the torch runtime (the 8-bit package is for MLX)"
+
+
 def _canonical_model_id(value: Any) -> str:
     """Return the canonical repository id, or a local snapshot directory as given."""
 
     raw = str(value or "").strip()
     if not raw:
-        return MODEL_ID
+        return default_model_id()[0]
     aliased = _MODEL_ALIASES.get(raw.lower())
     if aliased:
         return aliased
@@ -749,9 +787,13 @@ def _load_tokenizer(snapshot_dir: Any) -> Any:
 
 @dataclass(frozen=True)
 class MiniMaxMusic3BackendConfig:
-    #: Hugging Face repository id (aliases: minimax-music3, music3, minimax) or a local
-    #: directory laid out like the repository.
-    model_id: str = MODEL_ID
+    #: Hugging Face repository id (MiniMaxAI/MiniMax-Music3 or one of its MLX packages) or a
+    #: local directory laid out like the repository. None (default): `default_model_id`
+    #: decides from the runtime settings: the 8-bit MLX package where it can run, else the
+    #: published weights. `model_id_source` records which.
+    model_id: Optional[str] = None
+    #: "configured", or the reason the default was chosen (set by __post_init__).
+    model_id_source: str = field(default="", init=False, compare=False)
     #: auto (MLX on Apple silicon when installed, else torch) | mlx | torch
     runtime: str = "auto"
     #: auto | cuda | mps | cpu (torch runtime); MLX always runs on the Apple GPU.
@@ -807,7 +849,6 @@ class MiniMaxMusic3BackendConfig:
     before_generate: Optional[Callable[[Dict[str, Any]], None]] = None
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "model_id", _canonical_model_id(self.model_id))
         runtime = str(self.runtime or "auto").strip().lower()
         if runtime not in RUNTIMES:
             raise ValueError(f"runtime must be one of {', '.join(RUNTIMES)}; got {self.runtime!r}.")
@@ -833,6 +874,12 @@ class MiniMaxMusic3BackendConfig:
                 f"lm_bits must be None or 8, got {self.lm_bits!r} (4-bit language-model weights measured a 21% "
                 "logit error)."
             )
+        if str(self.model_id or "").strip():
+            model_id, source = _canonical_model_id(self.model_id), "configured"
+        else:
+            model_id, source = default_model_id(runtime, device, dtype, self.lm_bits)
+        object.__setattr__(self, "model_id", model_id)
+        object.__setattr__(self, "model_id_source", source)
         if self.model_id in PACKAGE_MODEL_IDS:
             _refuse_for_package(self.model_id, runtime=runtime, device=device, dtype=dtype, lm_bits=self.lm_bits)
         mode = str(self.memory_mode or "auto").strip().lower()
@@ -1003,11 +1050,35 @@ class MiniMaxMusic3Backend:
                 )
             else:
                 hint = "Re-run with downloads allowed to fetch the remaining files."
+            present = self._other_models_on_this_machine()
+            if present:
+                # Said, never used in its place: the caller chooses.
+                hint += (
+                    f" Complete on this machine: {', '.join(present)}; name one to use it "
+                    f"(CLI: --model-id {present[0]}, Python: model_id='{present[0]}')."
+                )
+            chosen = "" if cfg.model_id_source == "configured" else f" ({cfg.model_id_source})"
             raise AbstractMusicError(
-                f"MiniMax-Music3 weights for {cfg.model_id} are not complete on this machine: {e}. {hint}"
+                f"MiniMax-Music3 weights for {cfg.model_id}{chosen} are not complete on this machine: {e}. {hint}"
             ) from e
         self._snapshot_dir = Path(path)
         return self._snapshot_dir
+
+    def _other_models_on_this_machine(self) -> List[str]:
+        """The other MiniMax-Music3 models whose weights are complete in the cache (for an error message)."""
+
+        from ..runtimes.minimax_music3.weights import resolve_snapshot
+
+        found: List[str] = []
+        for model_id in (*PACKAGE_MODEL_IDS, MODEL_ID):
+            if model_id == self._config.model_id:
+                continue
+            try:
+                resolve_snapshot(model_id, local_files_only=True, cache_dir=self._config.cache_dir)
+            except Exception:
+                continue
+            found.append(model_id)
+        return found
 
     def _registry_id(self) -> str:
         """The registry model this backend is configured for: a package id, else the published model
@@ -1544,6 +1615,7 @@ class MiniMaxMusic3Backend:
         metadata: Dict[str, Any] = {
             "backend": self.backend_id,
             "model_id": self._registry_id(),
+            "model_id_source": self._config.model_id_source,
             # WAV is this backend's only format; when the request named none it is the default.
             "format": "wav",
             "format_source": "request" if request.format else "backend_default",

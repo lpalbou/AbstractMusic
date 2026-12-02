@@ -109,8 +109,14 @@ def _machine_memory_bytes() -> Tuple[Optional[int], str]:
     return None, "unknown"
 
 
-def resolve_memory_mode(requested: str, memory_bytes: Optional[int] = None, source: str = "given") -> Tuple[str, str]:
-    """("resident" | "staged", reason) for a requested memory mode."""
+def resolve_memory_mode(
+    requested: str, memory_bytes: Optional[int] = None, source: str = "given", *, published_weights: bool = True
+) -> Tuple[str, str]:
+    """("resident" | "staged", reason) for a requested memory mode.
+
+    The thresholds are those of the published weights. A pre-quantized package needs less,
+    so the same rule is safe for it; its reason does not quote the published weights' peaks.
+    """
 
     mode = str(requested or "auto").strip().lower()
     if mode not in MEMORY_MODES:
@@ -121,11 +127,14 @@ def resolve_memory_mode(requested: str, memory_bytes: Optional[int] = None, sour
         memory_bytes, source = _machine_memory_bytes()
     threshold = RESIDENT_MIN_MEMORY_BYTES / 2**30
     if memory_bytes is None:
-        return "staged", f"auto: machine memory unknown, staged keeps the peak near 17.5 GB (resident needs about 29 GB)"
+        peaks = ", staged keeps the peak near 17.5 GB (resident needs about 29 GB)" if published_weights else ""
+        return "staged", f"auto: machine memory unknown{peaks}"
     gib = memory_bytes / 2**30
     if memory_bytes >= RESIDENT_MIN_MEMORY_BYTES:
-        return "resident", f"auto: {gib:.0f} GiB of memory ({source}) >= {threshold:.0f} GiB, resident peak is about 29 GB"
-    return "staged", f"auto: {gib:.0f} GiB of memory ({source}) < {threshold:.0f} GiB; staged peak is about 17.5 GB, resident about 29 GB"
+        peaks = ", resident peak is about 29 GB" if published_weights else ""
+        return "resident", f"auto: {gib:.0f} GiB of memory ({source}) >= {threshold:.0f} GiB{peaks}"
+    peaks = "; staged peak is about 17.5 GB, resident about 29 GB" if published_weights else ""
+    return "staged", f"auto: {gib:.0f} GiB of memory ({source}) < {threshold:.0f} GiB{peaks}"
 # Fixed key-table sizes so a frame's or window's random key does not depend on the
 # requested duration (same seed -> same prefix for a longer request).
 _MAX_WINDOWS_KEYS = 128
@@ -317,7 +326,10 @@ class MlxMiniMaxMusic3Runtime:
         if options:
             raise TypeError(f"Unknown MlxMiniMaxMusic3Runtime options: {sorted(options)}")
         self.memory_mode_requested = str(memory_mode)
-        resolved_mode, self.memory_mode_reason = resolve_memory_mode(memory_mode)
+        # A pre-quantized package (written by mlx_package) fixes its own widths and dtype.
+        self.snapshot_dir = Path(str(snapshot_dir)).expanduser()
+        self.package = loading.package_info(self.snapshot_dir)
+        resolved_mode, self.memory_mode_reason = resolve_memory_mode(memory_mode, published_weights=self.package is None)
         if lm_bits is not None and int(lm_bits) == 4:
             raise ValueError(
                 "lm_bits=4 is not supported: measured 21% logit error and 75% guided top-50 overlap against "
@@ -325,14 +337,11 @@ class MlxMiniMaxMusic3Runtime:
             )
         if lm_bits is not None and int(lm_bits) != 8:
             raise ValueError(f"lm_bits must be None or 8, got {lm_bits!r}")
-        self.snapshot_dir = Path(str(snapshot_dir)).expanduser()
         self.dtypes, self.dtype_promotions = resolve_dtype_plan(dtype)
         self.requested_dtype = dtype
         self.memory_mode = resolved_mode
         self.lm_bits = None if lm_bits is None else int(lm_bits)
         self.lm_group_size = int(lm_group_size)
-        # A pre-quantized package (written by mlx_package) fixes its own widths and dtype.
-        self.package = loading.package_info(self.snapshot_dir)
         if self.package is not None:
             recipe = self.package.get("recipe")
             if self.lm_bits is not None:
