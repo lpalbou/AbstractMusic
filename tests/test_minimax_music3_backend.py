@@ -4083,3 +4083,10 @@ def test_missing_default_weights_name_what_is_on_the_machine(real_minimax_defaul
     for piece in (f"weights for {PACKAGE_8BIT} (default for the MLX runtime (8-bit package)) are not complete",
                   "12.6 GB", "--download", f"Complete on this machine: {MODEL_ID}", f"--model-id {MODEL_ID}"):  # fmt: skip
         assert piece in message, (piece, message)
+    # With torch named, the published weights are the model; a package that cannot run on torch is not suggested.
+    from abstractmusic.backends.minimax_music3 import MiniMaxMusic3BackendConfig
+
+    torch_backend = MiniMaxMusic3Backend(config=MiniMaxMusic3BackendConfig(runtime="torch"))
+    assert torch_backend._resolve_snapshot() == snapshot
+    assert MiniMaxMusic3Backend(config=MiniMaxMusic3BackendConfig(model_id=PACKAGE_4BIT, runtime="mlx"))._other_models_on_this_machine() == [MODEL_ID]
+    assert MiniMaxMusic3Backend(config=MiniMaxMusic3BackendConfig(model_id=MODEL_ID, runtime="torch"))._other_models_on_this_machine() == []

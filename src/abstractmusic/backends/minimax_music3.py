@@ -1069,8 +1069,13 @@ class MiniMaxMusic3Backend:
 
         from ..runtimes.minimax_music3.weights import resolve_snapshot
 
+        cfg = self._config
+        # A package is named only when it could run with the settings given (MLX, its own widths, bfloat16).
+        packages_can_run = (
+            cfg.runtime != "torch" and cfg.device in {"auto", "mlx"} and cfg.lm_bits is None and cfg.dtype in {"auto", "bfloat16"}
+        )
         found: List[str] = []
-        for model_id in (*PACKAGE_MODEL_IDS, MODEL_ID):
+        for model_id in (*(PACKAGE_MODEL_IDS if packages_can_run else ()), MODEL_ID):
             if model_id == self._config.model_id:
                 continue
             try:
