@@ -268,3 +268,48 @@ def test_a_backend_qualified_model_id_names_its_backend(route):
     cap = _capability("abstractmusic:acestep", config)
     with pytest.raises(MusicRequestError, match="runs on abstractmusic:minimax-music3"):
         cap.t2m("a calm piano piece", planning=False, **({"model": qualified} if route == "model" else {}))
+
+
+@pytest.mark.unit
+def test_the_plugin_declares_which_backend_runs_which_model(monkeypatch):
+    """An AbstractCore that routes a request by its model learns the models at registration:
+    no backend is built, no network is used, and weights need not be on the machine."""
+
+    import socket
+
+    from abstractmusic.integrations import abstractcore_plugin as plugin
+
+    monkeypatch.setattr(socket, "create_connection", lambda *a, **k: (_ for _ in ()).throw(AssertionError("no network")))
+
+    class DeclaringRegistry(_Registry):
+        def __init__(self):
+            super().__init__()
+            self.declared = {}
+
+        def declare_models(self, capability, backend_id, models, *, remote=None):
+            assert capability == "music" and backend_id in self.factories, "declared after it is registered"
+            self.declared[backend_id] = (set(models), remote)
+
+    registry = DeclaringRegistry()
+    plugin.register(registry)
+    assert registry.declared == {
+        "abstractmusic:acemusic": ({"acemusic/ace-step-api"}, True),
+        "abstractmusic:elevenlabs-music": ({"elevenlabs/music_v1"}, True),
+        "abstractmusic:acestep": (
+            {"ACE-Step/acestep-v15-xl-turbo-diffusers", "ACE-Step/acestep-v15-xl-base-diffusers", "ACE-Step/acestep-v15-xl-sft-diffusers"},
+            False,
+        ),
+        "abstractmusic:minimax-music3": (
+            {"MiniMaxAI/MiniMax-Music3", "AbstractFramework/minimax-music3-8bit", "AbstractFramework/minimax-music3-4bit"},
+            False,
+        ),
+        "abstractmusic:stable-audio-3": (
+            {"stabilityai/stable-audio-3-small-music", "stabilityai/stable-audio-3-small-sfx", "stabilityai/stable-audio-3-medium"},
+            False,
+        ),
+        "abstractmusic:stable-audio": ({"stabilityai/stable-audio-open-small"}, False),
+    }
+    # Every model is declared by exactly one backend, so a model alone selects a backend.
+    every = [model for models, _remote in registry.declared.values() for model in models]
+    assert len(every) == len(set(every))
+    plugin.register(_Registry())  # an AbstractCore without declare_models: registration is unchanged

@@ -2537,3 +2537,40 @@ def register(registry: Any) -> None:
         "Optionally set music_device='auto'/'cuda'/'mps'/'cpu' and "
         "music_text_planner / music_text_planner_factory or a narrow host text service for text planning.",
     )
+    _declare_models(registry)
+
+
+def declared_models() -> Dict[str, Tuple[str, ...]]:
+    """`{backend id: model ids}`: the registry models each backend runs, read from the
+    packaged registry (no model runtime, no network, no cache lookup).
+
+    A model whose weights are not on the machine is declared too: a request that names it
+    reaches its own backend, which then says the weights are missing. The Diffusers backend
+    declares nothing: it runs any checkpoint, so a model alone never selects it.
+    """
+
+    from ..model_capabilities import default_registry, is_runnable_status
+
+    specs = default_registry().list_models()
+    out: Dict[str, Tuple[str, ...]] = {}
+    for backend_id in sorted(_BACKEND_ID_TO_KIND):
+        kind = str(_selected_backend_kind(backend_id) or "")
+        if not kind or kind == "diffusers":
+            continue
+        out[backend_id] = tuple(
+            spec.id
+            for spec in specs
+            if kind in {str(k) for k in spec.backend_kinds} and (is_runnable_status(spec.status) or spec.default_for_backend)
+        )
+    return out
+
+
+def _declare_models(registry: Any) -> None:
+    """Tell an AbstractCore that routes a request by its model which backend runs which model
+    (`CapabilityRegistry.declare_models`); an older AbstractCore has no such method."""
+
+    declare = getattr(registry, "declare_models", None)
+    if not callable(declare):
+        return
+    for backend_id, models in declared_models().items():
+        declare("music", backend_id, models, remote=_selected_backend_kind(backend_id) in {"acemusic", "elevenlabs"})
