@@ -276,6 +276,9 @@ def snapshot(tmp_path_factory, checkpoint) -> Path:
 
 
 def _runtime(snapshot: Path, **options) -> "TorchMiniMaxMusic3Runtime":
+    # Tests inspect the loaded networks, so they ask for resident mode: the default
+    # ("auto") resolves to staged on a machine with little memory, such as a CI runner.
+    options.setdefault("memory_mode", "resident")
     rt = TorchMiniMaxMusic3Runtime(snapshot, device="cpu", dtype="float32", tokenizer=FakeTokenizer(), **options)
     rt.load()
     return rt

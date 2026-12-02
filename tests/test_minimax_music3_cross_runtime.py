@@ -270,7 +270,9 @@ def outputs(tmp_path_factory):
 
         patch.setattr(torch, "multinomial", multinomial)
         patch.setattr(torch, "randn", randn)
-        trt = TorchMiniMaxMusic3Runtime(snapshot, device="cpu", dtype="float32", tokenizer=FakeTokenizer())
+        trt = TorchMiniMaxMusic3Runtime(
+            snapshot, device="cpu", dtype="float32", tokenizer=FakeTokenizer(), memory_mode="resident"
+        )
         trt.load()
         generator = torch.Generator().manual_seed(0)
         with torch.inference_mode():
@@ -304,7 +306,9 @@ def outputs(tmp_path_factory):
 
         patch.setattr(mlx_runtime, "_sample_top_k", sample)
         patch.setattr(mlx_runtime, "_window_noise", lambda key, shape: mx.array(next(noise_iter)[0].T[None]))
-        mrt = mlx_runtime.MlxMiniMaxMusic3Runtime(snapshot, dtype="float32", tokenizer=FakeTokenizer(), record_codes=True)
+        mrt = mlx_runtime.MlxMiniMaxMusic3Runtime(
+            snapshot, dtype="float32", tokenizer=FakeTokenizer(), record_codes=True, memory_mode="resident"
+        )
         mrt.load()
         decoded = []
         vocoder = mrt._vocoder

@@ -248,6 +248,9 @@ def tiny_snapshot(tmp_path_factory):
 
 
 def _runtime(snapshot, **options):
+    # Tests inspect the loaded networks, so they ask for resident mode: the default
+    # ("auto") resolves to staged on a machine with little memory.
+    options.setdefault("memory_mode", "resident")
     return MlxMiniMaxMusic3Runtime(snapshot, tokenizer=FakeTokenizer(), **options)
 
 
@@ -1209,7 +1212,8 @@ def test_explicit_memory_mode_is_kept_and_unknown_memory_is_staged(monkeypatch):
 @pytest.mark.parametrize("gib,expected", [(32, "staged"), (96, "resident")])
 def test_constructor_default_is_auto_and_reports_why(tiny_snapshot, monkeypatch, gib, expected):
     monkeypatch.setattr(runtime_mod, "_machine_memory_bytes", lambda: (gib * 2**30, "injected size"))
-    rt = _runtime(tiny_snapshot)
+    # Built directly, without the helper's explicit mode: this test is about the default.
+    rt = MlxMiniMaxMusic3Runtime(tiny_snapshot, tokenizer=FakeTokenizer())
     assert rt.memory_mode == expected and rt.memory_mode_requested == "auto"
     info = rt.describe()
     assert info["memory_mode"] == expected and f"{gib} GiB" in info["memory_mode_reason"]
