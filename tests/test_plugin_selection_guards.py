@@ -213,6 +213,43 @@ def test_no_preference_is_accepted(core_2_41):
 
 
 @pytest.mark.unit
+def test_with_an_abstractcore_that_resolves_names_the_guard_stays_out(core_2_41):
+    """An AbstractCore whose registry resolves a named backend itself (`resolve_backend_id`)
+    owns selection: a short-name host preference for MiniMax plus a request that chose
+    ACE-Step reaches ACE-Step here, and this capability does not second-guess it."""
+
+    from abstractmusic.integrations import abstractcore_plugin as plugin
+
+    class ResolvingRegistry(_Registry):
+        def resolve_backend_id(self, capability, selector):
+            return f"abstractmusic:{selector}"
+
+    registry = ResolvingRegistry("minimax-music3")
+    plugin.register(registry)
+    fake = _Fake("abstractmusic:acestep", "ACE-Step/acestep-v15-xl-turbo-diffusers")
+    cap = registry.factories["abstractmusic:acestep"](_Owner({"music_backend_instance": fake}))
+    cap.t2m("a calm piano piece", planning=False)
+    assert len(fake.requests) == 1
+
+
+@pytest.mark.unit
+def test_refusals_carry_the_marker_hosts_read():
+    """`request_refused` is True on an error the caller must answer by changing the request or
+    the settings (a host maps it to a client error and never retries), False on a failed run."""
+
+    from abstractmusic import errors
+
+    refused = (errors.CapabilityNotSupportedError, errors.MusicRequestError, errors.MusicConfigError,
+               errors.UnknownModelError, errors.AceMusicEndpointRetiredError)  # fmt: skip
+    failed = (errors.AbstractMusicError, errors.OptionalDependencyMissingError, errors.BackendNotConfiguredError,
+              errors.DeviceRunError)  # fmt: skip
+    assert all(cls.request_refused is True for cls in refused) and all(cls.request_refused is False for cls in failed)
+    from abstractmusic.backends.minimax_music3 import MiniMaxMusic3RequestError, MiniMaxMusic3RuntimeError
+
+    assert MiniMaxMusic3RequestError("x").request_refused is True and MiniMaxMusic3RuntimeError("x").request_refused is False
+
+
+@pytest.mark.unit
 def test_without_abstractcore_the_guard_does_nothing(monkeypatch):
     monkeypatch.setitem(sys.modules, "abstractcore", None)
     fake = _Fake("abstractmusic:acestep", "ACE-Step/acestep-v15-xl-turbo-diffusers")
