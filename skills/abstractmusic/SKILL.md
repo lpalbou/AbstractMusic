@@ -4,7 +4,7 @@ description: Generate music, songs with sung vocals, instrumentals and sound eff
 license: MIT
 compatibility: Python 3.10+. Remote backends need an API key and network access. Local backends need their extra and Hugging Face weights; MiniMax-Music3 needs 12.6 GB of disk and 10 to 21 GB of memory with its default 8-bit package on Apple silicon, or 28.6 GB of disk and 17 to 34 GB of memory with the published weights (PyTorch, or `--model-id MiniMaxAI/MiniMax-Music3`).
 metadata:
-  package-version: "0.2.1"
+  package-version: "0.2.2"
 ---
 
 # Use AbstractMusic
@@ -45,7 +45,7 @@ pip install "abstractmusic[minimax-music3-mlx]"        # songs with vocals, Appl
 pip install "abstractmusic[minimax-music3]"            # songs with vocals, CUDA / MPS / CPU (torch)
 ```
 
-This skill describes 0.2.1. When PyPI has an older version, install from the repository:
+This skill describes 0.2.2. When PyPI has an older version, install from the repository:
 `pip install "abstractmusic[minimax-music3-mlx] @ git+https://github.com/lpalbou/AbstractMusic"`.
 
 Verify (no model loads):
@@ -126,7 +126,8 @@ failure.
   run failed on the selected device; nothing was retried), `AceMusicEndpointRetiredError`,
   `MusicConfigError` (an AbstractCore config value that cannot be used), and for MiniMax
   `MiniMaxMusic3RuntimeError` (non-finite values, out of memory, runtime cannot start, unreadable
-  weights). CLI exit statuses: 2 for a refused value (no engine named, an option the engine
+  weights). `error.request_refused` is `True` when the request or the settings must change (do
+  not retry it) and `False` when a run failed. CLI exit statuses: 2 for a refused value (no engine named, an option the engine
   does not read, a field the model cannot honour, `--bpm` not a whole number from 20 to 300, bad
   `--keyscale`, `--timesignature` or `--vocal-language`, `--duration 0`, an unreadable or empty
   `--lyrics-file`); 1 for other package errors, and for unexpected failures printed as

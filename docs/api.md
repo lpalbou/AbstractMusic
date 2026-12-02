@@ -175,15 +175,34 @@ check it when exact control matters. See
 
 ## AbstractCore Plugin
 
-AbstractMusic registers itself through the `abstractcore.capabilities_plugins` entry point. A host
-selects a backend with a preference: an exact name (`acestep`, `elevenlabs-music`, `stable-audio-3`,
-`stable-audio`, `diffusers`, `acemusic`) or a full id (`abstractmusic:minimax-music3`). With AbstractCore
-2.41.0, MiniMax-Music3 is selectable only through a host preference naming its full id
-`abstractmusic:minimax-music3`; a per-request `provider="minimax-music3"` is not available. When the
-host names no backend, the plugin's priorities decide, and every local backend ranks above every
+AbstractMusic registers itself through the `abstractcore.capabilities_plugins` entry point: seven
+backends (`abstractmusic:acestep`, `abstractmusic:minimax-music3`, `abstractmusic:stable-audio-3`,
+`abstractmusic:stable-audio`, `abstractmusic:diffusers`, `abstractmusic:elevenlabs-music`,
+`abstractmusic:acemusic`), and for each the models it runs (`declared_models()` in
+`abstractmusic.integrations.abstractcore_plugin`), stated at registration so that a host can route a
+request by its model without building a backend or using the network.
+
+Which backend serves a request is AbstractCore's decision:
+
+- AbstractCore 2.41.0 selects a backend through a host preference naming its full id, for example
+  `create_llm(..., music_backend="abstractmusic:minimax-music3")`. It does not resolve a short name
+  or a per-request `provider`; the plugin then refuses the request, naming the full id, rather than
+  run another backend.
+- Later AbstractCore versions resolve a backend by full id or short name (`minimax-music3`), for a
+  host preference and per request (`provider=`), and route a request that names only a model
+  (`model="AbstractFramework/minimax-music3-8bit"`) to the backend that declares it. See
+  AbstractCore's capabilities documentation for the order of precedence.
+
+When nothing is named, the plugin's priorities decide, and every local backend ranks above every
 remote one, so such a request never leaves the machine: ACE-Step 30, MiniMax-Music3 20, Stable
 Audio 3 10, Stable Audio 8, Diffusers 0, ElevenLabs -5, ACE Music -10. A capability refuses a
-configured `music_model_id` it does not run.
+model it does not run, whatever named it.
+
+Errors a host should treat as "the request must change" carry `request_refused = True`
+(`MusicRequestError` and `CapabilityNotSupportedError`, `MusicConfigError`, `UnknownModelError`,
+`AceMusicEndpointRetiredError`): answer them as a client error and do not retry. Other
+`AbstractMusicError` subclasses (a missing optional dependency, a failed generation) carry
+`request_refused = False`.
 
 Host settings are config keys, never environment variables:
 

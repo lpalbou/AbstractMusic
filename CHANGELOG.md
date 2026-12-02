@@ -4,6 +4,27 @@ All notable changes to AbstractMusic will be documented in this file.
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-03
+
+### Added
+
+- The AbstractCore plugin declares at registration which backend runs which model
+  (`abstractmusic.integrations.abstractcore_plugin.declared_models()`), so an AbstractCore that
+  routes a request by its model selects the backend without building one and without using the
+  network. A model whose weights are not on the machine is declared too: the request reaches its
+  own backend, which reports the missing weights.
+- Errors carry `request_refused`: `True` on an error that means the request or the settings must
+  change (`CapabilityNotSupportedError` and `MusicRequestError`, `MusicConfigError`,
+  `UnknownModelError`, `AceMusicEndpointRetiredError`), `False` on the others. A host answers a
+  refused request as a client error and does not retry it.
+
+### Changed
+
+- With an AbstractCore that resolves backend names against the registered backends, backend
+  selection is left entirely to it: a short-name preference, a per-request `provider` and a model
+  named alone all reach the backend they name. With AbstractCore 2.41.0 the behaviour is unchanged:
+  a host preference names the full backend id.
+
 ## [0.2.1] - 2026-12-02
 
 ### Changed

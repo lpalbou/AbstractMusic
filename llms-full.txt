@@ -111,10 +111,12 @@ Weights download only with `--download` (Python: `local_files_only=False`); the 
 
 AbstractCore: `create_llm(..., music_backend="abstractmusic:acestep")`, then `llm.music.t2m(...)`
 returns `GeneratedAudioBytes` (bytes with `.metadata` and `.mime_type`). Host settings are
-`music_*` config keys; a per-backend key `music_<backend>_<name>` wins over the shared one. Name a
-backend by its full id (`abstractmusic:minimax-music3`): AbstractCore 2.41.0 does not resolve a
-short name, and the plugin then refuses the request rather than run another backend; a per-request
-`provider="minimax-music3"` is not available with AbstractCore 2.41.0. Discovery methods
+`music_*` config keys; a per-backend key `music_<backend>_<name>` wins over the shared one. With
+AbstractCore 2.41.0, name a backend by its full id (`abstractmusic:minimax-music3`) as the host's
+music preference; later AbstractCore versions also resolve a short name, a per-request `provider`,
+and a model named alone (the plugin declares at registration which backend runs which model). A
+name that selects nothing is refused, never replaced. Errors that mean "the request must change"
+carry `request_refused = True`. Discovery methods
 (`available_providers`, `provider_details`, `list_models`, `list_provider_models`,
 `list_operations`, `capability_catalog`) report only what can run now, attach each model's
 capability block, and never load a model. A request that names no backend uses a local one (every

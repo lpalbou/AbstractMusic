@@ -840,8 +840,10 @@ stay in the metadata.
 
 The AbstractCore plugin runs this backend as `abstractmusic:minimax-music3`. With AbstractCore
 2.41.0, select it with a host preference naming that full id, for example
-`create_llm(..., music_backend="abstractmusic:minimax-music3")`; a per-request
-`provider="minimax-music3"` is not available. Its settings are host config keys: `music_runtime`,
+`create_llm(..., music_backend="abstractmusic:minimax-music3")`. Later AbstractCore versions also
+select it by its short name (`minimax-music3`), per request (`provider="minimax-music3"`), or from
+the model alone (`model="AbstractFramework/minimax-music3-8bit"`); see
+[API](api.md#abstractcore-plugin). Its settings are host config keys: `music_runtime`,
 `music_device`, `music_torch_dtype`, `music_memory_mode`, `music_lm_bits`, `music_duration_s`,
 `music_num_inference_steps`, `music_guidance_scale`, `music_revision`, `music_allow_early_end`,
 `music_structure_fill`, `music_silence_after_song_end`, `music_fade_out_s`; the same names with the

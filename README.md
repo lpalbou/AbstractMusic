@@ -209,10 +209,11 @@ print(wav_bytes.metadata["backend"])  # GeneratedAudioBytes: bytes with .metadat
 
 Host settings are `music_*` config keys (for example `music_model_id`, `music_device`,
 `music_acemusic_base_url`); a per-backend key `music_<backend>_<name>` wins over the shared one.
-Name a backend by its full id (`abstractmusic:acestep`, `abstractmusic:minimax-music3`, ...):
-AbstractCore 2.41.0 does not resolve a short name such as `minimax-music3`, and the plugin then
-refuses the request, naming the full id, rather than run another backend. A per-request
-`provider="minimax-music3"` is not available with AbstractCore 2.41.0. The plugin's
+With AbstractCore 2.41.0, name a backend by its full id (`abstractmusic:acestep`,
+`abstractmusic:minimax-music3`, ...) as the host's music preference; later AbstractCore versions
+also resolve a short name (`minimax-music3`), a per-request `provider`, and a model named alone,
+which selects the backend that runs it. A name that selects nothing is refused, never replaced by
+another backend. The plugin's
 discovery methods (`available_providers`, `provider_details`, `list_models`, `list_provider_models`,
 `list_operations`, `capability_catalog`) report only what can run now and attach each model's
 capability block; they never load a model. A request that names no backend uses a local one (every
