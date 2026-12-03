@@ -1281,21 +1281,33 @@ class _AbstractMusicCapabilityBase:
                 "error": None,
             }
 
-        backend = self._get_backend()
-        unload = getattr(backend, "unload", None)
-        try:
-            if callable(unload):
-                unload()
-        except Exception as exc:
+        if not self._model_use_lock.acquire(blocking=False):
+            # A generation is running on this checkpoint: it is not dropped under it.
             existing["state"] = "failed"
-            existing["resident"] = False
+            existing["resident"] = True
             existing["loaded"] = True
-            existing["error"] = {"code": "unload_failed", "message": str(exc)}
+            existing["error"] = {"code": "in_use", "message": "A generation is running on this model; unload it when it ends."}
             return dict(existing)
+        try:
+            backend = self._get_backend()
+            unload = getattr(backend, "unload", None)
+            try:
+                if callable(unload):
+                    unload()
+            except Exception as exc:
+                existing["state"] = "failed"
+                existing["resident"] = False
+                existing["loaded"] = True
+                existing["error"] = {"code": "unload_failed", "message": str(exc)}
+                return dict(existing)
 
-        self._clear_loaded(load_id)
-        # Drop cached backend instance so the next call is forced to reload.
-        self._backend = None
+            self._clear_loaded(load_id)
+            # Drop cached backend instance so the next call is forced to reload: the next
+            # request that names no model runs this capability's own model again.
+            self._backend = None
+            self._own_model = _NO_SWITCH_YET
+        finally:
+            self._model_use_lock.release()
         return {
             "task": existing.get("task"),
             "provider": existing.get("provider"),

@@ -24,7 +24,9 @@ All notable changes to AbstractMusic will be documented in this file.
   requests (an AbstractCore host or server) runs a request that names no model on its own model,
   configured or default; it used to keep the checkpoint the previous request named. The choice of
   the checkpoint and the generation are one step, so a second request waits instead of unloading
-  the checkpoint a running generation uses.
+  the checkpoint a running generation uses, and an unload asked for during a generation is
+  answered `in_use` instead of dropping the checkpoint. Remote backends serve concurrent requests
+  as before.
 - Through AbstractCore, the Diffusers backend runs the model a request names
   (`model="<Diffusers audio model id>"`); it used to read the host's `music_model_id` only. With no
   model named anywhere it raises `MusicConfigError` naming the three ways to give one.

@@ -742,6 +742,25 @@ def test_capability_residency_load_list_unload_for_local_backend():
     assert len(resident) == 1
     assert resident[0]["resident"] is True
 
+    # While a generation holds the checkpoint (here: another thread holds the lock that a
+    # generation holds from its model choice to its result), an unload is refused, not applied.
+    import threading
+
+    holding, done = threading.Event(), threading.Event()
+
+    def generation():
+        with cap._model_use_lock:
+            holding.set()
+            done.wait(timeout=5)
+
+    worker = threading.Thread(target=generation)
+    worker.start()
+    assert holding.wait(timeout=5)
+    busy = cap.unload_resident_model({"load_id": loaded["load_id"]})
+    assert backend.unload_calls == 0 and busy["error"]["code"] == "in_use" and busy["resident"] is True
+    done.set()
+    worker.join(timeout=5)
+
     unloaded = cap.unload_resident_model({"load_id": loaded["load_id"]})
     assert backend.unload_calls == 1
     assert unloaded["state"] == "unloaded"
