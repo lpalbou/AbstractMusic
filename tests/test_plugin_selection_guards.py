@@ -486,3 +486,31 @@ def test_diffusers_runs_the_model_a_request_names_and_has_none_of_its_own(monkey
     configured.t2m("rain", planning=False, model="someone/another-audio-model")
     configured.t2m("rain", planning=False)
     assert [started for started, _ended in seen[2:]] == ["someone/another-audio-model", "someone/audio-model"]
+
+
+@pytest.mark.unit
+def test_a_remote_capability_serves_concurrent_requests(monkeypatch):
+    """A remote service runs one model: its requests are not queued behind one another."""
+
+    import threading
+
+    from abstractmusic.backends.elevenlabs_music import ElevenLabsMusicBackend
+
+    both_inside, inside, lock = threading.Event(), [], threading.Lock()
+
+    def generate_audio(self, request):
+        with lock:
+            inside.append(1)
+            if len(inside) == 2:
+                both_inside.set()
+        both_inside.wait(timeout=2)
+        return GeneratedAsset(data=b"ID3", mime_type="audio/mpeg", metadata={})
+
+    monkeypatch.setattr(ElevenLabsMusicBackend, "generate_audio", generate_audio)
+    cap = _capability("abstractmusic:elevenlabs-music")
+    threads = [threading.Thread(target=lambda: cap.t2m("a song", planning=False)) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    assert both_inside.wait(timeout=5), "the second request waited for the first"
+    for thread in threads:
+        thread.join(timeout=5)

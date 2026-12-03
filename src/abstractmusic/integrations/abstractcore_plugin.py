@@ -24,6 +24,7 @@ import os
 import platform
 import re
 import sys
+import contextlib
 import threading
 import time
 from dataclasses import dataclass, replace
@@ -2123,7 +2124,10 @@ class _AbstractMusicCapabilityBase:
         kwargs.pop("music_model_id", None)
         if not requested_model:
             self._refuse_configured_model_elsewhere()
-        with self._model_use_lock:
+        # Only a capability that can replace its checkpoint needs the two to be one step; a
+        # remote service runs one model and serves concurrent requests.
+        can_switch = callable(getattr(self, "_build_backend_for_model", None))
+        with self._model_use_lock if can_switch else contextlib.nullcontext():
             return self._generate_on(
                 requested_model, prompt, lyrics, fmt, task_s, sound_effect, request_keys, kwargs,
                 artifact_store=artifact_store, run_id=run_id, tags=tags, metadata=metadata,
