@@ -74,6 +74,7 @@ supported provider paths; accepted reference WAVs remain comparison artifacts on
 | `proposed/0092_cli_prints_no_device_dtype_stable_audio_float32_and_duration.md` | Promote with 0091 for the remaining parts: the run summary line shipped in 0.1.18 (0093); `--json`, per-stage timings for the other local backends, the Stable Audio dtype report and its 11.9 s for 8 s duration remain. |
 | `proposed/0094_minimax_music3_tempo_matching_by_seed_audition.md` | Promote when a requested tempo must be met: MiniMax-Music3 followed `--bpm` within 10% on 2 of 12 measured clips; audition short previews on several seeds and render the closest. |
 | `proposed/0095_minimax_music3_validation_not_run_in_0_1_18.md` | Promote when NVIDIA, Linux or Windows hardware is available, or before widening the documented validation (torch beyond 45 s, other structure-fill shapes, remaining caption phrasings). |
+| `proposed/0103_remove_abstractcore_2_41_compatibility_from_the_plugin.md` | Promote when AbstractCore 2.41.0 no longer needs support (the root profile and AbstractGateway both require a later AbstractCore). |
 | `proposed/0090_tempo_stability_gate.md` | Promote before trusting automated gates on rhythm: a listening-failed double-time opening passed every gate, and the candidate metric is fitted to one labeled example. |
 
 ## Deprecated work

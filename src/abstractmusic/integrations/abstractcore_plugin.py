@@ -2006,7 +2006,7 @@ class _AbstractMusicCapabilityBase:
         chose it). Without AbstractCore's selector module, the guard does nothing.
         """
 
-        if callable(getattr(self._core_registry, "resolve_backend_id", None)):
+        if self._registry_selects():
             # This AbstractCore resolves a named backend against the registered ones and
             # refuses a name that selects nothing: selection is its job, not this guard's.
             return
