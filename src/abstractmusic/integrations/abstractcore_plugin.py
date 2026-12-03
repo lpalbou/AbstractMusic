@@ -1078,11 +1078,16 @@ def _same_model(requested: str, running: Optional[str], kind: str) -> bool:
     return spec.id.split("/", 1)[-1] == running
 
 
+_NO_SWITCH_YET = object()
+
+
 class _AbstractMusicCapabilityBase:
     """Shared capability wrapper (handles ArtifactStore persistence)."""
 
     #: Metadata of the last generation (backend, model, device, notes): see F4.
     last_metadata: Optional[Dict[str, Any]] = None
+    #: True for a backend that loads whatever checkpoint it is given (Diffusers).
+    _runs_any_checkpoint = False
 
     def __init__(self, owner: Any, *, registry: Any = None) -> None:
         self._owner = owner
@@ -1092,6 +1097,13 @@ class _AbstractMusicCapabilityBase:
         self._backend = None
         self._text_planner = None
         self._state_lock = threading.RLock()
+        # Held from the choice of a request's model to the end of its generation, so that a
+        # second request can never replace the checkpoint the first one is about to run.
+        self._model_use_lock = threading.RLock()
+        # The model this capability runs when a request names none: _NO_SWITCH_YET until a
+        # request has named another one; then the model that was resident before (None when
+        # the capability has no model of its own, as Diffusers without a configured one).
+        self._own_model: Any = _NO_SWITCH_YET
         self._loaded_models: Dict[str, Dict[str, Any]] = {}
 
     def _residency_kind(self) -> str:
@@ -1889,6 +1901,8 @@ class _AbstractMusicCapabilityBase:
             return kind in {str(k) for k in spec.backend_kinds}
         if kind in _REMOTE_BACKEND_KINDS:
             return False  # a remote API runs its own model only
+        if self._runs_any_checkpoint:
+            return True  # a malformed id is reported by the builder, with its own message
         canonical = getattr(self, "_canonical_model", None)
         if callable(canonical):
             try:
@@ -2022,16 +2036,21 @@ class _AbstractMusicCapabilityBase:
         )
 
     def _use_requested_model(self, model: Any) -> None:
-        """Run THIS request on the checkpoint it names (the route's model).
-
-        Before R10.1 the request's `model` fell into the backend's `extra` and was
-        ignored, so the output.sound route (stable-audio-3-small-sfx) ran the
-        configured/default MUSIC checkpoint. One checkpoint stays resident: a
-        different one replaces it (the previous one is unloaded first)."""
+        """Run THIS request on the checkpoint it names, and a request that names none on this
+        capability's own model (configured or default), never on the one a previous request
+        named. One checkpoint stays resident: a different one replaces it (the previous one
+        is unloaded first). The caller holds `_model_use_lock` until its generation ends."""
 
         model_s = str(model or "").strip()
         if not model_s:
-            return
+            if self._own_model is _NO_SWITCH_YET:
+                return  # no request has named another model: the resident one is this capability's own
+            if self._own_model is None:
+                self._backend = None  # the previous request's checkpoint is not this request's
+                self._loaded_models.clear()
+                self._get_backend()  # raises: this capability has no model of its own
+                return
+            model_s = str(self._own_model)
         qualified = _split_qualified_model(model_s)
         if qualified is not None:
             # "<backend>/<org>/<model>" (AbstractCore's provider/model form): this capability
@@ -2043,9 +2062,14 @@ class _AbstractMusicCapabilityBase:
                 )
         build = getattr(self, "_build_backend_for_model", None)
         with self._state_lock:
-            current = self._get_backend()
-            running = self._residency_model_id()
-            if _same_model(model_s, running, self._residency_kind()):
+            try:
+                current = self._get_backend()
+            except MusicConfigError:
+                if not callable(build) or self._backend is not None:
+                    raise
+                current = None  # no model of its own (Diffusers without a configured one)
+            running = self._residency_model_id() if current is not None else None
+            if current is not None and _same_model(model_s, running, self._residency_kind()):
                 return
             canonical = getattr(self, "_canonical_model", None)
             spec = _registry_spec_or_none(model_s)
@@ -2056,15 +2080,17 @@ class _AbstractMusicCapabilityBase:
                 # F2: this capability runs one configured model; another name is an error.
                 raise _model_elsewhere_error(self.backend_id, model_s, _registry_spec_or_none(model_s), running)
             wanted_id = canonical(model_s)  # refuses ids this capability cannot run
-            if wanted_id == running:
+            if current is not None and wanted_id == running:
                 return
             candidate = build(wanted_id)  # loads nothing; weights load on first use
-            if type(current) is not type(candidate):
+            if current is not None and type(current) is not type(candidate):
                 # An injected backend (music_backend_instance/factory) runs its own model.
                 raise _model_elsewhere_error(self.backend_id, model_s, _registry_spec_or_none(model_s), running)
             unload = getattr(current, "unload", None)
             if callable(unload):
                 unload()  # a failed unload is an error: two checkpoints would stay resident
+            if self._own_model is _NO_SWITCH_YET:
+                self._own_model = running  # what a later request that names no model runs
             self._loaded_models.clear()
             self._backend = candidate
 
@@ -2097,6 +2123,18 @@ class _AbstractMusicCapabilityBase:
         kwargs.pop("music_model_id", None)
         if not requested_model:
             self._refuse_configured_model_elsewhere()
+        with self._model_use_lock:
+            return self._generate_on(
+                requested_model, prompt, lyrics, fmt, task_s, sound_effect, request_keys, kwargs,
+                artifact_store=artifact_store, run_id=run_id, tags=tags, metadata=metadata,
+            )  # fmt: skip
+
+    def _generate_on(
+        self, requested_model, prompt, lyrics, fmt, task_s, sound_effect, request_keys, kwargs,
+        *, artifact_store, run_id, tags, metadata,
+    ):  # fmt: skip
+        """One request, from the choice of its model to its result (under `_model_use_lock`)."""
+
         self._use_requested_model(requested_model)
 
         mm = self._make_manager()
@@ -2244,6 +2282,7 @@ class _AbstractMusicDiffusersCapability(_AbstractMusicCapabilityBase):
     """AbstractCore MusicCapability using Diffusers local pipelines."""
 
     backend_id = "abstractmusic:diffusers"
+    _runs_any_checkpoint = True
 
     def _get_backend(self):
         if self._backend is not None:
@@ -2257,10 +2296,24 @@ class _AbstractMusicDiffusersCapability(_AbstractMusicCapabilityBase):
 
         model_id = self._configured_model("diffusers")
         if not model_id:
-            raise AbstractMusicError(
-                "Missing music_model_id. "
-                "Configure a local Diffusers audio model id (checkpoint license varies)."
+            raise MusicConfigError(
+                "The Diffusers music backend runs the checkpoint it is given and none is named: name one in the "
+                "request (model=<Diffusers audio model id>), or set music_diffusers_model_id / music_model_id "
+                "(checkpoint license varies)."
             )
+        self._backend = self._build_backend_for_model(model_id)
+        return self._backend
+
+    def _canonical_model(self, model_id: str) -> str:
+        try:
+            return require_hf_repo_id(str(model_id), field_name="model")
+        except ValueError as e:
+            from ..errors import MusicRequestError
+
+            raise MusicRequestError(str(e)) from e
+
+    def _build_backend_for_model(self, model_id: str):
+        """A Diffusers backend for one checkpoint (cheap: the pipeline loads on first use)."""
 
         from ..backends.diffusers_audio import DiffusersAudioBackend, DiffusersAudioBackendConfig
 
@@ -2277,8 +2330,7 @@ class _AbstractMusicDiffusersCapability(_AbstractMusicCapabilityBase):
             # failure with device auto; recorded by the backend as device_fallback_from.
             auto_retry_cpu_on_mps_error=_bool_setting(owner, kind, "allow_cpu_retry", False),
         )
-        self._backend = DiffusersAudioBackend(config=cfg)
-        return self._backend
+        return DiffusersAudioBackend(config=cfg)
 
     def t2m(self, prompt: str, *, lyrics: Optional[str] = None, **kwargs: Any):
         # Diffusers pipelines do not expose a first-class lyrics channel; avoid silently ignoring.

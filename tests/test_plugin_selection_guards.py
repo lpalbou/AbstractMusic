@@ -368,3 +368,121 @@ def test_the_plugin_declares_which_backend_runs_which_model(monkeypatch):
     every = [model for models, _remote in registry.declared.values() for model in models]
     assert len(every) == len(set(every))
     plugin.register(_Registry())  # an AbstractCore without declare_models: registration is unchanged
+
+
+# --------------------------------------------------------------- a request's model is its own
+
+
+def _record_generations(monkeypatch, module_name, class_name, *, gate=None):
+    """Replace a backend class's generate_audio by a recorder of (model at start, model at end)."""
+
+    import importlib
+
+    cls = getattr(importlib.import_module(f"abstractmusic.backends.{module_name}"), class_name)
+    seen = []
+
+    def generate_audio(self, request):
+        started = self.get_capabilities().model_id
+        if gate is not None:
+            gate["entered"].set()
+            gate["release"].wait(timeout=5)
+        seen.append((started, self.get_capabilities().model_id))
+        return GeneratedAsset(data=_wav(), mime_type="audio/wav", metadata={"model_id": started})
+
+    monkeypatch.setattr(cls, "generate_audio", generate_audio)
+    return seen
+
+
+@pytest.mark.unit
+def test_a_requests_model_does_not_outlive_the_request(monkeypatch):
+    """One capability serves many requests: a request that names no model runs the capability's
+    own model (configured or default), never the one the previous request named."""
+
+    seen = _record_generations(monkeypatch, "minimax_music3", "MiniMaxMusic3Backend")
+    cap = _capability("abstractmusic:minimax-music3")
+    own = cap._get_backend().get_capabilities().model_id
+    other = "AbstractFramework/minimax-music3-4bit"
+    assert own != other
+    cap.t2m("a song", planning=False)
+    cap.t2m("a song", planning=False, model=other)
+    cap.t2m("a song", planning=False)  # names none: back to the capability's own model
+    cap.t2m("a song", planning=False, model=other)
+    cap.t2m("a song", planning=False, model=own)
+    assert [started for started, _ended in seen] == [own, other, own, other, own]
+
+    configured = _capability("abstractmusic:minimax-music3", {"music_minimax_model_id": other})
+    configured.t2m("a song", planning=False, model="MiniMaxAI/MiniMax-Music3")
+    configured.t2m("a song", planning=False)
+    assert [started for started, _ended in seen[5:]] == ["MiniMaxAI/MiniMax-Music3", other]
+
+
+@pytest.mark.unit
+def test_a_second_request_cannot_replace_the_checkpoint_of_a_running_one(monkeypatch):
+    """Replacing the resident checkpoint unloads it: that must wait for the generation running on it."""
+
+    import threading
+
+    from abstractmusic.backends.minimax_music3 import MiniMaxMusic3Backend
+
+    events, entered, release = [], threading.Event(), threading.Event()
+
+    def generate_audio(self, request):
+        model = self.get_capabilities().model_id
+        events.append(("start", model))
+        if not entered.is_set():
+            entered.set()
+            release.wait(timeout=5)  # the first generation takes a while
+        events.append(("end", model))
+        return GeneratedAsset(data=_wav(), mime_type="audio/wav", metadata={"model_id": model})
+
+    monkeypatch.setattr(MiniMaxMusic3Backend, "generate_audio", generate_audio)
+    monkeypatch.setattr(MiniMaxMusic3Backend, "unload", lambda self: events.append(("unload", self.get_capabilities().model_id)))
+    cap = _capability("abstractmusic:minimax-music3")
+    first_model, second_model = "AbstractFramework/minimax-music3-4bit", "AbstractFramework/minimax-music3-8bit"
+    errors = []
+
+    def run(model):
+        try:
+            cap.t2m("a song", planning=False, model=model)
+        except Exception as error:  # noqa: BLE001
+            errors.append(error)
+
+    first = threading.Thread(target=run, args=(first_model,))
+    first.start()
+    assert entered.wait(timeout=5)  # the first request is generating on its checkpoint
+    second = threading.Thread(target=run, args=(second_model,))
+    second.start()
+    second.join(timeout=0.3)
+    assert ("unload", first_model) not in events, "the running checkpoint was unloaded under its generation"
+    release.set()
+    first.join(timeout=5)
+    second.join(timeout=5)
+    assert errors == []
+    mine = [event for event in events if event[1] in {first_model, second_model}]
+    assert mine == [("start", first_model), ("end", first_model), ("unload", first_model),
+                    ("start", second_model), ("end", second_model)]  # fmt: skip
+
+
+@pytest.mark.unit
+def test_diffusers_runs_the_model_a_request_names_and_has_none_of_its_own(monkeypatch):
+    from abstractmusic.errors import MusicConfigError
+
+    seen = _record_generations(monkeypatch, "diffusers_audio", "DiffusersAudioBackend")
+    cap = _capability("abstractmusic:diffusers")
+    with pytest.raises(MusicConfigError, match="none is named") as info:
+        cap.t2m("rain on a roof", planning=False)
+    assert info.value.request_refused is True
+    cap.t2m("rain on a roof", planning=False, model="someone/audio-model")
+    cap.t2m("rain on a roof", planning=False, model="someone/another-audio-model")
+    assert [started for started, _ended in seen] == ["someone/audio-model", "someone/another-audio-model"]
+    with pytest.raises(MusicConfigError, match="none is named"):
+        cap.t2m("rain on a roof", planning=False)  # the previous request's checkpoint is not this request's
+    with pytest.raises(MusicRequestError, match="runs on abstractmusic:minimax-music3"):
+        cap.t2m("a song", planning=False, model="MiniMaxAI/MiniMax-Music3")  # a registry model of another backend
+    with pytest.raises(MusicRequestError, match="local filesystem path"):
+        cap.t2m("a song", planning=False, model="./local-model")
+
+    configured = _capability("abstractmusic:diffusers", {"music_model_id": "someone/audio-model"})
+    configured.t2m("rain", planning=False, model="someone/another-audio-model")
+    configured.t2m("rain", planning=False)
+    assert [started for started, _ended in seen[2:]] == ["someone/another-audio-model", "someone/audio-model"]

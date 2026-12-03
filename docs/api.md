@@ -199,7 +199,10 @@ Audio 3 10, Stable Audio 8, Diffusers 0, ElevenLabs -5, ACE Music -10. A backend
 it does not run when the request or its own key (`music_<backend>_model_id`) names it. The shared
 key `music_model_id` configures the backend that runs that model: with AbstractCore 2.41.0 a
 mismatch is refused; with later versions, which route by model, another backend selected by the
-request or by the host's backend preference runs its own model.
+request or by the host's backend preference runs its own model. A model named by a request applies
+to that request only: the next request that names none runs the backend's own model. The Diffusers
+backend runs any Diffusers audio checkpoint: name it in the request (`model=`) or in
+`music_diffusers_model_id` / `music_model_id`.
 
 Errors a host should treat as "the request must change" carry `request_refused = True`
 (`MusicRequestError` and `CapabilityNotSupportedError`, `MusicConfigError`, `UnknownModelError`,

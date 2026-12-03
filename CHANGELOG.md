@@ -18,6 +18,17 @@ All notable changes to AbstractMusic will be documented in this file.
   `UnknownModelError`, `AceMusicEndpointRetiredError`), `False` on the others. A host answers a
   refused request as a client error and does not retry it.
 
+### Fixed
+
+- A model named by a request applies to that request only. A capability object that serves many
+  requests (an AbstractCore host or server) runs a request that names no model on its own model,
+  configured or default; it used to keep the checkpoint the previous request named. The choice of
+  the checkpoint and the generation are one step, so a second request waits instead of unloading
+  the checkpoint a running generation uses.
+- Through AbstractCore, the Diffusers backend runs the model a request names
+  (`model="<Diffusers audio model id>"`); it used to read the host's `music_model_id` only. With no
+  model named anywhere it raises `MusicConfigError` naming the three ways to give one.
+
 ### Changed
 
 - With an AbstractCore that resolves backend names against the registered backends, backend
