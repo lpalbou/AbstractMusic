@@ -11,13 +11,14 @@ local Hugging Face models (ACE-Step, MiniMax-Music3, Stable Audio 3, Stable Audi
 MusicGen, generic Diffusers checkpoints). The base install is lightweight; local model runtimes live
 behind explicit extras.
 
-**What's new in 0.2.0:** every model is described by one typed capability object, which you can
-query (`abstractmusic models`, `find_models`) and which decides every request: a value a model
-cannot honour is refused with an error that names it, never dropped or replaced. There is no
-default engine: you name one (`--backend`) or a registry model (`--model-id`). Environment variables
-carry credentials only. This release changes calls that used to succeed silently; see
-[Capabilities](docs/capabilities.md) and the
-[changelog and migration list](CHANGELOG.md#020---2026-12-02).
+**What's new in 0.3.0:** through AbstractCore, a backend this package builds never downloads:
+missing or incomplete weights raise `ModelWeightsMissingError`, a refusal that names the size and
+the explicit ways to download them (`abstractcore models download <backend> <model>` with
+AbstractCore 2.43.0, or the CLI's `--download`). A model counts as usable only when everything its
+declared download states is on the machine, and `list_models` lists every declared model with
+`usable` and `cached`. See the [changelog and migration list](CHANGELOG.md#030---2026-12-04); 0.2.0
+introduced the typed capability object and the "no default engine" rule
+([0.2.0](CHANGELOG.md#020---2026-12-02)).
 
 ## How AbstractMusic behaves
 
@@ -40,7 +41,7 @@ The base package is import-light: contracts, manager, CLI, plugin wiring, model 
 standard-library clients for ElevenLabs Music and for self-hosted ACE-Step API servers. It does not
 install Torch, Diffusers, Transformers or NumPy.
 
-The behaviour described here is that of AbstractMusic 0.2.0. If PyPI has an older version, install
+The behaviour described here is that of AbstractMusic 0.3.0. If PyPI has an older version, install
 from the repository:
 
 ```bash
@@ -215,8 +216,11 @@ also resolve a short name (`minimax-music3`), a per-request `provider`, and a mo
 which selects the backend that runs it. A name that selects nothing is refused, never replaced by
 another backend. The plugin's
 discovery methods (`available_providers`, `provider_details`, `list_models`, `list_provider_models`,
-`list_operations`, `capability_catalog`) report only what can run now and attach each model's
-capability block; they never load a model. A request that names no backend uses a local one (every
+`list_operations`, `capability_catalog`) attach each model's capability block and never load a model:
+`available_providers` reports what can run now, and `list_models` lists every declared model with
+`metadata.usable` (it can run now) and `metadata.cached` (its weights are here). Backends the plugin
+builds read the Hugging Face cache only and never download; missing weights raise
+`ModelWeightsMissingError`. A request that names no backend uses a local one (every
 local backend ranks above the remote ones), so it never leaves the machine. See [API](docs/api.md#abstractcore-plugin).
 
 ## Notes and limits

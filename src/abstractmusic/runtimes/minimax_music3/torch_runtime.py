@@ -779,6 +779,7 @@ class TorchMiniMaxMusic3Runtime:
             "memory_mode_reason": self.memory_mode_reason,
             "snapshot_dir": str(self.snapshot_dir),
             "loaded_components": sorted(self._modules),
+            "parameter_bytes": {name: int(module_nbytes(m)) for name, m in self._modules.items()},
             "parameter_gb": {name: round(module_nbytes(m) / 1e9, 3) for name, m in self._modules.items()},
             "load_seconds": {name: round(value, 2) for name, value in self._load_seconds.items()},
         }

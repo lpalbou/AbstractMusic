@@ -76,7 +76,10 @@ def _install(monkeypatch, *, seconds=None, fail_on=None, nan_on=None, with_metad
 def _backend(**cfg):
     from abstractmusic.backends.acestep import AceStepBackend, AceStepBackendConfig
 
+    from _hf_layout import cache_whole_pipeline
+
     cfg.setdefault("model_id", "ACE-Step/acestep-v15-xl-turbo-diffusers")
+    cache_whole_pipeline(cfg["model_id"])  # its weights are here, as in a real run: the stub loads
     return AceStepBackend(config=AceStepBackendConfig(**cfg))
 
 

@@ -4,10 +4,12 @@
 
 Use this index to find the canonical docs for installing AbstractMusic, choosing a model from its
 capabilities, generating music, songs with lyrics, instrumentals and sound effects from the CLI or
-Python, integrating with AbstractCore, and releasing the package. Three rules hold in 0.2.0: what
+Python, integrating with AbstractCore, and releasing the package. Three rules hold in 0.3.0: what
 you name is what runs or the call fails (no default engine, no silent fallback); environment
-variables carry credentials only; one capability record per model decides every request. The
-linked files are the source of truth; `llms-full.txt` aggregates them in one file.
+variables carry credentials only; one capability record per model decides every request. Through
+AbstractCore, a backend this package builds never downloads (missing weights raise
+`ModelWeightsMissingError`). The linked files are the source of truth; `llms-full.txt` aggregates
+them in one file.
 
 ## Core Docs
 
@@ -33,7 +35,7 @@ linked files are the source of truth; `llms-full.txt` aggregates them in one fil
 
 ## Project Process
 
-- [CHANGELOG.md](CHANGELOG.md): user-visible release history; the 0.2.0 section lists every call that now raises or behaves differently, with what to pass instead.
+- [CHANGELOG.md](CHANGELOG.md): user-visible release history; the 0.3.0 and 0.2.0 sections list every call that now raises or behaves differently, with what to do instead.
 - [CONTRIBUTING.md](CONTRIBUTING.md): local development setup, test commands, backend contribution rules, and backlog process.
 - [SECURITY.md](SECURITY.md): vulnerability reporting policy.
 - [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md): contributor behavior expectations.

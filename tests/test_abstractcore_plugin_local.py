@@ -57,6 +57,10 @@ class _WarmableBackend(_CaptureBackend):
     def unload(self):
         self.unload_calls += 1
 
+    def loaded_state(self):
+        # What it holds: loaded by a preload, released by an unload.
+        return {"model": "fake-model"} if self.preload_calls > self.unload_calls else None
+
 
 class _DummyOwner:
     def __init__(self, config):
@@ -181,11 +185,18 @@ class _FakeCoreTextServiceWithoutJsonSchema:
 
 
 class _Registry:
+    """A registry that resolves backends itself, as AbstractCore's does since 2.42.0: the plugin
+    then leaves selection to it (the 2.41.0 guards have their own tests, with their own fakes,
+    in test_plugin_selection_guards.py)."""
+
     def __init__(self):
         self.registrations = []
 
     def register_music_backend(self, **kwargs):
         self.registrations.append(dict(kwargs))
+
+    def resolve_backend_id(self, capability, selector=None, **kwargs):
+        return selector
 
 
 class _ArtifactStore:
@@ -608,9 +619,16 @@ def test_capability_exposes_truthful_backend_and_model_discovery_without_vendor_
         "ACE-Step/acestep-v15-xl-sft-diffusers",
         "ACE-Step/acestep-v15-xl-base-diffusers",
         "stabilityai/stable-audio-open-small",
+        "t5-base",  # the text encoder Stable Audio Open loads: usable only with it in the cache
         "stabilityai/stable-audio-3-small-music",
     ):
         cache_model(repo_id)
+    # Usable only when every file its declared download states is here.
+    cache_model("stabilityai/stable-audio-open-small", weight_name="model_config.json")
+    for name in ("model_config.json", "t5gemma-b-b-ul2/model.safetensors"):
+        cache_model("stabilityai/stable-audio-3-small-music", weight_name=name)
+    for name in ("config.json", "spiece.model", "tokenizer.json"):
+        cache_model("t5-base", weight_name=name)
 
     reg = _Registry()
     register(reg)
@@ -780,7 +798,215 @@ def test_capability_residency_is_stateless_for_remote_backends():
     cap = factory(owner)
 
     loaded = cap.load_resident_model({"task": "t2m"})
-    assert loaded["state"] == "stateless"
+    assert loaded["state"] == "stateless" and loaded["scope"] == "remote"
     assert loaded["resident"] is False
     assert loaded["loaded"] is False
     assert backend.preload_calls == 0
+
+
+@pytest.mark.unit
+def test_capability_residency_loads_the_model_a_request_names(monkeypatch):
+    """A load that names its model loads THAT model (a registry model of another backend is
+    refused, naming the backend that runs it), never the capability's current one in its place;
+    while a generation runs, switching is answered `in_use`."""
+    import threading
+
+    from abstractmusic.backends.minimax_music3 import MiniMaxMusic3Backend
+    from abstractmusic.errors import AbstractMusicError
+    from abstractmusic.integrations.abstractcore_plugin import register
+
+    preloaded, held = [], set()
+
+    def preload(self):
+        preloaded.append(self._config.model_id)
+        held.add(id(self))
+
+    monkeypatch.setattr(MiniMaxMusic3Backend, "preload", preload)
+    monkeypatch.setattr(MiniMaxMusic3Backend, "unload", lambda self: held.discard(id(self)))
+    monkeypatch.setattr(
+        MiniMaxMusic3Backend, "loaded_state", lambda self: {"model": self._config.model_id} if id(self) in held else None
+    )
+    reg = _Registry()
+    register(reg)
+    cap = _get_factory(reg, "abstractmusic:minimax-music3")(_DummyOwner({}))
+
+    package = "AbstractFramework/minimax-music3-4bit"
+    loaded = cap.load_resident_model({"task": "t2m", "model": package})
+    assert (loaded["model"], loaded["resident"], preloaded) == (package, True, [package])
+    with pytest.raises(AbstractMusicError) as refused:
+        cap.load_resident_model({"model": "ACE-Step/acestep-v15-xl-turbo-diffusers"})
+    assert refused.value.request_refused is True and preloaded == [package]
+
+    holding, done = threading.Event(), threading.Event()
+
+    def generation():
+        with cap._model_use_lock:
+            holding.set()
+            done.wait(timeout=5)
+
+    worker = threading.Thread(target=generation)
+    worker.start()
+    assert holding.wait(timeout=5)
+    busy = cap.load_resident_model({"model": "AbstractFramework/minimax-music3-8bit"})
+    done.set()
+    worker.join(timeout=5)
+    assert busy["error"]["code"] == "in_use" and busy["loaded"] is False and preloaded == [package]
+    assert [r["model"] for r in cap.list_loaded_models()] == [package]
+
+
+@pytest.mark.unit
+def test_a_residency_load_without_the_weights_reads_as_failed_with_the_typed_refusal():
+    """A load that loads nothing never reads as `active`: state `failed`, not loaded, not listed,
+    and the error carries the refusal the backend raised (`request_refused`, `named_by: host`)."""
+    from abstractmusic.integrations.abstractcore_plugin import register
+
+    reg = _Registry()
+    register(reg)
+    cap = _get_factory(reg, "abstractmusic:minimax-music3")(_DummyOwner({}))  # hermetic empty cache
+    out = cap.load_resident_model({"task": "t2m"})
+    assert (out["state"], out["loaded"], out["resident"]) == ("failed", False, False)
+    assert out["error"]["code"] == "weights_missing" and out["error"]["type"] == "ModelWeightsMissingError"
+    assert out["error"]["request_refused"] is True and out["error"]["named_by"] == "host"
+    assert "not complete on this machine" in out["error"]["message"]
+    assert cap.list_loaded_models() == []
+
+
+@pytest.mark.unit
+def test_list_models_lists_every_declared_model_with_its_weights_and_whether_it_runs_now(monkeypatch, cache_model):
+    """One discovery round answers `downloaded: false` for a declared model whose weights are not
+    here: `list_models` lists every model the backend declares, each with `metadata.cached`,
+    `metadata.usable` (it can run now) and the provider's `cached_models`, as `provider_details`."""
+    import abstractmusic.integrations.abstractcore_plugin as plugin
+    from abstractmusic.integrations.abstractcore_plugin import declared_models, register
+
+    monkeypatch.setattr(plugin, "_runtime_installed", lambda extra: True)
+    turbo = "ACE-Step/acestep-v15-xl-turbo-diffusers"
+    cache_model(turbo)
+    reg = _Registry()
+    register(reg)
+    cap = _get_factory(reg, "abstractmusic:acestep")(_DummyOwner({}))
+    records = {r["model_id"]: r["metadata"] for r in cap.list_models(task="text_to_music", provider="acestep")}
+    assert set(records) == set(declared_models()["abstractmusic:acestep"])  # declared, downloaded or not
+    assert (records[turbo]["cached"], records[turbo]["usable"]) == (True, True)
+    base = "ACE-Step/acestep-v15-xl-base-diffusers"
+    assert (records[base]["cached"], records[base]["usable"]) == (False, False)
+    details = [d for d in cap.provider_details(task="text_to_music") if d["backend_id"] == "abstractmusic:acestep"][0]
+    assert records[base]["cached_models"] == details["metadata"]["cached_models"] == [turbo]
+    monkeypatch.setattr(plugin, "_runtime_installed", lambda extra: False)  # runtime missing: listed, not usable
+    assert not any(r["metadata"]["usable"] for r in cap.list_models(task="text_to_music", provider="acestep"))
+
+
+class _Param:
+    def __init__(self, n):
+        self.n = n
+
+    def numel(self):
+        return self.n
+
+    def element_size(self):
+        return 2
+
+
+class _Module:
+    """Torch-module-shaped: parameters and buffers with numel/element_size."""
+
+    def parameters(self):
+        return [_Param(1000), _Param(500)]
+
+    def buffers(self):
+        return [_Param(10)]
+
+
+def _local_backends():
+    from abstractmusic.backends.acestep import AceStepBackend, AceStepBackendConfig
+    from abstractmusic.backends.diffusers_audio import DiffusersAudioBackend, DiffusersAudioBackendConfig
+    from abstractmusic.backends.stable_audio import StableAudioBackend, StableAudioBackendConfig
+    from abstractmusic.backends.stable_audio_3 import StableAudio3Backend, StableAudio3BackendConfig
+
+    return {
+        "acestep": (AceStepBackend(config=AceStepBackendConfig()), "_pipe", "_load_pipe"),
+        "diffusers": (DiffusersAudioBackend(config=DiffusersAudioBackendConfig(model_id="cvssp/audioldm2", local_files_only=True)), "_pipe", "_load_pipe"),
+        "stable-audio": (StableAudioBackend(config=StableAudioBackendConfig(local_files_only=True)), "_model", "preload"),
+        "stable-audio-3": (StableAudio3Backend(config=StableAudio3BackendConfig(local_files_only=True)), "_runtime.model", "preload"),
+    }
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("kind", ["acestep", "diffusers", "stable-audio", "stable-audio-3"])
+def test_each_local_backend_reports_what_it_holds_from_its_own_state(kind):
+    backend, attr, _load = _local_backends()[kind]
+    holder = backend._runtime if attr.startswith("_runtime.") else backend
+    name = attr.split(".")[-1]
+    assert backend.loaded_state() is None  # nothing loaded yet
+    setattr(holder, name, _Module())
+    state = backend.loaded_state()
+    assert state["model"] == backend._config.model_id and state["size_bytes"] == (1000 + 500 + 10) * 2
+    setattr(holder, name, None)  # what unload() leaves
+    assert backend.loaded_state() is None
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("kind", ["acestep", "diffusers", "stable-audio", "stable-audio-3"])
+def test_each_local_backend_refuses_missing_weights_before_its_before_load_callback(kind):
+    """A switch releases the resident checkpoint in this callback: a load refused for missing
+    weights (empty hermetic cache) never reaches it."""
+    from abstractmusic.errors import ModelWeightsMissingError
+
+    backend, _attr, load = _local_backends()[kind]
+    released = []
+    backend.set_before_load(lambda: released.append(kind))
+    with pytest.raises(ModelWeightsMissingError):
+        getattr(backend, load)()
+    assert released == []
+
+
+class _WeightsLoadStarted(Exception):
+    pass
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("kind", ["acestep", "diffusers", "stable-audio", "stable-audio-3"])
+def test_each_local_backend_calls_its_before_load_callback_before_reading_weights(kind, monkeypatch, tmp_path):
+    """The other side of the test above: when nothing refuses the load, the callback runs, and
+    before the weights are read (here the weights-reading call raises at once)."""
+    import types
+
+    import abstractmusic.backends.acestep as ace
+    import abstractmusic.backends.diffusers_audio as dif
+    import abstractmusic.backends.stable_audio as sao
+    import abstractmusic.backends.stable_audio_3 as sa3
+
+    events = []
+
+    class Pipeline:
+        @classmethod
+        def from_pretrained(cls, *a, **k):
+            events.append("weights")
+            raise _WeightsLoadStarted()
+
+    def started(*a, **k):
+        events.append("weights")
+        raise _WeightsLoadStarted()
+
+    backend, _attr, load = _local_backends()[kind]
+    if kind == "acestep":
+        monkeypatch.setattr(ace, "_lazy_import_acestep_pipeline", lambda: Pipeline)
+        monkeypatch.setattr(ace, "_weights_missing_error", lambda *a, **k: None)
+    elif kind == "diffusers":
+        monkeypatch.setattr(dif, "_lazy_import_diffusers", lambda: (types.SimpleNamespace(), Pipeline))
+        monkeypatch.setattr(backend, "_config", backend._config.__class__(model_id="cvssp/audioldm2"))
+    elif kind == "stable-audio":
+        backend = sao.StableAudioBackend(config=sao.StableAudioBackendConfig())
+        monkeypatch.setattr(sao, "_lazy_import_torch", started)
+    else:
+        backend = sa3.StableAudio3Backend(config=sa3.StableAudio3BackendConfig())
+        (tmp_path / "f").write_text("{}")
+        monkeypatch.setattr(sa3, "_lazy_import_huggingface_hub", lambda: (lambda **k: str(tmp_path / "f")))
+        monkeypatch.setattr(sa3, "_normalize_config_for_selected_repo", lambda cfg, model_id, **k: cfg)
+        import abstractmusic.vendor.stable_audio3_min.factory as factory
+
+        monkeypatch.setattr(factory, "create_diffusion_cond_from_config", started)
+    backend.set_before_load(lambda: events.append("released"))
+    with pytest.raises(_WeightsLoadStarted):
+        getattr(backend, load)()
+    assert events == ["released", "weights"]

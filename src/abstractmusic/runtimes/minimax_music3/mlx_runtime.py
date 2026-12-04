@@ -277,6 +277,14 @@ def _gb(nbytes: int) -> float:
     return round(nbytes / 1e9, 3)
 
 
+def mlx_module_nbytes(module: Any) -> int:
+    """Bytes of the arrays an MLX module holds, read from the arrays themselves (`nbytes`: size
+    times dtype size), quantized weights with their scales and biases included."""
+    from mlx.utils import tree_flatten
+
+    return int(sum(int(value.nbytes) for _, value in tree_flatten(module.parameters())))
+
+
 class MlxMiniMaxMusic3Runtime:
     """MiniMax Music 3 on the Apple GPU through MLX.
 
@@ -488,6 +496,19 @@ class MlxMiniMaxMusic3Runtime:
             return names.pop()
         return ",".join(f"{k}={v}" for k, v in self.dtypes.items())
 
+    def _resident_modules(self) -> List[Tuple[str, Any]]:
+        return [
+            (name, value)
+            for name, value in (
+                ("language_model", self._lm),
+                ("rvq_depth_decoder", self._depth),
+                ("condition_encoder", self._condition),
+                ("transformer", self._dit),
+                ("vocoder", self._vocoder),
+            )
+            if value is not None
+        ]
+
     def describe(self) -> Dict[str, Any]:
         info: Dict[str, Any] = {
             "runtime": self.runtime_name,
@@ -502,18 +523,11 @@ class MlxMiniMaxMusic3Runtime:
             "decode_kernel": self._kernel_report(),
             "snapshot_dir": str(self.snapshot_dir),
             "loaded": self._loaded,
-            "resident_components": [
-                name
-                for name, value in (
-                    ("language_model", self._lm),
-                    ("rvq_depth_decoder", self._depth),
-                    ("condition_encoder", self._condition),
-                    ("transformer", self._dit),
-                    ("vocoder", self._vocoder),
-                )
-                if value is not None
-            ],
+            "resident_components": [name for name, _module in self._resident_modules()],
         }
+        # The weights held, per resident component, from the loaded arrays themselves.
+        info["parameter_bytes"] = {name: mlx_module_nbytes(module) for name, module in self._resident_modules()}
+        info["parameter_gb"] = {name: _gb(nbytes) for name, nbytes in info["parameter_bytes"].items()}
         try:
             info["device_name"] = mx.device_info().get("device_name")
         except Exception:  # pragma: no cover

@@ -4,6 +4,129 @@ All notable changes to AbstractMusic will be documented in this file.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-04
+
+Through AbstractCore, a backend the AbstractMusic plugin builds never downloads, and a model is
+usable only when everything its own declared download states is on the machine. This changes calls
+that used to download at the first generation or to read as runnable: read
+[Migrating from 0.2.2](#migrating-from-022) before upgrading. The CLI and direct Python use keep their
+download behaviour.
+
+### Added
+
+- The AbstractCore plugin states, in its one model declaration, what an explicit download of each
+  model of a local backend fetches (`abstractcore_plugin.declared_model_downloads()`, handed to
+  `CapabilityRegistry.declare_models` as `{model_id: None | {"download": {...}}}`): the published
+  MiniMax-Music3 weights only in the component folders the runtimes read (28.6 GB), the
+  pre-quantized MiniMax-Music3 packages and the ACE-Step checkpoints as whole repositories, Stable
+  Audio 3 its `model_config.json`, `model.safetensors` and T5Gemma encoder folder, Stable Audio Open
+  its `model_config.json` and `model.safetensors` and the `t5-base` text encoder it requires
+  (`requires`), each with its download size. With AbstractCore 2.43.0,
+  `abstractcore models download minimax-music3 AbstractFramework/minimax-music3-8bit` fetches exactly
+  that; AbstractCore 2.42.0 reads the mapping as the model ids and downloads none of them. Nothing is
+  downloaded at registration.
+- `ModelWeightsMissingError` (`abstractmusic.errors`): the weights of the model a request would run
+  are not complete on this machine and are not fetched unasked. It carries `request_refused = True`,
+  `named_by = "host"` (the machine's state, not the request) and `named_by_source = "weights"`, so a
+  host answers it as a refusal, does not retry it, and can offer the download. Every local backend
+  the AbstractCore plugin builds raises it. The message names what is missing, its size, and the
+  explicit ways to download it: the CLI's `--download`, Python `local_files_only=False`, and
+  `abstractcore models download <backend> <model>`.
+- `local_files_only` on the Stable Audio 3, Stable Audio Open and Diffusers backend configs (default
+  `False`, the CLI's behaviour; the plugin sets `True`).
+- Every local backend (MiniMax-Music3, ACE-Step, Stable Audio 3, Stable Audio Open, Diffusers) reports
+  what it holds in memory, `loaded_state()` (the `model`, `size_bytes` counted from the loaded
+  weights, and what its runtime reports; `None` when it holds nothing), and takes
+  `set_before_load(callback)`, called once right before it starts loading weights. Both
+  MiniMax-Music3 runtimes' `describe()` report `parameter_bytes` per resident component, read from
+  the loaded arrays (quantized weights with their scales and biases); the MLX runtime adds
+  `parameter_gb` as the torch runtime already had.
+
+### Changed
+
+- **A backend built by the AbstractCore plugin never downloads.** Every local backend reads the
+  Hugging Face cache only, Stable Audio Open's `t5-base` text encoder and LUT tokenizer included,
+  and missing weights raise `ModelWeightsMissingError`. Each backend verifies the weights complete
+  on disk before calling Diffusers, Transformers or the Hub library, so absent weights make no Hub
+  call at all (a loader asked to read the cache builds Hub request headers, which can contact
+  huggingface.co); MiniMax-Music3 resolves a named revision from disk too. Present weights loaded
+  through Diffusers, Transformers or `hf_hub_download` (ACE-Step, Diffusers, Stable Audio 3, Stable
+  Audio Open) may still let the Hub library contact huggingface.co for its own metadata unless
+  `HF_HUB_OFFLINE=1`. The CLI keeps its behaviour (downloads unless `--no-download`;
+  MiniMax-Music3 only with `--download`).
+- **A model is cached and usable only when everything its own declared download states is here**:
+  its files (a folder holding a model's `config.json` must hold its weights too), the whole
+  repository (a Diffusers pipeline needs `model_index.json` and every component it names, with
+  weights for its model components), and every repository it `requires`. An interrupted download
+  reads as not usable (`provider_details` reason: "incomplete download (missing: ...)"), and a
+  generation or residency load on it raises `ModelWeightsMissingError`. The Diffusers backend checks
+  a checkpoint the same way before loading it.
+- `list_models` lists every model a provider declares, downloaded or not; each record's `metadata`
+  carries `usable` (it can run now), `cached` (its weights are here) and `cached_models` (the
+  provider's verdict, as in `provider_details`).
+- A residency load that names its model (`load_resident_model({"model": ...})`) loads that model,
+  replacing the resident checkpoint, or is refused naming the backend that runs it. While a
+  generation runs, such a switch is answered `error.code: "in_use"`, like an unload. A load that
+  loads nothing answers `state: "failed"`, `loaded: false`, with the error's refusal fields
+  (`request_refused`, `named_by`; `code: "weights_missing"` for missing weights). A load in a memory
+  mode that keeps nothing between generations (MiniMax-Music3 `staged`) answers
+  `state: "not_resident"`, `error.code: "not_kept_resident"`. A load answer carries `loaded_new`
+  (the name AbstractCore and AbstractVision use): `true` when this call loaded the weights, `false`
+  when the model was already resident or nothing was loaded, decided under the lock the load holds.
+  A load that names no model is answered `in_use` during a generation too.
+- `list_loaded_models` and `list_resident_models` report what the backend holds in memory now, asked
+  of the backend (`loaded_state()`), not from a record of past calls: a model a generation left
+  resident is listed (`source: "generation"`), as is a residency load's (`source:
+  "explicit_preload"`); after an unload, or in `staged` memory mode, nothing is. A loaded model
+  belongs to the capability instance that loaded it: two instances of one backend in one process
+  hold two copies, and an unload through one frees only its own (backlog 0098). Records say
+  `scope: null` (0.2.2 said `"process"`, which was not true; remote records say `"remote"`). A record carries
+  `size_bytes` (the bytes of the weights held) and what the runtime reports: `memory_mode`,
+  `components`, and for MiniMax-Music3 on MLX `active_memory_bytes` with `active_memory_scope` (MLX's
+  counter covers every MLX array of the process, not this model alone). An unload is confirmed by
+  the backend: one that still holds the model answers `error.code: "unload_failed"`. An unload looks
+  at what is resident only once it holds the model-use lock, and answers for the model it released;
+  one naming a model that is no longer resident answers `not_loaded` and releases nothing.
+
+### Fixed
+
+- A request or residency load naming another model no longer unloads the resident model when it is
+  then refused (its weights not on this machine, a request field or its package refused): the
+  previous checkpoint is released only when the new one starts loading weights, after every check
+  that can refuse the request, and a refused request leaves it resident, listed and in use.
+  A refusal that only the loaded model can decide still comes after the previous checkpoint is
+  released, so it costs the resident model: Diffusers (the arguments the pipeline accepts, an
+  unknown `extra`, its sample rate), ACE-Step (its sample rate, a control the pipeline does not take,
+  guidance on a turbo checkpoint), Stable Audio Open (its sample rate, a prompt longer than its
+  encoder reads, a duration beyond its window) and MiniMax-Music3 (a refusal the runtime itself raises, such as a
+  prompt only it can count).
+- A model a generation left resident (MiniMax-Music3 in resident memory mode: 12.6 GB) was not
+  listed as loaded; only residency loads were.
+
+### Migrating from 0.2.2
+
+- **Generation through AbstractCore with Stable Audio 3, Stable Audio Open or a Diffusers checkpoint
+  not yet downloaded**: 0.2.2 fetched the files at the first generation; 0.3.0 raises
+  `ModelWeightsMissingError`. Download first: `abstractcore models download <backend> <model>`
+  (AbstractCore 2.43.0), or the CLI (`abstractmusic --backend <backend> --model-id <model> t2m ...`).
+  For Stable Audio Open, the `t5-base` text encoder is part of that download.
+- **Reading `list_models` (or `list_provider_models`) as "what can run now"**: it now lists every
+  declared model; keep the records whose `metadata.usable` is true.
+- **`load_resident_model({"model": ...})`**: 0.2.2 loaded the capability's current model whatever was
+  named; 0.3.0 loads the named one or refuses. A failed load answers `state: "failed"` (0.2.2 said
+  `state: "active"`): read `loaded`.
+- **Catching missing weights**: a missing-weights failure is `ModelWeightsMissingError` (an
+  `AbstractMusicError`, `request_refused = True`). `MiniMaxMusic3RuntimeError` no longer covers a
+  weight file missing during a MiniMax-Music3 run (any other missing file still is one). Read
+  `request_refused` rather than the class name.
+- **A backend injected with `music_backend_instance` or `music_backend_factory`**: listing what is
+  loaded asks it `loaded_state()` (a dict naming the `model` it holds, or `None`); without that
+  method `list_loaded_models` raises `AbstractMusicError` instead of answering from a record of
+  past calls.
+- **A cached snapshot that 0.2.2 reported usable may now be reported not usable** when it is
+  incomplete (for example a Stable Audio 3 checkpoint without its encoder weights): download the
+  model again to complete it.
+
 ## [0.2.2] - 2026-12-03
 
 ### Added

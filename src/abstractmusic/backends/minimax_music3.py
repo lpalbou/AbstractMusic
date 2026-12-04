@@ -24,7 +24,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from ..errors import AbstractMusicError
+from ..errors import AbstractMusicError, ModelWeightsMissingError, explicit_download_ways
+from .base_backend import run_before_load
 from ..prompt_planner import MusicRequestError, MusicRequestWarning, emit_request_warning
 from ..huggingface import require_hf_repo_id
 from ..runtimes.minimax_music3 import contract
@@ -1046,7 +1047,7 @@ class MiniMaxMusic3Backend:
             if cfg.local_files_only:
                 hint = (
                     f"Downloading them is ~{self._download_gb():g} GB into {self._cache_location()} and happens only when "
-                    "asked: CLI `--download`, Python `MiniMaxMusic3BackendConfig(local_files_only=False)`."
+                    f"asked: {explicit_download_ways('minimax-music3', cfg.model_id)}."
                 )
             else:
                 hint = "Re-run with downloads allowed to fetch the remaining files."
@@ -1058,11 +1059,23 @@ class MiniMaxMusic3Backend:
                     f"(CLI: --model-id {present[0]}, Python: model_id='{present[0]}')."
                 )
             chosen = "" if cfg.model_id_source == "configured" else f" ({cfg.model_id_source})"
-            raise AbstractMusicError(
+            raise ModelWeightsMissingError(
                 f"MiniMax-Music3 weights for {cfg.model_id}{chosen} are not complete on this machine: {e}. {hint}"
             ) from e
         self._snapshot_dir = Path(path)
         return self._snapshot_dir
+
+    def _is_weight_file_error(self, exc: FileNotFoundError) -> bool:
+        """True when a missing file is one of the model's weight files: the runtime's own
+        "weight files are missing" error, or a path inside the resolved snapshot or the model
+        cache. Any other missing file (an output path, a temporary file) is not a weights problem."""
+
+        if str(exc).startswith("MiniMax Music 3 weight files are missing"):
+            return True
+        where = " ".join(str(x) for x in (getattr(exc, "filename", None), getattr(exc, "filename2", None), exc) if x)
+        roots = [str(self._snapshot_dir)] if self._snapshot_dir is not None else []
+        roots.append(self._cache_location())
+        return any(root and root in where for root in roots)
 
     def _other_models_on_this_machine(self) -> List[str]:
         """The other MiniMax-Music3 models whose weights are complete in the cache (for an error message)."""
@@ -1142,14 +1155,48 @@ class MiniMaxMusic3Backend:
             # Both package runtimes accept the already-verified tokenizer.
             options.setdefault("tokenizer", self._tokenizer)
         with self._runtime_errors(starting=True):
-            self._runtime = factory(
+            runtime = factory(
                 snapshot,
                 runtime=cfg.runtime,
                 device=cfg.device,
                 dtype=cfg.dtype,
                 **options,
-            )
+            )  # builds the runtime; its weights load on its first load() or generate()
+        run_before_load(self)  # every refusal (request, weights, package, runtime options) is behind us
+        self._runtime = runtime
         return self._runtime
+
+    def set_before_load(self, callback: Any) -> None:
+        """Called once just before this backend starts loading weights (see `run_before_load`)."""
+        self._before_load = callback
+
+    def loaded_state(self) -> Optional[Dict[str, Any]]:
+        """What this backend holds in memory now, from its runtime (None: nothing kept). In
+        staged memory mode the runtime keeps no component between generations: None."""
+        runtime = self._runtime
+        if runtime is None or not bool(getattr(runtime, "is_loaded", False)):
+            return None
+        try:
+            info = dict(runtime.describe() or {})
+        except Exception:
+            info = {}
+        held = info.get("resident_components") or info.get("loaded_components")
+        if not held:
+            return None
+        out: Dict[str, Any] = {
+            "model": self._config.model_id,
+            "memory_mode": info.get("memory_mode"),
+            "runtime": info.get("runtime"),
+            "components": list(held),
+        }
+        active = info.get("active_memory_gb")
+        if isinstance(active, (int, float)):
+            out["active_memory_bytes"] = int(float(active) * 1e9)
+            out["active_memory_scope"] = "process: every MLX array in this process, not this model alone"
+        held_bytes = info.get("parameter_bytes")  # per resident component, from the loaded arrays
+        if isinstance(held_bytes, dict) and held_bytes:
+            out["size_bytes"] = int(sum(int(v) for v in held_bytes.values()))
+        return out
 
     def preload(self) -> None:
         with self._lock:
@@ -1193,11 +1240,13 @@ class MiniMaxMusic3Backend:
                     raise MiniMaxMusic3RuntimeError(
                         f"{str(exc) or 'The model ended the song before producing any audio.'} Retry with another seed."
                     ) from exc
+                if isinstance(exc, FileNotFoundError) and not backend._is_weight_file_error(exc):
+                    raise MiniMaxMusic3RuntimeError(f"MiniMax-Music3 could not read a file it needs: {exc}") from exc
                 if isinstance(exc, FileNotFoundError):
-                    raise MiniMaxMusic3RuntimeError(
-                        f"MiniMax-Music3 weight files are missing or unreadable: {exc}. The download may be "
-                        f"incomplete: re-run with downloads allowed (CLI: --download, ~{backend._download_gb():g} GB into "
-                        f"{backend._cache_location()})."
+                    raise ModelWeightsMissingError(
+                        f"MiniMax-Music3 weight files for {cfg.model_id} are missing or unreadable: {exc}. The download "
+                        f"may be incomplete (~{backend._download_gb():g} GB into {backend._cache_location()}); ask for it "
+                        f"again, explicitly: {explicit_download_ways('minimax-music3', cfg.model_id)}."
                     ) from exc
                 if isinstance(exc, MemoryError) or (
                     isinstance(exc, RuntimeError) and _OUT_OF_MEMORY.search(str(exc))

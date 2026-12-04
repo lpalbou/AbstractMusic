@@ -167,7 +167,7 @@ flowchart LR
     REG --> SPLIT{"Provider kind"}
 
     SPLIT -->|local| DEPS["Runtime extra installed?<br/>importlib.util.find_spec"]
-    DEPS --> CACHE["Weights in the<br/>Hugging Face cache?"]
+    DEPS --> CACHE["Weights in the Hugging Face cache,<br/>complete as the model's download declares?"]
     CACHE --> STATE["Provider state<br/>usable + status + reason"]
 
     SPLIT -->|remote| KEY["API key configured?"]
@@ -287,6 +287,8 @@ weights (`lm_bits=8`).
 Some model repositories are downloaded partially by design. For `MiniMaxAI/MiniMax-Music3`,
 AbstractMusic fetches only the component folders its runtimes read, so discovery checks those
 folders rather than "any weights present": a half-finished download is reported by
-`provider_details(...)` as not runnable, with the missing components in the reason. The provider
+`provider_details(...)` as not runnable, with the missing components in the reason. Every other
+local model is checked the same way against its own declared download (its files, the whole
+Diffusers pipeline, the repositories it requires). The provider
 counts as installed when either of its runtimes is: the torch extra on any platform, or the MLX
 extra on Apple silicon.

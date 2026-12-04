@@ -72,7 +72,7 @@ def test_local_provider_is_available_once_weights_are_on_disk(all_runtimes_insta
 @pytest.mark.unit
 def test_only_present_models_are_listed(all_runtimes_installed, cache_model):
     cache_model("ACE-Step/acestep-v15-xl-sft-diffusers")
-    records = _capability().list_models(task="text_to_music")
+    records = [r for r in _capability().list_models(task="text_to_music") if r["metadata"]["usable"]]
 
     assert [item["model_id"] for item in records] == ["ACE-Step/acestep-v15-xl-sft-diffusers"]
     assert records[0]["metadata"]["cached"] is True
@@ -91,12 +91,12 @@ def test_incompatible_layout_models_are_never_offered_even_when_cached(all_runti
     cache_model("ACE-Step/Ace-Step1.5")
     capability = _capability()
     assert capability.available_providers(task="text_to_music") == []
-    assert capability.list_models(task="text_to_music") == []
+    assert [r for r in capability.list_models(task="text_to_music") if r["metadata"]["usable"]] == []
 
     # The moment a loadable-layout checkpoint is present, the provider appears —
     # and still without the incompatible one.
     cache_model("ACE-Step/acestep-v15-xl-sft-diffusers")
-    records = capability.list_models(task="text_to_music")
+    records = [r for r in capability.list_models(task="text_to_music") if r["metadata"]["usable"]]
     assert [item["model_id"] for item in records] == ["ACE-Step/acestep-v15-xl-sft-diffusers"]
 
 
@@ -129,7 +129,7 @@ def test_configured_model_id_cannot_resurrect_an_incompatible_checkpoint(
     capability = _capability("abstractmusic:diffusers", {"music_model_id": "ACE-Step/Ace-Step1.5"})
 
     assert capability.available_providers(task="text_to_music") == []
-    assert capability.list_models(task="text_to_music") == []
+    assert [r for r in capability.list_models(task="text_to_music") if r["metadata"]["usable"]] == []
 
     details = {item["provider_id"]: item for item in capability.provider_details(task="text_to_music")}
     diffusers = details["diffusers"]
@@ -155,7 +155,7 @@ def test_configured_diffusers_model_needs_its_weights(monkeypatch, all_runtimes_
     assert [item["provider_id"] for item in providers] == ["diffusers"]
     assert providers[0]["metadata"]["models"] == ["someone/custom-audio-model"]
 
-    records = capability.list_models(task="text_to_audio")
+    records = [r for r in capability.list_models(task="text_to_audio") if r["metadata"]["usable"]]
     assert records[0]["model_id"] == "someone/custom-audio-model"
 
 
@@ -412,7 +412,7 @@ capability.capability_catalog(task="text_to_music")
 plugin._runtime_installed = lambda extra: True  # reach the cache check for every local provider
 minimax = registry.factories["abstractmusic:minimax-music3"](Owner())
 minimax.available_providers(task="text_to_music")
-records = minimax.list_models(task="text_to_music", provider="minimax-music3")
+records = [r for r in minimax.list_models(task="text_to_music", provider="minimax-music3") if r["metadata"]["usable"]]
 minimax.provider_details(task="text_to_music")
 minimax.capability_catalog(task="text_to_music")
 assert [r["model_id"] for r in records] == ["MiniMaxAI/MiniMax-Music3"], records

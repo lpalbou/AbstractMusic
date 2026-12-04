@@ -65,15 +65,32 @@ def resolve_snapshot(
                 f"MiniMax Music 3 directory {local} is incomplete; missing: {', '.join(missing)}."
             )
         return local
-    if local_files_only and not revision:
-        # The same rule discovery applies (abstractmusic.availability.resolve_cached_snapshot):
-        # a complete snapshot without refs/main (copied from another machine) loads.
-        from ...availability import resolve_cached_snapshot
+    if local_files_only:
+        # Cache only: read from disk, never through the Hub library (its calls build request headers,
+        # which may contact huggingface.co). The same rule discovery applies
+        # (abstractmusic.availability.resolve_cached_snapshot): a complete snapshot without refs/main
+        # (copied from another machine) loads.
+        from ...availability import _repo_dir_name, hf_cache_root, resolve_cached_snapshot
 
         root = Path(str(cache_dir)).expanduser() if cache_dir else None
-        return resolve_cached_snapshot(
-            str(model_id), check=lambda snapshot: not missing_components(snapshot), cache_root=root
-        )
+        if not revision:
+            return resolve_cached_snapshot(
+                str(model_id), check=lambda snapshot: not missing_components(snapshot), cache_root=root
+            )
+        # A named revision: a commit hash, or a ref (branch or tag) the cache records under refs/.
+        repo_dir = (root if root is not None else hf_cache_root()) / _repo_dir_name(str(model_id))
+        rev = str(revision).strip()
+        commit = rev
+        ref = repo_dir / "refs" / rev
+        if ref.is_file():
+            commit = ref.read_text(encoding="utf-8").strip()
+        snapshot = repo_dir / "snapshots" / commit
+        if not snapshot.is_dir():
+            raise FileNotFoundError(f"MiniMax Music 3 revision {rev!r} of {model_id} is not in the cache at {repo_dir}.")
+        missing = missing_components(snapshot)
+        if missing:
+            raise FileNotFoundError(f"MiniMax Music 3 snapshot at {snapshot} is incomplete; missing: {', '.join(missing)}.")
+        return snapshot
     try:
         from huggingface_hub import snapshot_download  # type: ignore
     except Exception as e:  # pragma: no cover

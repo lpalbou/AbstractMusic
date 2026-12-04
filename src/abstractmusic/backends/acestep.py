@@ -23,8 +23,15 @@ from ..audio_analysis import (
     inspect_wav_bytes,
     is_probably_noise_texture,
 )
-from ..errors import CapabilityNotSupportedError, OptionalDependencyMissingError, UnknownModelError
+from ..errors import (
+    CapabilityNotSupportedError,
+    ModelWeightsMissingError,
+    OptionalDependencyMissingError,
+    UnknownModelError,
+)
+from ._weights import weights_missing_error
 from ..huggingface import require_hf_repo_id
+from .base_backend import module_weights_bytes, run_before_load
 from .base_backend import registry_block as _registry_block
 from . import _request_checks as _checks
 from ..types import AudioGenerationRequest, GeneratedAsset, MusicBackendCapabilities
@@ -242,6 +249,12 @@ def _preferred_mps_dtype(torch_mod: Any) -> Any:
 
 
 _BACKEND_NAME = "ACE-Step (abstractmusic:acestep)"
+#: What an explicit download of a declared checkpoint fetches: the whole repository (None). The
+#: backend loads it with Diffusers' `AceStepPipeline.from_pretrained`, which picks the files of the
+#: pipeline's components from the repository's model_index.json when it downloads, a choice no
+#: static list can state; a whole-repository fetch is what AbstractCore made of these checkpoints
+#: before plugins stated their downloads.
+DOWNLOAD_ALLOW_PATTERNS = None
 _DTYPE_NAMES = {"auto": "auto", "bfloat16": "bfloat16", "bf16": "bfloat16", "float16": "float16", "fp16": "float16",
                 "half": "float16", "float32": "float32", "fp32": "float32", "float": "float32"}
 #: Request `extra` keys this backend sends to AceStepPipeline (anything else set is refused).
@@ -401,6 +414,19 @@ def _encode_wav_bytes(audio: Any, *, sample_rate: int) -> bytes:
     return buf.getvalue()
 
 
+def _weights_missing_error(model_id: str, *, local_files_only: bool) -> Optional[ModelWeightsMissingError]:
+    """The error for a load that failed because the checkpoint is not in the Hugging Face cache
+    and downloads are off (the default); None when the weights are there or downloads were
+    allowed (the load's own error is then the answer)."""
+
+    from ..availability import is_model_cached, whole_repository_complete
+
+    # Complete means every pipeline component its declared (whole-repository) download states.
+    if not local_files_only or is_model_cached(model_id, snapshot_check=whole_repository_complete):
+        return None
+    return weights_missing_error("acestep", "ACE-Step", model_id)
+
+
 @dataclass(frozen=True)
 class AceStepBackendConfig:
     model_id: str = "ACE-Step/acestep-v15-xl-turbo-diffusers"
@@ -437,6 +463,17 @@ class AceStepBackend:
     def preload(self) -> None:
         """Best-effort: load the Diffusers pipeline weights into memory."""
         self._load_pipe()
+
+    def set_before_load(self, callback: Any) -> None:
+        """Called once just before this backend starts loading weights (see `run_before_load`)."""
+        self._before_load = callback
+
+    def loaded_state(self) -> Optional[Dict[str, Any]]:
+        """The checkpoint this backend holds in memory now (None: nothing loaded)."""
+        if self._pipe is None:
+            return None
+        return {"model": str(self._config.model_id), "device": str(self._pipe_device) if self._pipe_device else None,
+                "size_bytes": module_weights_bytes(self._pipe)}
 
     def unload(self) -> None:
         """Best-effort: release the Diffusers pipeline and free accelerator memory."""
@@ -488,6 +525,14 @@ class AceStepBackend:
             return self._pipe
 
         _require_pipeline_compatible_model(str(self._config.model_id))
+        # Cache only: the weights are verified complete (the model's declared download: its whole
+        # repository) before Diffusers, Transformers or the Hub library is called; the loader is never
+        # the missing-weights detector (it asks the Hub library for each file, which builds request
+        # headers and may contact huggingface.co even to read the cache). A resident checkpoint this
+        # load would replace is kept.
+        missing = _weights_missing_error(str(self._config.model_id), local_files_only=bool(self._config.local_files_only))
+        if missing is not None:
+            raise missing
         torch = _lazy_import_torch()
         pipe_cls = _lazy_import_acestep_pipeline()
         device = device_override or _resolve_device(torch, self._config.device)
@@ -499,7 +544,14 @@ class AceStepBackend:
         }
         if isinstance(self._config.revision, str) and self._config.revision.strip():
             load_kwargs["revision"] = str(self._config.revision).strip()
-        pipe = pipe_cls.from_pretrained(str(self._config.model_id), **load_kwargs)
+        run_before_load(self)  # nothing can refuse the load now: release a previously resident checkpoint
+        try:
+            pipe = pipe_cls.from_pretrained(str(self._config.model_id), **load_kwargs)
+        except Exception as e:
+            missing = _weights_missing_error(str(self._config.model_id), local_files_only=bool(self._config.local_files_only))
+            if missing is not None:
+                raise missing from e
+            raise
         to_fn = getattr(pipe, "to", None)
         if callable(to_fn):
             pipe = to_fn(device)
@@ -567,6 +619,9 @@ class AceStepBackend:
         if turbo:
             _refuse_guidance_on_turbo(str(self._config.model_id), request.guidance_scale, self._config.guidance_scale, backend=name)
 
+        shift = extra.get("shift", self._config.shift)
+        shift_value = None if shift is None else _checks.parse_float(shift, field="shift", backend=name)
+
         torch = _lazy_import_torch()
         pipe = self._load_pipe()
         if isinstance(getattr(pipe, "is_turbo", None), bool):
@@ -614,9 +669,8 @@ class AceStepBackend:
             guidance_source = "variant_default"
         if guidance_scale is not None:
             wanted["guidance_scale"] = (float(guidance_scale), request.guidance_scale is not None)
-        shift = extra.get("shift", self._config.shift)
-        if shift is not None:
-            wanted["shift"] = (_checks.parse_float(shift, field="shift", backend=name), "shift" in extra)
+        if shift_value is not None:
+            wanted["shift"] = (shift_value, "shift" in extra)
         if bpm is not None:
             wanted["bpm"] = (bpm, True)
         for key in ("keyscale", "timesignature"):

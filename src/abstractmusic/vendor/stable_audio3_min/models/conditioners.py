@@ -173,6 +173,7 @@ class T5GemmaConditioner(Conditioner):
             repo_id: str = None,
             subfolder: str = None,
             token: str = None,
+            local_files_only: bool = False,
     ):
         assert model_name in self.T5GEMMA_MODELS, f"Unknown T5 model name: {model_name}"
         super().__init__(self.T5GEMMA_MODEL_DIMS[model_name], output_dim, project_out=project_out, padding_mode=padding_mode)
@@ -206,6 +207,9 @@ class T5GemmaConditioner(Conditioner):
                 hf_kwargs = {"subfolder": subfolder} if subfolder else {}
                 if token:
                     hf_kwargs["token"] = token
+                if local_files_only:
+                    # AbstractMusic change: read the Hugging Face cache only (never download).
+                    hf_kwargs["local_files_only"] = True
                 self.tokenizer = AutoTokenizer.from_pretrained(load_from, **hf_kwargs)
                 config = AutoConfig.from_pretrained(load_from, **hf_kwargs)
                 config.is_encoder_decoder = False

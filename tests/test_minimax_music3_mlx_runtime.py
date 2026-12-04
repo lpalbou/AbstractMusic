@@ -1503,3 +1503,39 @@ def test_a_package_from_another_format_or_with_unreadable_tensors_fails_by_name(
     config_path.write_text(json.dumps(config))
     with pytest.raises(ValueError, match="written by another version"):
         _runtime(broken)
+
+
+def _held_bytes(module):
+    """The bytes of a module's arrays from each array's own size and dtype."""
+    from mlx.utils import tree_flatten
+
+    return sum(int(a.size) * int(a.dtype.size) for _, a in tree_flatten(module.parameters()))
+
+
+@pytest.mark.parametrize("options", [{}, {"lm_bits": 8, "lm_group_size": 32}], ids=["bf16", "lm-8bit"])
+def test_describe_reports_the_bytes_of_the_weights_each_resident_component_holds(tiny_snapshot, options):
+    rt = _runtime(tiny_snapshot, **options)
+    rt.load()
+    info = rt.describe()
+    modules = dict(rt._resident_modules())
+    assert set(info["parameter_bytes"]) == set(info["resident_components"]) == set(modules)
+    for name, module in modules.items():
+        assert info["parameter_bytes"][name] == _held_bytes(module) > 0
+    if options:  # the quantized language model counts its packed weights, scales and biases
+        from mlx.utils import tree_flatten
+
+        names = {k.rsplit(".", 1)[-1] for k, _ in tree_flatten(modules["language_model"].parameters())}
+        assert {"scales", "biases"} <= names
+    rt.unload()
+    assert rt.describe()["parameter_bytes"] == {}
+
+
+def test_the_backend_tests_fake_runtime_reports_exactly_the_real_describe_keys(tiny_snapshot):
+    """The fake MiniMax runtime of the backend tests cannot claim a field the real one lacks."""
+    from test_minimax_music3_backend import _ResidentRuntime, contract as backend_contract  # noqa: F401
+
+    rt = _runtime(tiny_snapshot)
+    rt.load()
+    fake = _ResidentRuntime(tiny_snapshot, memory_mode="resident")
+    fake._loaded = True
+    assert set(fake.describe()) == set(rt.describe())

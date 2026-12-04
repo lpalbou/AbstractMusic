@@ -17,6 +17,8 @@ from pathlib import Path
 from typing import Any, Dict, Optional, Sequence
 
 from ..errors import OptionalDependencyMissingError
+from ._weights import weights_missing_error
+from .base_backend import module_weights_bytes, run_before_load
 from ..huggingface import require_hf_repo_id
 from .base_backend import registry_block as _registry_block
 from . import _request_checks as _checks
@@ -152,6 +154,13 @@ _NEUTRAL_EXTRA = {"composition_mode": ("auto",), "instrumental": (False,)}
 #: is not part of the module's state_dict, and every tensor of model.safetensors maps 1:1 onto
 #: the module (checked against the headers of small-music, small-sfx and medium, 2026-12-02).
 _NOT_LOADED_FROM_CHECKPOINT: Dict[str, str] = {}
+#: The files of a checkpoint repository `load()` reads: its config, its weights, and the T5Gemma
+#: text encoder's subfolder (every published checkpoint's model_config.json names that subfolder).
+#: `DOWNLOAD_ALLOW_PATTERNS` is what an explicit download of a declared model fetches, nothing else.
+CONFIG_FILE = "model_config.json"
+WEIGHTS_FILE = "model.safetensors"
+T5GEMMA_SUBFOLDER = "t5gemma-b-b-ul2"
+DOWNLOAD_ALLOW_PATTERNS = (CONFIG_FILE, WEIGHTS_FILE, f"{T5GEMMA_SUBFOLDER}/*")
 
 
 def _resolve_model_half(dtype: str, *, device: str) -> bool:
@@ -270,14 +279,28 @@ def _prompt_length(model: Any, prompt: str, *, backend: str, encoder: str) -> Di
     )
 
 
-def _normalize_config_for_selected_repo(model_config: Dict[str, Any], model_id: str) -> Dict[str, Any]:
+def _t5gemma_cached(model_id: str) -> bool:
+    """Whether the T5Gemma encoder folder of `model_id` is in the Hugging Face cache (its config)."""
+
+    try:
+        from huggingface_hub import try_to_load_from_cache  # type: ignore
+
+        found = try_to_load_from_cache(model_id, f"{T5GEMMA_SUBFOLDER}/config.json")
+    except Exception:
+        return False
+    return isinstance(found, str)
+
+
+def _normalize_config_for_selected_repo(model_config: Dict[str, Any], model_id: str, *, local_files_only: bool = False) -> Dict[str, Any]:
     data = json.loads(json.dumps(model_config))
     conditioning = data.get("model", {}).get("conditioning", {})
     for item in conditioning.get("configs", []):
         if item.get("type") == "t5gemma":
             cfg = item.setdefault("config", {})
             cfg["repo_id"] = model_id
-            cfg.setdefault("subfolder", "t5gemma-b-b-ul2")
+            cfg.setdefault("subfolder", T5GEMMA_SUBFOLDER)
+            if local_files_only:
+                cfg["local_files_only"] = True
     return data
 
 
@@ -304,6 +327,9 @@ class StableAudio3BackendConfig:
     torch_compile: bool = False
     # Hugging Face credential for the gated repositories; None = HF_TOKEN / HUGGINGFACE_HUB_TOKEN.
     hf_token: Optional[str] = field(default=None, repr=False)
+    # True: read the Hugging Face cache only and raise ModelWeightsMissingError when the weights
+    # are not there (the AbstractCore plugin always sets it); False: fetch missing files (the CLI).
+    local_files_only: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "model_id", _canonical_model_id(self.model_id))
@@ -323,6 +349,16 @@ class _StableAudio3Runtime:
         if self.model is not None:
             return
 
+        if self.config.local_files_only:
+            # Cache only (the AbstractCore plugin): refused before any runtime is imported and any
+            # Hugging Face function is asked when the checkpoint or its text encoder folder is absent.
+            from ..availability import is_model_cached, snapshot_matches_patterns
+
+            model_id = str(self.config.model_id)
+            # Complete means every file its declared download states (DOWNLOAD_ALLOW_PATTERNS).
+            if not is_model_cached(model_id, snapshot_check=lambda snap: snapshot_matches_patterns(snap, DOWNLOAD_ALLOW_PATTERNS)):
+                raise weights_missing_error("stable-audio-3", "Stable Audio 3", model_id)
+
         _apply_runtime_flags(self.config)
         torch = _lazy_import_torch()
         hf_hub_download = _lazy_import_huggingface_hub()
@@ -335,11 +371,30 @@ class _StableAudio3Runtime:
 
         token = _hf_token(self.config.hf_token)
         model_id = str(self.config.model_id)
-        config_path = Path(hf_hub_download(repo_id=model_id, filename="model_config.json", token=token))
-        ckpt_path = Path(hf_hub_download(repo_id=model_id, filename="model.safetensors", token=token))
-        model_config = _normalize_config_for_selected_repo(json.loads(config_path.read_text()), model_id)
+        local_only = bool(self.config.local_files_only)
+        if local_only:
+            try:
+                config_path = Path(hf_hub_download(repo_id=model_id, filename=CONFIG_FILE, token=token, local_files_only=True))
+                ckpt_path = Path(hf_hub_download(repo_id=model_id, filename=WEIGHTS_FILE, token=token, local_files_only=True))
+            except FileNotFoundError as e:  # huggingface_hub's LocalEntryNotFoundError: a file is not cached
+                raise weights_missing_error("stable-audio-3", "Stable Audio 3", model_id, cause=e) from e
+        else:
+            config_path = Path(hf_hub_download(repo_id=model_id, filename=CONFIG_FILE, token=token))
+            ckpt_path = Path(hf_hub_download(repo_id=model_id, filename=WEIGHTS_FILE, token=token))
+        model_config = _normalize_config_for_selected_repo(
+            json.loads(config_path.read_text()), model_id, local_files_only=local_only
+        )
 
-        model = create_diffusion_cond_from_config(model_config, hf_token=token)
+        run_before_load(self)  # files, device and dtype checked: release a previously resident checkpoint now
+        try:
+            model = create_diffusion_cond_from_config(model_config, hf_token=token)
+        except OSError as e:  # transformers: the T5Gemma encoder folder is not in the cache
+            if not local_only or _t5gemma_cached(model_id):
+                raise
+            raise weights_missing_error(
+                "stable-audio-3", "Stable Audio 3", model_id, cause=e,
+                missing=f"The T5Gemma text encoder ({T5GEMMA_SUBFOLDER}/) of {model_id}",
+            ) from e
         state = load_file(str(ckpt_path))
         _load_state_dict_strict(model, state, source=f"{model_id} model.safetensors")
         model.to(device).eval().requires_grad_(False)
@@ -521,6 +576,18 @@ class StableAudio3Backend:
 
     def preload(self) -> None:
         self._runtime.load()
+
+    def set_before_load(self, callback: Any) -> None:
+        """Called once just before this backend starts loading weights (see `run_before_load`)."""
+        self._runtime._before_load = callback
+
+    def loaded_state(self) -> Optional[Dict[str, Any]]:
+        """The checkpoint this backend holds in memory now (None: nothing loaded)."""
+        runtime = self._runtime
+        if getattr(runtime, "model", None) is None:
+            return None
+        return {"model": str(self._config.model_id), "device": getattr(runtime, "device", None),
+                "size_bytes": module_weights_bytes(runtime.model)}
 
     def unload(self) -> None:
         self._runtime.unload()
