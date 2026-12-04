@@ -17,6 +17,8 @@ from dataclasses import dataclass, replace
 from typing import Any, Dict, Optional, Sequence
 
 from ..errors import AbstractMusicError, OptionalDependencyMissingError
+from ._weights import weights_missing_error
+from .base_backend import module_weights_bytes, run_before_load
 from ..huggingface import require_hf_repo_id
 from .base_backend import registry_block as _registry_block
 from . import _request_checks as _checks
@@ -53,6 +55,27 @@ _MAX_DURATION_S = 11.0
 _ACCEPTED_EXTRA = frozenset({"sampler_type"})
 #: Keys the CLI forwards to every engine with a value meaning "no choice".
 _NEUTRAL_EXTRA = {"composition_mode": ("auto",), "instrumental": (False,)}
+#: The files of the checkpoint repository the vendored loader reads
+#: (`vendor/stable_audio_open_min/models/pretrained.py::get_pretrained_model`: model_config.json,
+#: then model.safetensors; model.ckpt only when a repository has no model.safetensors, which the
+#: published checkpoint has). What an explicit download of the declared model fetches. The T5
+#: text encoder (`t5-base`) is another repository, which the loader fetches itself at first load.
+DOWNLOAD_ALLOW_PATTERNS = ("model_config.json", "model.safetensors")
+#: The separate repository the checkpoint's conditioning config names (`t5_model_name: t5-base`):
+#: its text encoder, read by transformers at load (the four files it reads, 0.89 GB measured).
+#: An explicit download of the model fetches it too; a local-only load needs it in the cache.
+T5_ENCODER_REPO = "t5-base"
+T5_ENCODER_ALLOW_PATTERNS = ("config.json", "model.safetensors", "spiece.model", "tokenizer.json")
+T5_ENCODER_BYTES = 893_828_607
+
+
+def t5_encoder_cached() -> bool:
+    """Whether the t5-base text encoder is whole in the Hugging Face cache (every file its declared
+    download states). Its id has no organisation part, which `is_model_cached` does not accept."""
+
+    from ..availability import repo_snapshot_passes, snapshot_matches_patterns
+
+    return repo_snapshot_passes(T5_ENCODER_REPO, lambda snap: snapshot_matches_patterns(snap, T5_ENCODER_ALLOW_PATTERNS))
 
 
 def _model_dtype(model: Any) -> Optional[str]:
@@ -217,6 +240,10 @@ class StableAudioBackendConfig:
     auto_retry_cpu_on_mps_error: bool = False
     # torch.compile in the vendored runtime (formerly the ENABLE_TORCH_COMPILE variable); off by default.
     torch_compile: bool = False
+    # True: read the Hugging Face cache only (the checkpoint and its t5-base text encoder) and raise
+    # ModelWeightsMissingError when they are not there (the AbstractCore plugin always sets it);
+    # False: fetch missing files (the CLI).
+    local_files_only: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "model_id", require_hf_repo_id(self.model_id, field_name="model_id"))
@@ -270,14 +297,43 @@ class StableAudioBackend:
         if self._model is not None and self._model_config is not None:
             return
 
+        local_only = bool(self._config.local_files_only)
+        if local_only:
+            # Cache only (the AbstractCore plugin): refused before any Hugging Face function is
+            # asked (and before any runtime is imported) when the checkpoint or the t5-base text encoder it loads is not in the cache.
+            from ..availability import is_model_cached, snapshot_matches_patterns
+
+            model_id = str(self._config.model_id)
+            if not is_model_cached(model_id, snapshot_check=lambda snap: snapshot_matches_patterns(snap, DOWNLOAD_ALLOW_PATTERNS)):
+                raise weights_missing_error("stable-audio", "Stable Audio Open", model_id)
+            if not t5_encoder_cached():
+                raise weights_missing_error(
+                    "stable-audio", "Stable Audio Open", model_id, missing=f"The {T5_ENCODER_REPO} text encoder {model_id} loads"
+                )
+
+        run_before_load(self)  # its weights are here: release a previously resident checkpoint now
         torch = _lazy_import_torch()
         stable_audio_open = _lazy_import_stable_audio_open_min()
         _apply_runtime_flags(self._config, stable_audio_open)
 
         device = device_override or _resolve_device(torch, self._config.device)
         try:
-            model, model_config = stable_audio_open.get_pretrained_model(str(self._config.model_id))
+            if local_only:
+                model, model_config = stable_audio_open.get_pretrained_model(str(self._config.model_id), local_files_only=True)
+            else:
+                model, model_config = stable_audio_open.get_pretrained_model(str(self._config.model_id))
         except Exception as exc:
+            if local_only and isinstance(exc, OSError):  # FileNotFoundError (the hub) or transformers' OSError
+                from ..availability import is_model_cached, snapshot_matches_patterns
+
+                model_id = str(self._config.model_id)
+                if not is_model_cached(model_id, snapshot_check=lambda snap: snapshot_matches_patterns(snap, DOWNLOAD_ALLOW_PATTERNS)):
+                    raise weights_missing_error("stable-audio", "Stable Audio Open", model_id, cause=exc) from exc
+                if not t5_encoder_cached():
+                    raise weights_missing_error(
+                        "stable-audio", "Stable Audio Open", model_id, cause=exc,
+                        missing=f"The {T5_ENCODER_REPO} text encoder {model_id} loads",
+                    ) from exc
             msg = str(exc)
             name = type(exc).__name__
             lowered = msg.lower()
@@ -298,6 +354,17 @@ class StableAudioBackend:
         self._model = model
         self._model_config = dict(model_config or {})
         self._device = device
+
+    def set_before_load(self, callback: Any) -> None:
+        """Called once just before this backend starts loading weights (see `run_before_load`)."""
+        self._before_load = callback
+
+    def loaded_state(self) -> Optional[Dict[str, Any]]:
+        """The checkpoint this backend holds in memory now (None: nothing loaded)."""
+        if self._model is None:
+            return None
+        return {"model": str(self._config.model_id), "device": str(self._device) if self._device else None,
+                "size_bytes": module_weights_bytes(self._model)}
 
     def unload(self) -> None:
         """Best-effort: release Stable Audio Open model weights and allocator caches."""

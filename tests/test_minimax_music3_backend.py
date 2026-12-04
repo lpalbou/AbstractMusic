@@ -600,9 +600,17 @@ def test_missing_weights_raise_an_actionable_package_error(monkeypatch):
     from abstractmusic.backends.minimax_music3 import MiniMaxMusic3Backend
     from abstractmusic.errors import AbstractMusicError
 
+    from abstractmusic.errors import ModelWeightsMissingError
+
     backend = MiniMaxMusic3Backend()  # default: local files only, hermetic empty cache
-    with pytest.raises(AbstractMusicError, match=r"not complete on this machine.*--download"):
+    with pytest.raises(AbstractMusicError, match=r"not complete on this machine.*--download") as info:
         backend.preload()
+    # Deterministic: a host refuses it (no retry, no 500), and the machine's state named it.
+    assert isinstance(info.value, ModelWeightsMissingError)
+    assert info.value.request_refused is True and info.value.named_by == "host"
+    model = backend._config.model_id
+    assert f"abstractcore models download minimax-music3 {model}" in str(info.value)
+    assert "GB" in str(info.value)
 
 
 # --------------------------------------------------------------------------- #
@@ -952,7 +960,7 @@ def test_plugin_lists_minimax_only_when_every_component_is_cached(monkeypatch, h
     providers = {p["provider_id"]: p for p in capability.available_providers(task="text_to_music")}
     assert providers["minimax-music3"]["backend_id"] == "abstractmusic:minimax-music3"
     assert providers["minimax-music3"]["selected"] is True
-    (record,) = capability.list_models(task="text_to_music", provider="minimax-music3")
+    (record,) = [r for r in capability.list_models(task="text_to_music", provider="minimax-music3") if r["metadata"]["usable"]]
     assert record["model_id"] == MODEL_ID
     assert record["license"] == "MiniMax-Music3 Community License"
     assert record["commercial_allowed"] is False
@@ -1482,7 +1490,6 @@ def test_structured_caption_never_contradicts_itself_about_vocals(make_backend):
     [
         (contract.NumericalError("vocoder", device="mps", dtype="bfloat16"), r"vocoder stage.*--dtype float32"),
         (contract.NoAudioGeneratedError("ended before the first frame"), r"ended before the first frame.*another seed"),
-        (FileNotFoundError("transformer/diffusion_pytorch_model.safetensors"), r"missing or unreadable.*--download.*28.6 GB"),
         (RuntimeError("MPS backend out of memory"), r"ran out of memory.*memory_mode='staged'"),
         (MemoryError(), r"ran out of memory.*memory_mode='staged'"),
     ],
@@ -1497,6 +1504,31 @@ def test_runtime_failures_become_package_errors(make_backend, exc, pattern):
     with pytest.raises(MiniMaxMusic3RuntimeError, match=pattern) as info:
         backend.generate_audio(_request())
     assert isinstance(info.value, AbstractMusicError)
+
+
+@pytest.mark.unit
+def test_weight_files_missing_during_a_run_refuse_the_request(make_backend):
+    """A weight file that disappears under a loaded runtime is the machine's state, not a failed
+    generation: refused (`ModelWeightsMissingError`), never retried."""
+    from abstractmusic.errors import ModelWeightsMissingError
+
+    from abstractmusic.backends.minimax_music3 import MiniMaxMusic3RuntimeError
+
+    backend, made = make_backend()
+    backend.preload()
+    weight = f"{backend._snapshot_dir}/transformer/diffusion_pytorch_model.safetensors"
+    made[0].raise_on_generate = FileNotFoundError(2, "No such file or directory", weight)
+    with pytest.raises(ModelWeightsMissingError, match=r"missing or unreadable.*28.6 GB.*--download") as info:
+        backend.generate_audio(_request())
+    assert info.value.request_refused is True and info.value.named_by == "host"
+    made[0].raise_on_generate = FileNotFoundError("MiniMax Music 3 weight files are missing: vocoder/x.safetensors")
+    with pytest.raises(ModelWeightsMissingError):
+        backend.generate_audio(_request())
+    # Any other missing file is a failed run, not missing weights: never refused as one.
+    made[0].raise_on_generate = FileNotFoundError(2, "No such file or directory", "/tmp/not-a-weight/out.wav")
+    with pytest.raises(MiniMaxMusic3RuntimeError) as other:
+        backend.generate_audio(_request())
+    assert not isinstance(other.value, ModelWeightsMissingError) and other.value.request_refused is False
 
 
 @pytest.mark.unit
@@ -4090,3 +4122,215 @@ def test_missing_default_weights_name_what_is_on_the_machine(real_minimax_defaul
     assert torch_backend._resolve_snapshot() == snapshot
     assert MiniMaxMusic3Backend(config=MiniMaxMusic3BackendConfig(model_id=PACKAGE_4BIT, runtime="mlx"))._other_models_on_this_machine() == [MODEL_ID]
     assert MiniMaxMusic3Backend(config=MiniMaxMusic3BackendConfig(model_id=MODEL_ID, runtime="torch"))._other_models_on_this_machine() == []
+
+
+# --------------------------------------------------------------------------- #
+# Residency: what is listed is what the backend holds; a refused switch costs nothing
+# --------------------------------------------------------------------------- #
+
+
+class _ResidentRuntime(FakeRuntime):
+    """Reports like the MLX runtime: a generation loads it; in resident memory mode its
+    components stay in memory, in staged mode none is kept between generations."""
+
+    events: list = []
+
+    def __init__(self, snapshot_dir, **options):
+        super().__init__(snapshot_dir, **options)
+        self.model = options.pop("_model", None)
+
+    def generate(self, caption, lyrics, settings, *, progress=None):
+        type(self).events.append(("generate", self.model))
+        self._loaded = True
+        return super().generate(caption, lyrics, settings, progress=progress)
+
+    def unload(self):
+        type(self).events.append(("unload", self.model))
+        super().unload()
+
+    def describe(self):
+        """The keys of `MlxMiniMaxMusic3Runtime.describe()`, no more and no fewer (asserted against
+        the real runtime on tiny weights in test_minimax_music3_mlx_runtime.py)."""
+        held = self._loaded and self.options.get("memory_mode") == "resident"
+        parameter_bytes = {"language_model": 1_500_000_000, "transformer": 500_000_000} if held else {}
+        info = {
+            "runtime": "fake", "device": "gpu", "device_name": "fake", "dtype": "bfloat16", "dtypes": {},
+            "dtype_promotions": {}, "memory_mode": self.options.get("memory_mode"), "memory_mode_requested":
+            self.options.get("memory_mode"), "memory_mode_reason": "requested", "lm_quantization": None,
+            "decode_kernel": {}, "snapshot_dir": str(self.snapshot_dir), "loaded": self._loaded,
+            "resident_components": list(parameter_bytes), "parameter_bytes": parameter_bytes,
+            "parameter_gb": {name: round(n / 1e9, 3) for name, n in parameter_bytes.items()},
+        }  # fmt: skip
+        if self._loaded:
+            info.update(active_memory_gb=2.1, peak_memory_gb=2.2)
+        if held:
+            info.update(ar_load_s=0.1, flow_load_s=0.1)
+        return info
+
+
+@pytest.fixture
+def resident_runtimes(monkeypatch, snapshot_dir):
+    """The 8-bit package is on this machine (a placeholder snapshot); the 4-bit one is not, unless
+    a test adds it to `present`. Runtimes are `_ResidentRuntime`s, events in one shared list."""
+
+    import abstractmusic.backends.minimax_music3 as mm3
+
+    present = {PACKAGE_8BIT}
+    made: list = []
+    _ResidentRuntime.events = []
+    original = mm3.MiniMaxMusic3Backend._resolve_snapshot
+
+    def resolve(self):
+        return snapshot_dir if self._config.model_id in present else original(self)
+
+    def factory(snapshot, **kwargs):
+        model = next(m for m in present if m in {b._config.model_id for b in building})
+        runtime = _ResidentRuntime(snapshot, _model=model, **kwargs)
+        _ResidentRuntime.events.append(("built", model))
+        made.append(runtime)
+        return runtime
+
+    building: list = []
+    ensure = mm3.MiniMaxMusic3Backend._ensure_runtime
+
+    def ensure_runtime(self):
+        building[:] = [self]
+        return ensure(self)
+
+    monkeypatch.setattr(mm3.MiniMaxMusic3Backend, "_resolve_snapshot", resolve)
+    monkeypatch.setattr(mm3.MiniMaxMusic3Backend, "_check_package", lambda self, snapshot: None)
+    monkeypatch.setattr(mm3.MiniMaxMusic3Backend, "_ensure_runtime", ensure_runtime)
+    monkeypatch.setattr(mm3, "_create_runtime", factory)
+    return made, present
+
+
+@pytest.mark.unit
+def test_a_model_a_generation_leaves_resident_is_listed_from_the_backend(resident_runtimes):
+    made, _ = resident_runtimes
+    cap, _ = _capability(config={"music_model_id": PACKAGE_8BIT, "music_memory_mode": "resident"})
+    assert cap.list_loaded_models() == []
+    cap.t2m("a folk song", planning=False, duration_s=4)
+    [record] = cap.list_loaded_models()
+    assert (record["model"], record["resident"], record["loaded"], record["source"]) == (PACKAGE_8BIT, True, True, "generation")
+    assert record["memory_mode"] == "resident" and record["components"] == ["language_model", "transformer"]
+    assert record["size_bytes"] == 2_000_000_000 and record["active_memory_bytes"] == 2_100_000_000
+    assert "process" in record["active_memory_scope"]
+    assert record["scope"] is None  # this capability instance's model: core's vocabulary has no value for it
+    assert cap.list_resident_models() == [record]
+
+    out = cap.unload_resident_model({"load_id": record["load_id"]})
+    assert out["state"] == "unloaded" and made[0].unloads == 1
+    assert cap.list_loaded_models() == []
+
+
+@pytest.mark.unit
+def test_staged_memory_mode_keeps_nothing_and_lists_nothing(resident_runtimes):
+    cap, _ = _capability(config={"music_model_id": PACKAGE_8BIT, "music_memory_mode": "staged"})
+    cap.t2m("a folk song", planning=False, duration_s=4)
+    assert cap.list_loaded_models() == []
+    out = cap.load_resident_model({"task": "t2m"})
+    assert (out["state"], out["loaded"], out["error"]["code"]) == ("not_resident", False, "not_kept_resident")
+    assert out["loaded_new"] is False
+
+
+@pytest.mark.unit
+def test_a_request_for_a_model_whose_weights_are_missing_leaves_the_resident_model(resident_runtimes):
+    from abstractmusic.errors import ModelWeightsMissingError
+
+    made, _ = resident_runtimes
+    cap, _ = _capability(config={"music_model_id": PACKAGE_8BIT, "music_memory_mode": "resident"})
+    cap.t2m("a folk song", planning=False, duration_s=4)
+    with pytest.raises(ModelWeightsMissingError):
+        cap.t2m("a folk song", planning=False, duration_s=4, model=PACKAGE_4BIT)
+    assert made[0].unloads == 0 and [r["model"] for r in cap.list_loaded_models()] == [PACKAGE_8BIT]
+
+    refused = cap.load_resident_model({"task": "t2m", "model": PACKAGE_4BIT})
+    assert (refused["state"], refused["error"]["code"]) == ("failed", "weights_missing")
+    assert made[0].unloads == 0 and [r["model"] for r in cap.list_loaded_models()] == [PACKAGE_8BIT]
+
+    cap.t2m("a folk song", planning=False, duration_s=4)  # still the same resident runtime
+    assert len(made) == 1 and made[0].unloads == 0 and len(made[0].calls) == 2
+
+
+@pytest.mark.unit
+def test_a_switch_releases_the_previous_model_only_when_the_new_one_starts_loading(resident_runtimes):
+    made, present = resident_runtimes
+    present.add(PACKAGE_4BIT)
+    cap, _ = _capability(config={"music_model_id": PACKAGE_8BIT, "music_memory_mode": "resident"})
+    cap.t2m("a folk song", planning=False, duration_s=4)
+    cap.t2m("a folk song", planning=False, duration_s=4, model=PACKAGE_4BIT)
+    assert _ResidentRuntime.events == [
+        ("built", PACKAGE_8BIT), ("generate", PACKAGE_8BIT),
+        ("built", PACKAGE_4BIT), ("unload", PACKAGE_8BIT), ("generate", PACKAGE_4BIT),
+    ]
+    assert [r["model"] for r in cap.list_loaded_models()] == [PACKAGE_4BIT]
+
+
+@pytest.mark.unit
+def test_an_unload_answers_for_the_model_it_releases_when_a_switch_races_it(resident_runtimes):
+    """A switch to the 4-bit lands between the unload's call and its lock: the unload of the
+    8-bit looks only once it holds the lock, finds the 8-bit no longer resident, releases nothing."""
+    made, present = resident_runtimes
+    present.add(PACKAGE_4BIT)
+    cap, _ = _capability(config={"music_model_id": PACKAGE_8BIT, "music_memory_mode": "resident"})
+    cap.t2m("a folk song", planning=False, duration_s=4)
+    lock = cap._model_use_lock
+
+    class Racing:
+        def acquire(self, blocking=True, timeout=-1):
+            cap._model_use_lock = lock
+            cap.t2m("a folk song", planning=False, duration_s=4, model=PACKAGE_4BIT)  # another request, whole
+            return lock.acquire(blocking)
+
+        def release(self):
+            lock.release()
+
+    cap._model_use_lock = Racing()
+    out = cap.unload_resident_model({"model": PACKAGE_8BIT})
+    cap._model_use_lock = lock
+    assert (out["model"], out["state"]) == (PACKAGE_8BIT, "not_loaded")
+    four = next(r for r in made if r.model == PACKAGE_4BIT)
+    assert four.unloads == 0 and [r["model"] for r in cap.list_loaded_models()] == [PACKAGE_4BIT]
+
+
+@pytest.mark.unit
+def test_a_load_answer_says_whether_this_call_loaded_the_weights(resident_runtimes):
+    """`loaded_new` (the name AbstractCore and AbstractVision use): true when this call loaded the
+    weights, false when the model was already resident or nothing was loaded."""
+    made, _ = resident_runtimes
+    cap, _ = _capability(config={"music_model_id": PACKAGE_8BIT, "music_memory_mode": "resident"})
+    first = cap.load_resident_model({"task": "t2m"})
+    assert (first["state"], first["loaded_new"]) == ("resident", True)
+    again = cap.load_resident_model({"task": "t2m", "model": PACKAGE_8BIT})
+    assert (again["state"], again["loaded_new"]) == ("resident", False)
+
+    cap.unload_resident_model({"model": PACKAGE_8BIT})  # the real-weights case: unload, then load
+    reloaded = cap.load_resident_model({"model": PACKAGE_8BIT})
+    assert (reloaded["state"], reloaded["loaded_new"]) == ("resident", True)
+
+    cap.t2m("a folk song", planning=False, duration_s=4)  # resident after a generation too
+    assert cap.load_resident_model({})["loaded_new"] is False
+
+    refused = cap.load_resident_model({"model": PACKAGE_4BIT})  # weights not here
+    assert (refused["state"], refused["loaded_new"]) == ("failed", False)
+
+
+@pytest.mark.unit
+def test_a_named_revision_is_resolved_from_disk_when_cache_only(hermetic_availability, monkeypatch):
+    """Cache only with a revision (a commit or a ref): read from disk, never through the Hub
+    library (whose calls build request headers that can contact huggingface.co)."""
+    import huggingface_hub
+
+    from abstractmusic.runtimes.minimax_music3.weights import resolve_snapshot
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", lambda *a, **k: pytest.fail("Hub library called"))
+    snapshot = _cache_minimax(hermetic_availability)
+    (snapshot.parents[1] / "refs").mkdir()
+    (snapshot.parents[1] / "refs" / "v1").write_text(snapshot.name)
+    assert resolve_snapshot(MODEL_ID, local_files_only=True, revision=snapshot.name) == snapshot
+    assert resolve_snapshot(MODEL_ID, local_files_only=True, revision="v1") == snapshot
+    with pytest.raises(FileNotFoundError, match="not in the cache"):
+        resolve_snapshot(MODEL_ID, local_files_only=True, revision="c" * 40)
+    (snapshot / "vocoder" / "diffusion_pytorch_model.safetensors").rename(snapshot / "vocoder" / "moved")
+    with pytest.raises(FileNotFoundError, match="incomplete"):
+        resolve_snapshot(MODEL_ID, local_files_only=True, revision="v1")

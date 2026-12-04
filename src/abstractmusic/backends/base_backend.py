@@ -54,3 +54,36 @@ class MusicBackend(Protocol):
         return None
 
     def generate_audio(self, request: AudioGenerationRequest) -> GeneratedAsset: ...
+
+
+def run_before_load(holder: object) -> None:
+    """Run (once) the callback a host set on a backend for the moment just before it loads
+    weights (`set_before_load`): the AbstractCore plugin releases the previously resident
+    checkpoint there, so a request refused earlier (its fields, its weights) never costs it."""
+
+    hook = getattr(holder, "_before_load", None)
+    if callable(hook):
+        setattr(holder, "_before_load", None)
+        hook()
+
+
+def module_weights_bytes(*modules: object) -> Optional[int]:
+    """The bytes of the parameters and buffers of torch modules (a pipeline's components, a
+    model), or None when nothing countable is there. Reads tensors' sizes; loads nothing."""
+
+    total, seen = 0, False
+    for module in modules:
+        components = getattr(module, "components", None)
+        parts = list(components.values()) if isinstance(components, dict) else [module]
+        for part in parts:
+            for name in ("parameters", "buffers"):
+                tensors = getattr(part, name, None)
+                if not callable(tensors):
+                    continue
+                try:
+                    for tensor in tensors():
+                        total += int(tensor.numel()) * int(tensor.element_size())
+                        seen = True
+                except Exception:
+                    continue
+    return total if seen else None

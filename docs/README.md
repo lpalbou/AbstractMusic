@@ -4,9 +4,10 @@ AbstractMusic provides model-agnostic remote and local music and audio generatio
 AbstractFramework ecosystem. Every model is described by one typed capability object that decides
 what happens to a request; there is no default engine, and environment variables carry credentials
 only. The base install stays lightweight; extras add local model runtimes for Apple or GPU machines.
-Version 0.2.0 changes calls that used to succeed silently: the
-[changelog](https://github.com/lpalbou/AbstractMusic/blob/main/CHANGELOG.md) lists each one with
-what to pass instead.
+Version 0.3.0 changes what happens through AbstractCore (backends never download; a model is usable
+only when its declared download is complete): the
+[changelog](https://github.com/lpalbou/AbstractMusic/blob/main/CHANGELOG.md) lists each changed call
+with what to do instead.
 
 Core docs:
 

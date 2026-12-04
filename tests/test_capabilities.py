@@ -588,7 +588,7 @@ def test_plugin_records_carry_the_block(monkeypatch, cache_model):
     capability = registry.factories["abstractmusic:acestep"](Owner())
     expected = default_registry().capabilities("ACE-Step/acestep-v15-xl-turbo-diffusers").to_dict()
 
-    (record,) = capability.list_models(task="text_to_music")
+    (record,) = [r for r in capability.list_models(task="text_to_music") if r["metadata"]["usable"]]
     assert record["capabilities"] == expected and record["metadata"]["capabilities"] == expected
     assert record["license"] == "MIT" and record["formats"] == ["wav"]  # today's keys kept
     assert capability.list_provider_models(task="text_to_music")[0]["capabilities"] == expected
@@ -624,7 +624,7 @@ def test_plugin_configured_diffusers_model_carries_the_generic_block(monkeypatch
     plugin.register(registry)
     capability = registry.factories["abstractmusic:diffusers"](Owner())
     generic = default_registry().generic_capabilities("diffusers").to_dict()
-    (record,) = capability.list_models(task="text_to_audio")
+    (record,) = [r for r in capability.list_models(task="text_to_audio") if r["metadata"]["usable"]]
     assert record["capabilities"] == generic and record["metadata"]["capabilities"] == generic
     (provider,) = capability.available_providers(task="text_to_audio")
     assert provider["metadata"]["capabilities"] == {"someone/custom-audio-model": generic}

@@ -4,7 +4,7 @@
 
 This file is an AI-readable companion to the repository docs. It summarizes each indexed document
 in turn, in the order of the index below. The linked docs and package metadata are canonical. It
-describes AbstractMusic 0.2.0.
+describes AbstractMusic 0.3.0.
 
 ## Document Index
 
@@ -20,7 +20,7 @@ describes AbstractMusic 0.2.0.
 - [docs/faq.md](docs/faq.md): common questions and limits.
 - [docs/troubleshooting.md](docs/troubleshooting.md): refusals, errors and fixes.
 - [docs/release.md](docs/release.md): release workflow and publishing setup.
-- [CHANGELOG.md](CHANGELOG.md): release history and the 0.2.0 migration list.
+- [CHANGELOG.md](CHANGELOG.md): release history and the 0.3.0 and 0.2.0 migration lists.
 - [CONTRIBUTING.md](CONTRIBUTING.md): development and contribution rules.
 - [SECURITY.md](SECURITY.md): private vulnerability reporting.
 - [docs/adr/README.md](docs/adr/README.md): architecture decision records index.
@@ -39,7 +39,7 @@ contains contracts, the manager, CLI/plugin wiring, model metadata, and standard
 for ElevenLabs Music (`elevenlabs`, needs `ELEVENLABS_API_KEY`; music only, voice belongs in
 AbstractVoice) and for self-hosted ACE-Step API servers (`acemusic`, needs `--acemusic-base-url`
 and `ACEMUSIC_API_KEY`). It installs no Torch, Diffusers, Transformers or NumPy. The behaviour
-described is that of 0.2.0; if PyPI has an older version, install from the repository
+described is that of 0.3.0; if PyPI has an older version, install from the repository
 (`pip install "abstractmusic @ git+https://github.com/lpalbou/AbstractMusic"`).
 
 How it behaves:
@@ -118,8 +118,12 @@ and a model named alone (the plugin declares at registration which backend runs 
 name that selects nothing is refused, never replaced. Errors that mean "the request must change"
 carry `request_refused = True`. Discovery methods
 (`available_providers`, `provider_details`, `list_models`, `list_provider_models`,
-`list_operations`, `capability_catalog`) report only what can run now, attach each model's
-capability block, and never load a model. A request that names no backend uses a local one (every
+`list_operations`, `capability_catalog`) attach each model's capability block and never load a
+model; `available_providers` reports what can run now, and `list_models` lists every declared model
+with `metadata.usable` and `metadata.cached`. Backends the plugin builds read the Hugging Face cache
+only and never download: missing or incomplete weights raise `ModelWeightsMissingError`
+(`request_refused`, `named_by = "host"`, `named_by_source = "weights"`), and the plugin states each
+local model's download for `abstractcore models download <backend> <model>` (AbstractCore 2.43.0). A request that names no backend uses a local one (every
 local backend ranks above the remote ones), so it never leaves the machine.
 
 Notes and limits: hosted ACE Music is not usable (`api.acemusic.ai` retired the API the `acemusic`
@@ -152,7 +156,7 @@ A "For AI agents" section points to the `abstractmusic` agent skill and how to i
 Index of the docs tree: getting started, capabilities, REPL guide, architecture, API, models, FAQ,
 troubleshooting and release process; the MiniMax-Music3 deep dive; the agent skill; and the
 backlog and ADR engineering docs. It states the three rules of the package and points to the
-changelog for the 0.2.0 migration list.
+changelog for the 0.3.0 and 0.2.0 migration lists.
 
 ---
 
@@ -302,7 +306,9 @@ Boundaries: provider-specific logic stays in backends; text planning is a separa
 imports AbstractCore or an LLM runtime; configuration comes from flags, arguments and host config
 keys, and the environment carries credentials only; discovery reads packaged metadata, never
 imports `torch`, `transformers` or `diffusers`, checks the Hugging Face cache for local weights
-(every MiniMax-Music3 component folder, so an incomplete download is not runnable) and probes
+(everything a model's declared download states: MiniMax-Music3's component folders, the files or
+whole Diffusers pipeline of the others, and the repositories they require, so an incomplete
+download is not runnable) and probes
 remote endpoints in parallel under 5 s, counting only a success answer as available. Heavy imports
 are lazy; extras keep the base install light.
 
@@ -352,11 +358,25 @@ is refused. Results record `settings_sources` and `ignored_environment`; without
 `t2m` returns `GeneratedAudioBytes`. `music.generate(prompt, task=..., model=..., seconds=...)`:
 `text_to_audio` is a sound effect (prompt as written, 5 s without a length); `seconds` equals
 `duration_s`. Discovery (`available_providers`, `provider_details`, `list_models`,
-`list_provider_models`, `list_operations`, `capability_catalog`) never loads weights; statuses:
+`list_provider_models`, `list_operations`, `capability_catalog`) never loads weights (`list_models`
+lists every declared model with `metadata.usable` / `metadata.cached`); statuses:
 `available`, `unauthorized` (401/403), `retired` (410), `unavailable` (404, 429, other errors),
 `unreachable`, `not-configured`, `not-installed`, `no-local-weights`, `no-loadable-weights`,
-`incompatible-model`. Residency: `load_resident_model`, `list_loaded_models`,
-`list_resident_models`, `unload_resident_model`.
+`incompatible-model`. Residency: `load_resident_model` (a named `model` is the one loaded),
+`list_loaded_models`, `list_resident_models`, `unload_resident_model`; a load that loads nothing
+answers `state: "failed"` with the error's refusal fields (`not_resident` in `staged` memory mode);
+a load answer's `loaded_new` is true only when that call loaded the weights.
+Residency is per capability instance (local records: `scope: null`). The list is what the backend
+holds now, asked of it (`loaded_state()`): a model a generation left
+resident is listed (`source: "generation"`), with `size_bytes` (weights held) and the runtime's
+memory fields; nothing after an unload or in `staged` mode. A request naming another model releases
+the resident one only when the new one starts loading weights (`set_before_load`), so a refused
+request (missing weights, a refused field) leaves it loaded; a refusal only the loaded model can
+decide (Diffusers or ACE-Step pipeline arguments or sample rate, Stable Audio Open's sample rate, prompt
+length or window, a MiniMax-Music3 runtime refusal)
+still costs it. An unload answers for the model it released (`not_loaded` if the named one is no
+longer resident). Missing weights:
+`ModelWeightsMissingError`.
 
 `abstractmusic.audio_analysis`: `evaluate_music_quality_gates(candidate, reference)` (validity,
 noise texture, collapse; no tempo or lyric check), `is_probably_noise_texture(...)`,
@@ -422,7 +442,10 @@ Install `abstractmusic[minimax-music3-mlx]` (Apple silicon; `mlx>=0.24.2`) or
 `abstractmusic[minimax-music3]` (PyTorch; `torch>=2.3`, `numpy>=1.26`). Weights: only the component
 folders (12.6 GB for the default 8-bit package on Apple silicon, 28.6 GB for the published
 weights), downloaded only with `--download` (REPL `/download on`, Python
-`local_files_only=False`); the plugin never downloads.
+`local_files_only=False`); the plugin never downloads, and with weights absent no local backend
+calls the Hub library (weights are verified on disk first). Present weights loaded through
+Diffusers, Transformers or `hf_hub_download` may let the Hub library contact huggingface.co for its
+own metadata unless `HF_HUB_OFFLINE=1`.
 
 Writing requests: the description (`prompt`) is the only style input. The model's own caption
 format is structured (`Global Metadata`, `Vocal Details`, `Arrangement`, each followed by
@@ -604,7 +627,15 @@ environment) and GitHub Pages (`github-pages` environment).
 
 ## CHANGELOG.md
 
-User-visible changes only. 0.2.0: no silent fallback (a named backend, model, runtime, device or
+User-visible changes only. 0.3.0: through AbstractCore, a backend the plugin builds never downloads
+(missing or incomplete weights raise `ModelWeightsMissingError`); a model is usable only when
+everything its declared download states is on the machine; the plugin states each local model's
+download in its model declaration; `list_models` lists every declared model with `usable` and
+`cached`; a residency load loads the model it names; the loaded list is what the backend holds
+(a model a generation left resident included), and a refused switch leaves the resident model
+loaded. Its "Migrating from 0.2.2" subsection lists
+each changed call. 0.2.2 declared which backend runs which model and added `request_refused`.
+0.2.0: no silent fallback (a named backend, model, runtime, device or
 dtype is used or the call fails; no default engine); no configuration from environment variables
 (credentials only; retired variables are ignored with a note); one capability record per model,
 checked before generation by the CLI, `MusicManager` and the AbstractCore plugin, and queried with

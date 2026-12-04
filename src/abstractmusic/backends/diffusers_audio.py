@@ -17,6 +17,8 @@ from dataclasses import dataclass, replace
 from typing import Any, Dict, Optional, Tuple
 
 from ..errors import CapabilityNotSupportedError, OptionalDependencyMissingError, UnknownModelError
+from ._weights import weights_missing_error
+from .base_backend import module_weights_bytes, run_before_load
 from ..huggingface import require_hf_repo_id
 from .base_backend import generic_block as _generic_block
 from . import _request_checks as _checks
@@ -221,6 +223,10 @@ class DiffusersAudioBackendConfig:
     # On Apple Silicon MPS some vocoder convs raise "Output channels > 65536 not supported at
     # the MPS device." True allows ONE CPU float32 retry then, only with device='auto' (off by default).
     auto_retry_cpu_on_mps_error: bool = False
+    # True: read the Hugging Face cache only and raise ModelWeightsMissingError when the checkpoint
+    # is not there (the AbstractCore plugin always sets it: a request may name any checkpoint, and
+    # naming one must never fetch it); False: Diffusers fetches missing files (the CLI).
+    local_files_only: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "model_id", require_hf_repo_id(self.model_id, field_name="model_id"))
@@ -246,6 +252,17 @@ class DiffusersAudioBackend:
     def preload(self) -> None:
         """Best-effort: load the Diffusers pipeline into memory."""
         self._load_pipe()
+
+    def set_before_load(self, callback: Any) -> None:
+        """Called once just before this backend starts loading weights (see `run_before_load`)."""
+        self._before_load = callback
+
+    def loaded_state(self) -> Optional[Dict[str, Any]]:
+        """The checkpoint this backend holds in memory now (None: nothing loaded)."""
+        if self._pipe is None:
+            return None
+        return {"model": str(self._config.model_id), "device": str(self._pipe_device) if self._pipe_device else None,
+                "size_bytes": module_weights_bytes(self._pipe)}
 
     def unload(self) -> None:
         """Best-effort: release the Diffusers pipeline and free allocator caches."""
@@ -292,6 +309,15 @@ class DiffusersAudioBackend:
             return self._pipe
 
         _reject_known_incompatible_model(str(self._config.model_id))
+        model_id = str(self._config.model_id)
+        if self._config.local_files_only:
+            from ..availability import is_model_cached, whole_repository_complete
+
+            # Cache only: the weights are verified complete (model_index.json and every component
+            # folder it names) before Diffusers or the Hub library is called; the loader is never the
+            # missing-weights detector (it would ask the Hub library, which may contact huggingface.co).
+            if not is_model_cached(model_id, snapshot_check=whole_repository_complete):
+                raise weights_missing_error("diffusers", "Diffusers", model_id)
         torch = _lazy_import_torch()
         diffusers, DiffusionPipeline = _lazy_import_diffusers()
 
@@ -307,8 +333,15 @@ class DiffusersAudioBackend:
         else:
             pipe_cls = DiffusionPipeline
 
-        # Load pipeline (model weights are cached by HF).
-        pipe = pipe_cls.from_pretrained(str(self._config.model_id), torch_dtype=dtype)  # type: ignore[attr-defined]
+        if self._config.local_files_only:
+            run_before_load(self)  # its weights are here: release a previously resident checkpoint now
+            try:
+                pipe = pipe_cls.from_pretrained(model_id, torch_dtype=dtype, local_files_only=True)  # type: ignore[attr-defined]
+            except FileNotFoundError as e:  # a file the pipeline needs is not in the cache
+                raise weights_missing_error("diffusers", "Diffusers", model_id, cause=e) from e
+        else:
+            run_before_load(self)
+            pipe = pipe_cls.from_pretrained(model_id, torch_dtype=dtype)  # type: ignore[attr-defined]
 
         # Move to device when supported.
         to_fn = getattr(pipe, "to", None)

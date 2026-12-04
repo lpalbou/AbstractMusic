@@ -370,6 +370,61 @@ def test_the_plugin_declares_which_backend_runs_which_model(monkeypatch):
     plugin.register(_Registry())  # an AbstractCore without declare_models: registration is unchanged
 
 
+@pytest.mark.unit
+def test_the_plugin_states_what_an_explicit_download_of_each_local_model_fetches(monkeypatch):
+    """One declaration per backend (`declare_models` with a mapping): each model, and for a local
+    backend what an explicit download of it fetches: the published MiniMax-Music3 weights only in
+    the component folders its runtimes read, a pre-quantized package or an ACE-Step checkpoint
+    whole, Stable Audio the files its loaders read, Stable Audio Open with the separate t5-base
+    text encoder it requires. AbstractCore 2.42.0 reads the mapping as its model ids."""
+
+    import socket
+
+    from abstractmusic.backends import stable_audio, stable_audio_3
+    from abstractmusic.integrations import abstractcore_plugin as plugin
+    from abstractmusic.runtimes.minimax_music3.contract import SNAPSHOT_ALLOW_PATTERNS
+
+    monkeypatch.setattr(socket, "create_connection", lambda *a, **k: (_ for _ in ()).throw(AssertionError("no network")))
+
+    class MappingRegistry(_Registry):
+        def __init__(self):
+            super().__init__()
+            self.declared = {}
+
+        def declare_models(self, capability, backend_id, models, *, remote=None):
+            assert capability == "music" and backend_id in self.factories
+            self.declared[backend_id] = dict(models)
+
+    registry = MappingRegistry()
+    plugin.register(registry)
+    downloads = {
+        bid: {m: entry["download"] for m, entry in models.items() if entry is not None}
+        for bid, models in registry.declared.items()
+    }
+    assert {b for b, d in downloads.items() if d} == {
+        "abstractmusic:minimax-music3", "abstractmusic:acestep", "abstractmusic:stable-audio-3", "abstractmusic:stable-audio"
+    }
+    assert registry.declared["abstractmusic:elevenlabs-music"] == {"elevenlabs/music_v1": None}  # remote: no download
+    minimax = downloads["abstractmusic:minimax-music3"]
+    assert minimax["MiniMaxAI/MiniMax-Music3"] == {"allow_patterns": list(SNAPSHOT_ALLOW_PATTERNS), "size_bytes": 28_600_000_000}
+    for package, size in (("AbstractFramework/minimax-music3-8bit", 12_600_000_000), ("AbstractFramework/minimax-music3-4bit", 9_600_000_000)):
+        assert minimax[package] == {"allow_patterns": None, "size_bytes": size}  # the repository is the model id
+    assert all(d["allow_patterns"] is None for d in downloads["abstractmusic:acestep"].values())
+    assert all(d["allow_patterns"] == list(stable_audio_3.DOWNLOAD_ALLOW_PATTERNS) for d in downloads["abstractmusic:stable-audio-3"].values())
+    sao = downloads["abstractmusic:stable-audio"]["stabilityai/stable-audio-open-small"]
+    assert sao["allow_patterns"] == list(stable_audio.DOWNLOAD_ALLOW_PATTERNS)
+    assert sao["requires"] == [
+        {"repo_id": "t5-base", "allow_patterns": ["config.json", "model.safetensors", "spiece.model", "tokenizer.json"], "size_bytes": 893_828_607}
+    ]
+    plugin.register(_DeclaringOnly())  # AbstractCore 2.42.0 (ids only): registration is unchanged
+
+
+class _DeclaringOnly(_Registry):
+    def declare_models(self, capability, backend_id, models, *, remote=None):
+        assert all(isinstance(m, str) for m in models)  # iterating the mapping gives the model ids
+        return None
+
+
 # --------------------------------------------------------------- a request's model is its own
 
 
@@ -458,9 +513,11 @@ def test_a_second_request_cannot_replace_the_checkpoint_of_a_running_one(monkeyp
     first.join(timeout=5)
     second.join(timeout=5)
     assert errors == []
-    mine = [event for event in events if event[1] in {first_model, second_model}]
-    assert mine == [("start", first_model), ("end", first_model), ("unload", first_model),
-                    ("start", second_model), ("end", second_model)]  # fmt: skip
+    runs = [event for event in events if event[0] != "unload"]
+    assert runs == [("start", first_model), ("end", first_model), ("start", second_model), ("end", second_model)]
+    # The previous checkpoint is released when the next one starts loading weights; this recorder
+    # replaces generate_audio and loads nothing, so it is released when the second request ends.
+    assert events.index(("unload", first_model)) > events.index(("end", first_model))
 
 
 @pytest.mark.unit
@@ -514,3 +571,23 @@ def test_a_remote_capability_serves_concurrent_requests(monkeypatch):
     assert both_inside.wait(timeout=5), "the second request waited for the first"
     for thread in threads:
         thread.join(timeout=5)
+
+
+@pytest.mark.unit
+def test_a_model_the_request_names_is_reported_as_named_by_the_request(monkeypatch):
+    """Also when it is the model the backend would have chosen by default."""
+
+    from abstractmusic.backends.minimax_music3 import MiniMaxMusic3Backend
+
+    def generate_audio(self, request):
+        cfg = self._config
+        return GeneratedAsset(data=_wav(), mime_type="audio/wav", metadata={"model_id": cfg.model_id, "model_id_source": cfg.model_id_source})
+
+    monkeypatch.setattr(MiniMaxMusic3Backend, "generate_audio", generate_audio)
+    cap = _capability("abstractmusic:minimax-music3")
+    own = cap._get_backend().get_capabilities().model_id
+    default = cap.t2m("a song", planning=False)
+    assert default.metadata["model_id"] == own and default.metadata["model_id_source"].startswith("default")
+    named = cap.t2m("a song", planning=False, model=own)
+    assert named.metadata["model_id"] == own and named.metadata["model_id_source"] == "request"
+    assert cap.t2m("a song", planning=False).metadata["model_id_source"].startswith("default")

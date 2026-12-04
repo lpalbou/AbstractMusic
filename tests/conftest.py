@@ -82,6 +82,16 @@ def cache_model(hermetic_availability):
 
 
 @pytest.fixture
+def cache_pipeline(hermetic_availability):
+    """Lay out a complete Diffusers pipeline snapshot (placeholder files) in the hermetic cache:
+    what a real run has on disk for a test that stubs the pipeline class itself."""
+
+    from _hf_layout import cache_whole_pipeline
+
+    return lambda repo_id: cache_whole_pipeline(repo_id, cache_root=hermetic_availability)
+
+
+@pytest.fixture
 def real_minimax_default():
     """Ask for it to test MiniMax-Music3's default-model rule itself (see the fixture below)."""
 

@@ -236,6 +236,14 @@ python -c "from abstractmusic.availability import hf_cache_root, is_model_cached
 
 If the machine is offline, populate the cache first and pass `--no-download`.
 
+Through AbstractCore (which loads from the cache only), a checkpoint that is not cached raises
+`ModelWeightsMissingError` naming its size and the explicit ways to download it, including
+`abstractcore models download acestep <model>`; a host answers it as a refused request and does not
+retry it. The same holds for every local backend through AbstractCore: Stable Audio 3, Stable Audio
+Open (which also needs its `t5-base` text encoder in the cache) and Diffusers checkpoints are never
+fetched at a generation; download them explicitly (`abstractcore models download <backend> <model>`,
+or the CLI).
+
 ## Output sounds like wind or noise instead of music
 
 The guided ACE-Step XL checkpoints (`acestep-v15-xl-sft-diffusers`,
@@ -315,7 +323,11 @@ python -c "from abstractmusic.availability import hf_cache_root; print(hf_cache_
 
 Through AbstractCore, `provider_details(...)` reports `no-local-weights` for `minimax-music3` with
 "incomplete download (missing: ...)" in the reason until every component folder is present. The
-plugin never downloads; fetch the weights once with the CLI.
+plugin never downloads by itself; fetch the weights once with the CLI, or, with AbstractCore 2.43.0
+or later, with `abstractcore models download minimax-music3 <model>` (a
+`--dry-run` shows the files and the size first). A generation without the weights raises
+`ModelWeightsMissingError`, which a host answers as a refused request (HTTP 409 on AbstractCore's
+server) instead of retrying it.
 
 ### "needs a model runtime" or "Optional dependency missing: mlx / torch"
 

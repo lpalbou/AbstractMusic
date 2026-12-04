@@ -312,7 +312,8 @@ class T5Conditioner(Conditioner):
             t5_model_name: str = "t5-base",
             max_length: str = 128,
             enable_grad: bool = False,
-            project_out: bool = False
+            project_out: bool = False,
+            local_files_only: bool = False,
     ):
         assert t5_model_name in self.T5_MODELS, f"Unknown T5 model name: {t5_model_name}"
         super().__init__(self.T5_MODEL_DIMS[t5_model_name], output_dim, project_out=project_out)
@@ -330,8 +331,9 @@ class T5Conditioner(Conditioner):
             try:
                 # self.tokenizer = T5Tokenizer.from_pretrained(t5_model_name, model_max_length = max_length)
                 # model = T5EncoderModel.from_pretrained(t5_model_name, max_length=max_length).train(enable_grad).requires_grad_(enable_grad)
-                self.tokenizer = AutoTokenizer.from_pretrained(t5_model_name)
-                model = T5EncoderModel.from_pretrained(t5_model_name).train(enable_grad).requires_grad_(enable_grad).to(torch.float16)
+                # AbstractMusic change: `local_files_only` reads the Hugging Face cache only.
+                self.tokenizer = AutoTokenizer.from_pretrained(t5_model_name, local_files_only=local_files_only)
+                model = T5EncoderModel.from_pretrained(t5_model_name, local_files_only=local_files_only).train(enable_grad).requires_grad_(enable_grad).to(torch.float16)
             finally:
                 logging.disable(previous_level)
             
@@ -449,7 +451,8 @@ class TokenizerLUTConditioner(Conditioner):
             max_length: int = 1024,
             use_abs_pos_emb = False,
             project_out: bool = False,
-            special_tokens: tp.List[str] = []
+            special_tokens: tp.List[str] = [],
+            local_files_only: bool = False,
     ):
         super().__init__(output_dim, output_dim, project_out=project_out)
         
@@ -461,7 +464,8 @@ class TokenizerLUTConditioner(Conditioner):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             try:
-                self.tokenizer = AutoTokenizer.from_pretrained(tokenizer_name)
+                # AbstractMusic change: `local_files_only` reads the Hugging Face cache only.
+                self.tokenizer = AutoTokenizer.from_pretrained(tokenizer_name, local_files_only=local_files_only)
             finally:
                 logging.disable(previous_level)
 

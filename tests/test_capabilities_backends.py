@@ -127,6 +127,9 @@ def _acestep(monkeypatch, model_id):
 
     monkeypatch.setattr(acestep, "_lazy_import_torch", lambda: fake_torch)
     monkeypatch.setattr(acestep, "_lazy_import_acestep_pipeline", lambda: _Pipe)
+    from _hf_layout import cache_whole_pipeline
+
+    cache_whole_pipeline(model_id)  # its weights are here, as in a real run: the stub loads
     return AceStepBackend(config=AceStepBackendConfig(model_id=model_id, device="cpu"))
 
 

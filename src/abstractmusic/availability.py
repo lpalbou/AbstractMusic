@@ -168,6 +168,92 @@ def _snapshot_has_weights(snapshot_dir: Path) -> bool:
     return found_weights
 
 
+def snapshot_matches_patterns(snapshot_dir: Path, patterns: Iterable[str]) -> bool:
+    """True when every pattern of a declared download is present in the snapshot: a literal
+    name as a whole file (dangling links do not count), a glob (`folder/*`) by at least one
+    whole file, and every shard an index file there references. The patterns are the ones the
+    download fetches (one list for both)."""
+
+    import fnmatch
+
+    files = []
+    for entry in _walk_snapshot(snapshot_dir):
+        try:
+            if not entry.is_file():
+                continue
+        except OSError:
+            continue
+        if entry.name.endswith(".index.json") and not _shards_are_complete(entry):
+            return False
+        files.append(Path(entry.path).relative_to(snapshot_dir).as_posix())
+    for pattern in patterns:
+        matched = [name for name in files if fnmatch.fnmatchcase(name, pattern)]
+        if not matched:
+            return False
+        if any(ch in pattern for ch in "*?["):
+            # A folder a glob states is met only when it holds what its loader needs: a model
+            # folder (one with a `config.json`) needs its weights too, not its config alone.
+            folders: Dict[str, List[str]] = {}
+            for name in matched:
+                folder, _, base = name.rpartition("/")
+                folders.setdefault(folder, []).append(base)
+            for names in folders.values():
+                if "config.json" in names and not any(os.path.splitext(n)[1].lower() in _WEIGHT_SUFFIXES for n in names):
+                    return False
+    return True
+
+
+# Pipeline components that hold no weights (their configuration is the whole component).
+_WEIGHTLESS_COMPONENT_SUFFIXES = ("Tokenizer", "TokenizerFast", "Scheduler", "FeatureExtractor", "Processor", "ImageProcessor")
+
+
+def diffusers_pipeline_complete(snapshot_dir: Path) -> bool:
+    """True when a Diffusers pipeline snapshot is whole: `model_index.json`, and for every
+    component it names a folder whose shards are all here and, for a model component, a
+    weights file (a tokenizer, scheduler or processor needs only its files)."""
+
+    try:
+        index = json.loads((snapshot_dir / "model_index.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(index, dict):
+        return False
+    components = [name for name, spec in index.items() if not name.startswith("_") and isinstance(spec, list) and len(spec) == 2 and spec[1]]
+    if not components:
+        return False  # an index that names no component is not a pipeline that can load
+    for name, spec in index.items():
+        if name.startswith("_") or not (isinstance(spec, list) and len(spec) == 2 and spec[1]):
+            continue
+        folder = snapshot_dir / name
+        files = [e for e in _walk_snapshot(folder) if e.is_file()] if folder.is_dir() else []
+        if not files:
+            return False
+        if any(e.name.endswith(".index.json") and not _shards_are_complete(e) for e in files):
+            return False
+        weightless = str(spec[1]).endswith(_WEIGHTLESS_COMPONENT_SUFFIXES)
+        if not weightless and not any(os.path.splitext(e.name)[1].lower() in _WEIGHT_SUFFIXES for e in files):
+            return False
+    return True
+
+
+def whole_repository_complete(snapshot_dir: Path) -> bool:
+    """A model fetched as its whole repository is complete when, being a Diffusers pipeline
+    (`model_index.json`), every component is (`diffusers_pipeline_complete`); otherwise when it
+    holds a complete set of weights."""
+
+    if (snapshot_dir / "model_index.json").exists():
+        return diffusers_pipeline_complete(snapshot_dir)
+    return _snapshot_has_weights(snapshot_dir)
+
+
+def repo_snapshot_passes(repo_id: str, check: "SnapshotCheck", *, cache_root: Optional[Path] = None) -> bool:
+    """True when a snapshot of `repo_id` (an `org/repo` id or a bare legacy id such as
+    `t5-base`) in the cache passes `check`."""
+
+    root = cache_root if cache_root is not None else hf_cache_root()
+    return any(_snapshot_passes(check, snapshot) for snapshot in _snapshots_to_check(root / _repo_dir_name(repo_id)))
+
+
 def _snapshots_to_check(repo_dir: Path) -> List[Path]:
     """Return the snapshots that decide presence, preferring the checked-out ref.
 

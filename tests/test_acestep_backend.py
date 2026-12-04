@@ -7,8 +7,10 @@ from abstractmusic.types import AudioGenerationRequest
 
 
 @pytest.mark.unit
-def test_acestep_maps_unified_request(monkeypatch):
+def test_acestep_maps_unified_request(monkeypatch, cache_pipeline):
     from abstractmusic.backends.acestep import AceStepBackend, AceStepBackendConfig
+
+    cache_pipeline("ACE-Step/acestep-v15-xl-turbo-diffusers")  # its weights are here: the stub loads
 
     calls = {}
 
@@ -230,7 +232,8 @@ def test_generic_diffusers_backend_also_rejects_native_layout_checkpoints():
 
 
 @pytest.mark.unit
-def test_acestep_explicit_dtype_is_not_retried_in_another_dtype(monkeypatch):
+def test_acestep_explicit_dtype_is_not_retried_in_another_dtype(monkeypatch, cache_pipeline):
+    cache_pipeline("ACE-Step/acestep-v15-xl-turbo-diffusers")  # its weights are here: the stub loads
     # Inverted (2026-12-02, no silent fallback): an explicit float16 on MPS that yields non-finite
     # audio is an error; it is no longer retried in bfloat16.
     from abstractmusic.backends._request_checks import DeviceRunError
@@ -310,3 +313,42 @@ def test_acestep_explicit_dtype_is_not_retried_in_another_dtype(monkeypatch):
 
     assert isinstance(info.value.__cause__, ValueError) and "non-finite" in str(info.value.__cause__)
     assert loads == [("ACE-Step/acestep-v15-xl-turbo-diffusers", "fp16", True)]  # no second dtype
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("cached", [False, True])
+def test_acestep_weights_not_on_this_machine_refuse_the_request(monkeypatch, cache_model, cached):
+    """A checkpoint that is not in the Hugging Face cache, with downloads off (the default), is a
+    deterministic refusal a host must not retry (`ModelWeightsMissingError`, `request_refused`,
+    `named_by = "host"`), naming the explicit ways to download it; with the weights cached, the
+    load's own error is unchanged."""
+    from abstractmusic.backends.acestep import AceStepBackend, AceStepBackendConfig
+    from abstractmusic.errors import ModelWeightsMissingError
+
+    model = "ACE-Step/acestep-v15-xl-turbo-diffusers"
+    if cached:
+        cache_model(model)
+
+    class _MissingPipe:
+        @classmethod
+        def from_pretrained(cls, model_id, torch_dtype=None, local_files_only=False):
+            raise OSError(f"Cannot find the requested files in the local cache for {model_id}")
+
+    fake_torch = types.SimpleNamespace(
+        bfloat16="bf16", float16="fp16", float32="fp32",
+        cuda=types.SimpleNamespace(is_available=lambda: False),
+        backends=types.SimpleNamespace(mps=types.SimpleNamespace(is_available=lambda: False)),
+    )
+    monkeypatch.setattr("abstractmusic.backends.acestep._lazy_import_torch", lambda: fake_torch)
+    monkeypatch.setattr("abstractmusic.backends.acestep._lazy_import_acestep_pipeline", lambda: _MissingPipe)
+    backend = AceStepBackend(config=AceStepBackendConfig(model_id=model, device="cpu"))
+    if cached:
+        with pytest.raises(OSError, match="Cannot find the requested files"):
+            backend._load_pipe()
+        return
+    with pytest.raises(ModelWeightsMissingError) as info:
+        backend._load_pipe()
+    message = str(info.value)
+    assert "not in the Hugging Face cache" in message and "about 11.09 GB" in message
+    assert "--download" in message and f"abstractcore models download acestep {model}" in message
+    assert info.value.request_refused is True and info.value.named_by == "host"

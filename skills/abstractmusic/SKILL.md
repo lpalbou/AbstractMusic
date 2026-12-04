@@ -4,7 +4,7 @@ description: Generate music, songs with sung vocals, instrumentals and sound eff
 license: MIT
 compatibility: Python 3.10+. Remote backends need an API key and network access. Local backends need their extra and Hugging Face weights; MiniMax-Music3 needs 12.6 GB of disk and 10 to 21 GB of memory with its default 8-bit package on Apple silicon, or 28.6 GB of disk and 17 to 34 GB of memory with the published weights (PyTorch, or `--model-id MiniMaxAI/MiniMax-Music3`).
 metadata:
-  package-version: "0.2.2"
+  package-version: "0.3.0"
 ---
 
 # Use AbstractMusic
@@ -45,7 +45,7 @@ pip install "abstractmusic[minimax-music3-mlx]"        # songs with vocals, Appl
 pip install "abstractmusic[minimax-music3]"            # songs with vocals, CUDA / MPS / CPU (torch)
 ```
 
-This skill describes 0.2.2. When PyPI has an older version, install from the repository:
+This skill describes 0.3.0. When PyPI has an older version, install from the repository:
 `pip install "abstractmusic[minimax-music3-mlx] @ git+https://github.com/lpalbou/AbstractMusic"`.
 
 Verify (no model loads):
@@ -91,8 +91,10 @@ failure.
   (`--allow-early-end` / `allow_early_end=True` lets the model stop sooner).
 - **Result**: `GeneratedAsset` (`data` bytes, `mime_type`, `metadata` with backend, model, device,
   dtype, seed and more). `MusicManager.t2m()` returns bytes only.
-- **Downloads** (silent cost): local backends download missing weights by default (`acestep` not
-  with `--no-download`). MiniMax-Music3 downloads only with an explicit
+- **Downloads** (silent cost): in the CLI, local backends download missing weights by default (not
+  with `--no-download`). Through AbstractCore (the plugin) no backend ever downloads: missing weights
+  raise `ModelWeightsMissingError` (a refusal; fetch them with `abstractcore models download
+  <backend> <model>` or the CLI's `--download`). MiniMax-Music3 downloads only with an explicit
   `--download` (Python: `local_files_only=False`). Its default model is the 8-bit package
   `AbstractFramework/minimax-music3-8bit` on the MLX runtime (Apple silicon; 12.6 GB, about 21 GB
   resident or 10 GB staged, needs none of the published weights) and the published weights
@@ -125,9 +127,11 @@ failure.
   also a `ValueError`; MiniMax's `MiniMaxMusic3RequestError` derives from it), `DeviceRunError` (a
   run failed on the selected device; nothing was retried), `AceMusicEndpointRetiredError`,
   `MusicConfigError` (an AbstractCore config value that cannot be used), and for MiniMax
-  `MiniMaxMusic3RuntimeError` (non-finite values, out of memory, runtime cannot start, unreadable
-  weights). `error.request_refused` is `True` when the request or the settings must change (do
-  not retry it) and `False` when a run failed. CLI exit statuses: 2 for a refused value (no engine named, an option the engine
+  `MiniMaxMusic3RuntimeError` (non-finite values, out of memory, runtime cannot start), and
+  `ModelWeightsMissingError` (the model's weights are not complete on this machine: `named_by =
+  "host"`, `named_by_source = "weights"`; download them, then retry). `error.request_refused` is
+  `True` when the request or the settings must change (do not retry it) and `False` when a run
+  failed. CLI exit statuses: 2 for a refused value (no engine named, an option the engine
   does not read, a field the model cannot honour, `--bpm` not a whole number from 20 to 300, bad
   `--keyscale`, `--timesignature` or `--vocal-language`, `--duration 0`, an unreadable or empty
   `--lyrics-file`); 1 for other package errors, and for unexpected failures printed as
@@ -286,7 +290,9 @@ a remote key whose endpoint answers with a success status within 5 s). Statuses:
 (install the extra), `no-local-weights` (download; for MiniMax an incomplete download is reported
 here with the missing components), `not-configured` (set the key), `unauthorized`, `retired` (the
 hosted ACE Music API: configure `music_acemusic_base_url`), `unreachable`, `unavailable`.
-Discovery never loads weights and never downloads. Select a backend by its full id
+Discovery never loads weights and never downloads; neither does a generation through the plugin
+(missing or incomplete weights raise `ModelWeightsMissingError`). `list_models(...)` lists every
+declared model with `metadata.usable` and `metadata.cached`. Select a backend by its full id
 (`music_backend="abstractmusic:minimax-music3"`); with no preference a local backend is used
 (every local backend ranks above the remote ones). Settings are `music_*` host config keys
 (`music_<backend>_<name>` wins over `music_<name>`); a model id the selected capability does not
@@ -358,8 +364,8 @@ them to the user; never summarize MiniMax-Music3 as "non-commercial" or "free fo
   platform profiles require them).
 - A 360 s song took about 29 minutes with MLX on an Apple M5 Max (flat memory, 34 GB peak).
 - MiniMax-Music3 has been run on Apple silicon only (MLX up to 360 s; torch/MPS at 20 and 30 s;
-  torch/CPU in one 8 s run). NVIDIA CUDA, Linux and Windows have not been run in 0.2.0: say so if
-  the user runs there. No real call was made to ElevenLabs or to an ACE-Step API server with 0.2.0.
+  torch/CPU in one 8 s run). NVIDIA CUDA, Linux and Windows have not been run as of 0.3.0: say so if
+  the user runs there. No real call was made to ElevenLabs or to an ACE-Step API server as of 0.3.0.
 - `--model-id` takes a Hugging Face repo id only; local checkpoint paths are refused on the CLI.
 
 ## When things fail
@@ -388,7 +394,7 @@ More: the troubleshooting page below.
 
 - Getting started: https://raw.githubusercontent.com/lpalbou/AbstractMusic/main/docs/getting-started.md (install profiles, first runs)
 - Capabilities: https://raw.githubusercontent.com/lpalbou/AbstractMusic/main/docs/capabilities.md (the capability record, `abstractmusic models`, `find_models`, the capability matrix)
-- Changelog: https://raw.githubusercontent.com/lpalbou/AbstractMusic/main/CHANGELOG.md (0.2.0: every call that now raises or differs, with what to pass instead)
+- Changelog: https://raw.githubusercontent.com/lpalbou/AbstractMusic/main/CHANGELOG.md (0.3.0 and 0.2.0: every call that now raises or differs, with what to do instead)
 - MiniMax-Music3 guide: https://raw.githubusercontent.com/lpalbou/AbstractMusic/main/docs/minimax-music3.md (lyrics, instrumentals, settings, measured performance, licence)
 - API: https://raw.githubusercontent.com/lpalbou/AbstractMusic/main/docs/api.md (request fields, backend config tables, discovery, errors)
 - Troubleshooting: https://raw.githubusercontent.com/lpalbou/AbstractMusic/main/docs/troubleshooting.md (symptoms and fixes per backend)

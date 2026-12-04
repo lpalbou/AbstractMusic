@@ -11,7 +11,7 @@ pip install abstractmusic
 ```
 
 The base package has no local ML runtime. It includes standard-library clients for ElevenLabs
-Music and for self-hosted ACE-Step API servers. This page describes AbstractMusic 0.2.0; if PyPI has
+Music and for self-hosted ACE-Step API servers. This page describes AbstractMusic 0.3.0; if PyPI has
 an older version, install from the repository:
 
 ```bash

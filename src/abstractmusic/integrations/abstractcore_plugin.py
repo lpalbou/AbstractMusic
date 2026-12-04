@@ -29,11 +29,12 @@ import threading
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Dict, FrozenSet, List, Optional, Tuple
+from collections.abc import Mapping
+from typing import Any, Callable, Dict, FrozenSet, List, Optional, Tuple
 
 from ..artifacts import RuntimeArtifactStoreAdapter
-from ..availability import RemoteEndpoint, cached_model_ids, is_model_cached, probe_endpoints, snapshot_dirs
-from ..errors import AbstractMusicError, CapabilityNotSupportedError, MusicConfigError
+from ..availability import RemoteEndpoint, SnapshotCheck, cached_model_ids, is_model_cached, probe_endpoints, snapshot_dirs
+from ..errors import AbstractMusicError, CapabilityNotSupportedError, ModelWeightsMissingError, MusicConfigError
 from ..huggingface import require_hf_repo_id
 from ..model_capabilities import MusicModelCapabilitiesRegistry, MusicModelSpec
 from ..music_manager import MusicManager
@@ -177,9 +178,82 @@ def _minimax_music3_snapshot_problem(snapshot_dir: Path) -> str:
 # Models whose completeness only their own loader can judge (see availability.SnapshotCheck).
 _MINIMAX_MUSIC3_PACKAGE_IDS = ("AbstractFramework/minimax-music3-8bit", "AbstractFramework/minimax-music3-4bit")
 _MINIMAX_MUSIC3_IDS = (_MINIMAX_MUSIC3_MODEL_ID, *_MINIMAX_MUSIC3_PACKAGE_IDS)
-_SNAPSHOT_CHECKS = {model_id: _minimax_music3_snapshot_complete for model_id in _MINIMAX_MUSIC3_IDS}
+def _declared_download_check(kind: str, model_id: str) -> Optional[SnapshotCheck]:
+    """When a model's snapshot is usable: everything its OWN declared download states is
+    present (`_model_download`: the patterns, or the whole repository, and every repository it
+    `requires`), the same statement AbstractCore downloads from; MiniMax-Music3's loader checks
+    its component folders itself. None: no download is declared (the generic weights check)."""
+
+    if model_id in _MINIMAX_MUSIC3_IDS:
+        return _minimax_music3_snapshot_complete
+    download = _model_download(kind, model_id) if kind not in _REMOTE_KINDS else None
+    if download is None:
+        return None
+    from ..availability import repo_snapshot_passes, snapshot_matches_patterns, whole_repository_complete
+
+    def part(patterns: Any) -> SnapshotCheck:
+        return (lambda snap: snapshot_matches_patterns(snap, patterns)) if patterns else whole_repository_complete
+
+    own = part(download.get("allow_patterns"))
+    requires = [(r["repo_id"], part(r.get("allow_patterns"))) for r in download.get("requires") or []]
+    return lambda snap: own(snap) and all(repo_snapshot_passes(repo, check) for repo, check in requires)
+
+
+def _declared_download_problem(kind: str, model_id: str, snapshot: Path) -> str:
+    """Why a present snapshot of a declared model is not usable ("" when it is)."""
+
+    if model_id in _MINIMAX_MUSIC3_IDS:
+        return _minimax_music3_snapshot_problem(snapshot)
+    check = _declared_download_check(kind, model_id)
+    if check is None or check(snapshot):
+        return ""
+    download = _model_download(kind, model_id) or {}
+    from ..availability import repo_snapshot_passes, snapshot_matches_patterns
+
+    missing = [p for p in download.get("allow_patterns") or [] if not snapshot_matches_patterns(snapshot, [p])]
+    if not download.get("allow_patterns") and (snapshot / "model_index.json").exists():
+        missing.append("pipeline components named by model_index.json")
+    missing += [
+        f"{r['repo_id']} (required)"
+        for r in download.get("requires") or []
+        if not repo_snapshot_passes(r["repo_id"], lambda snap, r=r: snapshot_matches_patterns(snap, r.get("allow_patterns") or ["*"]))
+    ]
+    return f"incomplete download (missing: {', '.join(missing) or 'weights'})"
+
+
+class _DeclaredChecks(Mapping):
+    """`{model_id: SnapshotCheck}` for every declared model with a declared download, built on
+    first use from the declarations (one source with what AbstractCore is told to download)."""
+
+    def __init__(self, build: Callable[[str, str], Any]) -> None:
+        self._build = build
+        self._table: Optional[Dict[str, Any]] = None
+
+    def _all(self) -> Dict[str, Any]:
+        if self._table is None:
+            table: Dict[str, Any] = {}
+            for backend_id, models in declared_models().items():
+                kind = str(_selected_backend_kind(backend_id) or "")
+                for model_id in models:
+                    value = self._build(kind, model_id)
+                    if value is not None:
+                        table[model_id] = value
+            self._table = table
+        return self._table
+
+    def __getitem__(self, key: str) -> Any:
+        return self._all()[key]
+
+    def __iter__(self):
+        return iter(self._all())
+
+    def __len__(self) -> int:
+        return len(self._all())
+
+
+_SNAPSHOT_CHECKS = _DeclaredChecks(_declared_download_check)
 # And the explanation for provider_details when such a model is present but not runnable.
-_SNAPSHOT_PROBLEMS = {model_id: _minimax_music3_snapshot_problem for model_id in _MINIMAX_MUSIC3_IDS}
+_SNAPSHOT_PROBLEMS = _DeclaredChecks(lambda kind, model_id: (lambda snap: _declared_download_problem(kind, model_id, snap)))
 
 
 def _snapshot_problems(model_ids: Any, present: FrozenSet[str]) -> List[str]:
@@ -1081,6 +1155,12 @@ def _same_model(requested: str, running: Optional[str], kind: str) -> bool:
 
 _NO_SWITCH_YET = object()
 
+# `scope` of a local residency record. AbstractCore's residency records know "process" (a model
+# shared by the whole process) and "remote"; a local model here belongs to ONE capability
+# instance (two instances of a backend in one process hold two copies: backlog 0098), a scope that
+# vocabulary has no value for, so the field is null rather than a claim that is not true.
+_LOCAL_RESIDENCY_SCOPE = None
+
 
 class _AbstractMusicCapabilityBase:
     """Shared capability wrapper (handles ArtifactStore persistence)."""
@@ -1105,7 +1185,12 @@ class _AbstractMusicCapabilityBase:
         # request has named another one; then the model that was resident before (None when
         # the capability has no model of its own, as Diffusers without a configured one).
         self._own_model: Any = _NO_SWITCH_YET
-        self._loaded_models: Dict[str, Dict[str, Any]] = {}
+        # During a switch, until the new checkpoint starts loading: (the backend that holds the
+        # previous checkpoint, `_own_model` before the switch). See `_begin_switch`.
+        self._switch_from: Optional[Tuple[Any, Any]] = None
+        # What the backend cannot say about what it holds (how it was loaded, when, last used),
+        # by load id. Annotation only: whether a model is loaded is always the backend's answer.
+        self._load_notes: Dict[str, Dict[str, Any]] = {}
 
     def _residency_kind(self) -> str:
         return str(_selected_backend_kind(str(getattr(self, "backend_id", ""))) or "").strip()
@@ -1134,50 +1219,99 @@ class _AbstractMusicCapabilityBase:
             return model_s
         return f"{provider_s}/{model_s}" if model_s else provider_s
 
-    def _record_loaded(
-        self,
-        *,
-        task: Optional[str],
-        resident: bool,
-        source: str,
-        error: Optional[Dict[str, Any]] = None,
-    ) -> Dict[str, Any]:
+    def _backend_loaded_state(self, backend: Any) -> Optional[Dict[str, Any]]:
+        """What `backend` holds in memory now, in its own words (`loaded_state()`): None when it
+        holds nothing (also in a memory mode that keeps nothing between generations)."""
+
+        report = getattr(backend, "loaded_state", None)
+        if not callable(report):
+            raise AbstractMusicError(
+                f"{type(backend).__name__} does not report what it holds in memory (it has no loaded_state()): "
+                "what this capability has loaded cannot be listed."
+            )
+        state = report()
+        return dict(state) if isinstance(state, dict) else None
+
+    def _loaded_record(self, state: Dict[str, Any]) -> Dict[str, Any]:
         kind = self._residency_kind()
-        model_id = self._residency_model_id()
-        now = time.time()
+        model_id = str(state.get("model") or "").strip() or None
         load_id = self._load_id(provider=kind, model=model_id)
         with self._state_lock:
-            existing = dict(self._loaded_models.get(load_id, {}))
-            loaded_at = existing.get("loaded_at")
-            if loaded_at is None:
-                loaded_at = now
-            record = {
-                "task": str(task or ""),
-                "provider": kind or None,
-                "model": model_id,
-                "load_id": load_id,
-                "backend_kind": kind or None,
-                "scope": "process",
-                "state": "resident" if resident else "active",
-                "resident": bool(resident),
-                "loaded": True,
-                "unloadable": not self._residency_is_remote(),
-                "source": str(source),
-                "loaded_at": float(loaded_at),
-                "last_used_at": float(now),
-                "error": dict(error) if isinstance(error, dict) else None,
-            }
-            if existing.get("resident"):
-                record["resident"] = True
-                record["state"] = "resident"
-                record["source"] = "explicit_preload"
-            self._loaded_models[load_id] = record
-            return dict(record)
+            note = dict(self._load_notes.get(load_id, {}))
+        record: Dict[str, Any] = {
+            "task": str(note.get("task") or ""),
+            "provider": kind or None,
+            "model": model_id,
+            "load_id": load_id,
+            "backend_kind": kind or None,
+            "scope": _LOCAL_RESIDENCY_SCOPE,
+            "state": "resident",
+            "resident": True,
+            "loaded": True,
+            "unloadable": True,
+            # explicit_preload: a residency load; generation: kept in memory after a generation.
+            "source": str(note.get("source") or "generation"),
+            "loaded_at": note.get("loaded_at"),
+            "last_used_at": note.get("last_used_at"),
+            "error": None,
+        }
+        for key in ("size_bytes", "active_memory_bytes", "active_memory_scope", "memory_mode", "runtime", "device", "components"):
+            if state.get(key) is not None:
+                record[key] = state[key]
+        return record
 
-    def _clear_loaded(self, load_id: str) -> Optional[Dict[str, Any]]:
+    def _resident_backends(self) -> List[Tuple[Any, Dict[str, Any]]]:
+        """(backend, record) for each checkpoint this capability's backends hold in memory now,
+        as the backends report it (during a switch, also the previous one until it is released)."""
+
+        if self._residency_is_remote():
+            return []
         with self._state_lock:
-            existing = self._loaded_models.pop(str(load_id or ""), None)
-        return dict(existing) if isinstance(existing, dict) else None
+            backends = [self._backend] + ([self._switch_from[0]] if self._switch_from is not None else [])
+        out = []
+        for backend in backends:
+            if backend is None:
+                continue  # nothing built: nothing loaded
+            state = self._backend_loaded_state(backend)
+            if state is not None:
+                out.append((backend, self._loaded_record(state)))
+        return out
+
+    def _resident_records(self) -> List[Dict[str, Any]]:
+        return [record for _backend, record in self._resident_backends()]
+
+    def _note_load(self, *, task: Optional[str], source: str) -> None:
+        """Annotate the current model's load id (how it was loaded, when, last used)."""
+
+        if self._residency_is_remote():
+            return
+        load_id = self._load_id(provider=self._residency_kind(), model=self._residency_model_id())
+        now = time.time()
+        with self._state_lock:
+            note = self._load_notes.setdefault(load_id, {"loaded_at": now, "source": source, "task": str(task or "")})
+            if source == "explicit_preload":
+                note["source"] = source
+            note["last_used_at"] = now
+
+    def _failed_load_record(self, task: str, error: Dict[str, Any]) -> Dict[str, Any]:
+        kind = self._residency_kind()
+        model_id = self._residency_model_id()
+        return {
+            "task": str(task or ""),
+            "provider": kind or None,
+            "model": model_id,
+            "load_id": self._load_id(provider=kind, model=model_id),
+            "backend_kind": kind or None,
+            "scope": _LOCAL_RESIDENCY_SCOPE,
+            "state": "failed",
+            "resident": False,
+            "loaded": False,
+            "unloadable": False,
+            "source": "explicit_preload",
+            "loaded_at": None,
+            "last_used_at": None,
+            "error": error,
+        }
 
     def load_resident_model(self, request: Any) -> Dict[str, Any]:
         payload = dict(request) if isinstance(request, dict) else {}
@@ -1190,7 +1324,7 @@ class _AbstractMusicCapabilityBase:
                 "model": self._residency_model_id(),
                 "load_id": self._load_id(provider=kind, model=self._residency_model_id()),
                 "backend_kind": kind or None,
-                "scope": "process",
+                "scope": "remote",
                 "state": "stateless",
                 "resident": False,
                 "loaded": False,
@@ -1199,34 +1333,99 @@ class _AbstractMusicCapabilityBase:
                 "loaded_at": None,
                 "last_used_at": None,
                 "error": None,
+                "loaded_new": False,
             }
 
+        model = str(payload.get("model") or "").strip()
+        # A load that names its model loads THAT model (or is refused, naming the backend that
+        # runs it), never this capability's current one in its place. A load waits for no
+        # running generation: one in progress is `in_use`. Holding the lock, the load decides
+        # `loaded_new` (this call loaded the weights) against the same state it loads into.
+        if not self._model_use_lock.acquire(blocking=False):
+            model = model or self._residency_model_id() or ""
+            return {
+                "task": task,
+                "provider": kind or None,
+                "model": model,
+                "load_id": self._load_id(provider=kind, model=model),
+                "backend_kind": kind or None,
+                "scope": _LOCAL_RESIDENCY_SCOPE,
+                "state": "failed",
+                "resident": False,
+                "loaded": False,
+                "unloadable": True,
+                "source": "explicit_preload",
+                "loaded_at": None,
+                "last_used_at": None,
+                "error": {"code": "in_use", "message": "A generation is running on this backend; load the model when it ends."},
+                "loaded_new": False,
+            }
+        ok = False
+        try:
+            if model:
+                # A refused load (another backend's model, weights not here) leaves the resident model.
+                self._use_requested_model(model)
+            record = self._preload_own(task)
+            ok = record.get("state") == "resident"
+            return record
+        finally:
+            try:
+                self._settle_switch(ok)
+            finally:
+                self._model_use_lock.release()
+
+    def _preload_own(self, task: str) -> Dict[str, Any]:
+        """Load this capability's current model (the caller holds `_model_use_lock`). The answer's
+        `loaded_new` says whether THIS call loaded the weights (false: already resident)."""
+
         backend = self._get_backend()
+        already_resident = self._backend_loaded_state(backend) is not None
         preload = getattr(backend, "preload", None)
         try:
             if callable(preload):
                 preload()
         except Exception as exc:
-            return self._record_loaded(
-                task=task,
-                resident=False,
-                source="explicit_preload",
-                error={"code": "load_failed", "message": str(exc)},
-            )
-        return self._record_loaded(task=task, resident=True, source="explicit_preload")
+            # Nothing was loaded: the answer says so (state `failed`, not loaded), with the
+            # error's own refusal contract (`request_refused`, `named_by`) so a host tells
+            # "the weights are not on this machine" from a failed load.
+            refused = getattr(exc, "request_refused", False) is True
+            error: Dict[str, Any] = {
+                "code": "weights_missing" if isinstance(exc, ModelWeightsMissingError) else "load_failed",
+                "message": str(exc),
+                "type": type(exc).__name__,
+                "request_refused": refused,
+            }
+            if refused and getattr(exc, "named_by", None):
+                error["named_by"] = exc.named_by
+            return {**self._failed_load_record(task, error), "loaded_new": False}
+        state = self._backend_loaded_state(backend)
+        if state is None:
+            # The backend loaded and kept nothing (MiniMax-Music3 in staged memory mode reloads
+            # its components on every generation): nothing is resident, and the answer says so.
+            record = self._failed_load_record(task, {
+                "code": "not_kept_resident",
+                "message": f"{type(backend).__name__} keeps no weights in memory between generations "
+                "(its memory mode); nothing is resident.",
+            })
+            record["state"] = "not_resident"
+            record["loaded_new"] = False
+            return record
+        self._note_load(task=task, source="explicit_preload")
+        return {**self._loaded_record(state), "loaded_new": not already_resident}
 
     def list_loaded_models(self, filters: Any | None = None) -> List[Dict[str, Any]]:
+        """What this capability's backend holds in memory NOW, asked of the backend itself
+        (`loaded_state()`): after a generation that kept its model resident it is listed;
+        after an unload, or in a memory mode that keeps nothing between generations, it is not."""
+
         filter_map = dict(filters) if isinstance(filters, dict) else {}
         wanted_load_id = str(filter_map.get("load_id") or filter_map.get("id") or "").strip() or None
         wanted_provider = str(filter_map.get("provider") or filter_map.get("backend_kind") or "").strip() or None
         wanted_model = str(filter_map.get("model") or "").strip() or None
         wanted_resident = filter_map.get("resident")
 
-        with self._state_lock:
-            records = [dict(item) for item in self._loaded_models.values()]
-
         out: List[Dict[str, Any]] = []
-        for record in records:
+        for record in self._resident_records():
             if wanted_load_id and str(record.get("load_id") or "") != wanted_load_id:
                 continue
             if wanted_provider and str(record.get("provider") or "") != wanted_provider:
@@ -1251,74 +1450,79 @@ class _AbstractMusicCapabilityBase:
         provider = str(payload.get("provider") or payload.get("backend_kind") or "").strip()
         model = str(payload.get("model") or "").strip()
 
-        if not load_id:
-            kind = self._residency_kind()
-            model_id = self._residency_model_id()
-            if provider or model:
-                load_id = self._load_id(provider=(provider or kind), model=(model or model_id))
-            else:
-                load_id = self._load_id(provider=kind, model=model_id)
-
-        existing = None
-        with self._state_lock:
-            existing = dict(self._loaded_models.get(load_id, {})) if load_id in self._loaded_models else None
-
-        if not existing:
-            return {
-                "task": _normalize_task(payload.get("task")) or "text_to_music",
-                "provider": provider or self._residency_kind() or None,
-                "model": model or self._residency_model_id(),
-                "load_id": load_id or None,
-                "backend_kind": provider or self._residency_kind() or None,
-                "scope": "process",
-                "state": "not_loaded",
-                "resident": False,
-                "loaded": False,
-                "unloadable": not self._residency_is_remote(),
-                "source": None,
-                "loaded_at": None,
-                "last_used_at": None,
-                "error": None,
-            }
-
-        if not self._model_use_lock.acquire(blocking=False):
-            # A generation is running on this checkpoint: it is not dropped under it.
-            existing["state"] = "failed"
-            existing["resident"] = True
-            existing["loaded"] = True
-            existing["error"] = {"code": "in_use", "message": "A generation is running on this model; unload it when it ends."}
-            return dict(existing)
+        # The lock first, then the look, then the act: a switch cannot land between seeing which
+        # model is resident and releasing it, so the answer is for the model actually released.
+        locked = self._model_use_lock.acquire(blocking=False)
         try:
-            backend = self._get_backend()
+            if not load_id:
+                kind = self._residency_kind()
+                model_id = self._residency_model_id()
+                if provider or model:
+                    load_id = self._load_id(provider=(provider or kind), model=(model or model_id))
+                else:
+                    load_id = self._load_id(provider=kind, model=model_id)
+
+            found = next(((b, r) for b, r in self._resident_backends() if r.get("load_id") == load_id), None)
+            if found is None:
+                # The named model is not resident (another may be): nothing is released.
+                return {
+                    "task": _normalize_task(payload.get("task")) or "text_to_music",
+                    "provider": provider or self._residency_kind() or None,
+                    "model": model or self._residency_model_id(),
+                    "load_id": load_id or None,
+                    "backend_kind": provider or self._residency_kind() or None,
+                    "scope": "remote" if self._residency_is_remote() else _LOCAL_RESIDENCY_SCOPE,
+                    "state": "not_loaded",
+                    "resident": False,
+                    "loaded": False,
+                    "unloadable": not self._residency_is_remote(),
+                    "source": None,
+                    "loaded_at": None,
+                    "last_used_at": None,
+                    "error": None,
+                }
+            backend, existing = found
+            if not locked:
+                # A generation is running on this checkpoint: it is not dropped under it.
+                existing["state"] = "failed"
+                existing["error"] = {"code": "in_use", "message": "A generation is running on this model; unload it when it ends."}
+                return dict(existing)
+
             unload = getattr(backend, "unload", None)
             try:
                 if callable(unload):
                     unload()
+                still = self._backend_loaded_state(backend)
             except Exception as exc:
                 existing["state"] = "failed"
-                existing["resident"] = False
-                existing["loaded"] = True
                 existing["error"] = {"code": "unload_failed", "message": str(exc)}
                 return dict(existing)
+            if still is not None:
+                existing["state"] = "failed"
+                existing["error"] = {"code": "unload_failed", "message": f"{type(backend).__name__} still holds the model after unload()."}
+                return dict(existing)
 
-            self._clear_loaded(load_id)
-            # Drop cached backend instance so the next call is forced to reload: the next
-            # request that names no model runs this capability's own model again.
-            self._backend = None
-            self._own_model = _NO_SWITCH_YET
+            with self._state_lock:
+                self._load_notes.pop(load_id, None)
+                if backend is self._backend:
+                    # Drop cached backend instance so the next call is forced to reload: the next
+                    # request that names no model runs this capability's own model again.
+                    self._backend = None
+                    self._own_model = _NO_SWITCH_YET
         finally:
-            self._model_use_lock.release()
+            if locked:
+                self._model_use_lock.release()
         return {
             "task": existing.get("task"),
             "provider": existing.get("provider"),
             "model": existing.get("model"),
             "load_id": existing.get("load_id"),
             "backend_kind": existing.get("backend_kind"),
-            "scope": "process",
+            "scope": _LOCAL_RESIDENCY_SCOPE,
             "state": "unloaded",
             "resident": False,
             "loaded": False,
-            "unloadable": bool(existing.get("unloadable", True)),
+            "unloadable": True,
             "source": existing.get("source"),
             "loaded_at": None,
             "last_used_at": existing.get("last_used_at"),
@@ -1609,7 +1813,9 @@ class _AbstractMusicCapabilityBase:
                 configured_model_id=str(model_id),
             )
         installed = _runtime_installed("diffusers")
-        cached = bool(installed) and is_model_cached(str(model_id))
+        from ..availability import whole_repository_complete
+
+        cached = bool(installed) and is_model_cached(str(model_id), snapshot_check=whole_repository_complete)
         if installed is not True:
             status, detail = "not-installed", "runtime dependencies are not installed"
         elif not cached:
@@ -1757,7 +1963,12 @@ class _AbstractMusicCapabilityBase:
         provider_id: Optional[str] = None,
         _states: Optional[Dict[str, "_ProviderState"]] = None,
     ) -> List[Dict[str, Any]]:
-        """Return the music models that can run right now, for usable providers."""
+        """Every model each provider runs (the models its backend declares), whether it can run
+        now or not: each record's `metadata` says `usable` (it can run on this machine right
+        now: runtime installed and weights here, or the remote API answering), `cached` (its
+        weights are on this machine; None for a remote service) and `cached_models` (the
+        provider's verdict for all its models, as in `provider_details`). A host that wants the
+        models that can run now keeps the records whose `metadata.usable` is true."""
 
         task_s = _normalize_task(task)
         provider_s = provider_id or provider
@@ -1768,29 +1979,32 @@ class _AbstractMusicCapabilityBase:
         states = self._provider_states(task=task_s) if _states is None else _states
         records: List[Dict[str, Any]] = []
         for state in states.values():
-            if not state.usable:
-                continue
             if wanted_backend_kind is not None and state.backend_kind != wanted_backend_kind:
                 continue
+            verdict = None if state.remote else sorted(state.cached_model_ids)
             if state.configured_model_id:
                 configured = _configured_diffusers_model_record(
                     self._owner,
                     backend_id=state.backend_id,
                     task=task_s,
                     installed=state.installed,
-                    cached=True,
+                    cached=bool(state.usable),
                 )
                 if configured is not None:
+                    configured.setdefault("metadata", {}).update(usable=bool(state.usable), cached_models=verdict)
                     records.append(configured)
-            records.extend(
-                _model_record_from_spec(
+            runnable_now = {spec.id for spec in state.models} if state.usable else set()
+            for spec in state.known_models:
+                if not (_model_status_is_runnable(spec.status) or spec.default_for_backend) and spec.id not in runnable_now:
+                    continue  # catalog knowledge only (provider_details explains it): not a model it declares
+                record = _model_record_from_spec(
                     spec,
                     backend_id=state.backend_id,
                     installed=state.installed,
-                    cached=None if state.remote else True,
+                    cached=None if state.remote else spec.id in state.cached_model_ids,
                 )
-                for spec in state.models
-            )
+                record["metadata"].update(usable=spec.id in runnable_now, cached_models=verdict)
+                records.append(record)
         return records
 
     def list_provider_models(
@@ -2052,16 +2266,23 @@ class _AbstractMusicCapabilityBase:
         """Run THIS request on the checkpoint it names, and a request that names none on this
         capability's own model (configured or default), never on the one a previous request
         named. One checkpoint stays resident: a different one replaces it (the previous one
-        is unloaded first). The caller holds `_model_use_lock` until its generation ends."""
+        is released just before the new one starts loading, after every check that can refuse
+        the request: see `_begin_switch`). The caller holds `_model_use_lock` until its generation
+        ends and then calls `_settle_switch`."""
 
         model_s = str(model or "").strip()
         if not model_s:
             if self._own_model is _NO_SWITCH_YET:
                 return  # no request has named another model: the resident one is this capability's own
             if self._own_model is None:
-                self._backend = None  # the previous request's checkpoint is not this request's
-                self._loaded_models.clear()
-                self._get_backend()  # raises: this capability has no model of its own
+                # The previous request's checkpoint is not this request's, and this capability
+                # has no model of its own: refused, the previous checkpoint left as it is.
+                held, self._backend = self._backend, None
+                try:
+                    candidate = self._get_backend()  # raises: no model of its own
+                finally:
+                    self._backend = held
+                self._begin_switch(held, candidate, own_before=None)
                 return
             model_s = str(self._own_model)
         qualified = _split_qualified_model(model_s)
@@ -2099,13 +2320,55 @@ class _AbstractMusicCapabilityBase:
             if current is not None and type(current) is not type(candidate):
                 # An injected backend (music_backend_instance/factory) runs its own model.
                 raise _model_elsewhere_error(self.backend_id, model_s, _registry_spec_or_none(model_s), running)
-            unload = getattr(current, "unload", None)
-            if callable(unload):
-                unload()  # a failed unload is an error: two checkpoints would stay resident
+            own_before = self._own_model
             if self._own_model is _NO_SWITCH_YET:
                 self._own_model = running  # what a later request that names no model runs
-            self._loaded_models.clear()
+            self._begin_switch(current, candidate, own_before=own_before)
+
+    def _begin_switch(self, current: Any, candidate: Any, *, own_before: Any) -> None:
+        """Make `candidate` this capability's backend WITHOUT releasing `current` yet. A backend
+        that takes a before-load callback (`set_before_load`: the five local backends) calls it
+        right before it loads weights, after every check that can refuse the request (request
+        fields, weights on disk, package); `current` is unloaded there. A request refused before
+        that point leaves `current` resident and puts it back (`_settle_switch(False)`)."""
+
+        with self._state_lock:
+            self._switch_from = (current, own_before) if current is not None else None
+            hook = getattr(candidate, "set_before_load", None)
+            if current is not None and callable(hook):
+                hook(self._release_switched_from)
             self._backend = candidate
+
+    def _release_switched_from(self) -> None:
+        with self._state_lock:
+            pending = self._switch_from
+        if pending is None:
+            return
+        unload = getattr(pending[0], "unload", None)
+        if callable(unload):
+            unload()  # a failed unload is an error: two checkpoints would stay resident
+        with self._state_lock:
+            self._switch_from = None
+            self._load_notes.clear()  # notes of the released checkpoint; the new one's come after its load
+
+    def _settle_switch(self, ok: bool) -> None:
+        """End a switch begun by `_begin_switch` once its request is over. Succeeded: the
+        previous checkpoint is released if the new backend has not done it (a backend without
+        a before-load callback). Failed before the new one started loading: the previous backend,
+        still holding its checkpoint, is this capability's backend again."""
+
+        with self._state_lock:
+            pending = self._switch_from
+            if pending is None:
+                return
+            hook = getattr(self._backend, "set_before_load", None)
+            if callable(hook):
+                hook(None)
+            if not ok:
+                self._switch_from = None
+                self._backend, self._own_model = pending
+                return
+        self._release_switched_from()
 
     def t2m(
         self,
@@ -2140,10 +2403,18 @@ class _AbstractMusicCapabilityBase:
         # remote service runs one model and serves concurrent requests.
         can_switch = callable(getattr(self, "_build_backend_for_model", None))
         with self._model_use_lock if can_switch else contextlib.nullcontext():
-            return self._generate_on(
-                requested_model, prompt, lyrics, fmt, task_s, sound_effect, request_keys, kwargs,
-                artifact_store=artifact_store, run_id=run_id, tags=tags, metadata=metadata,
-            )  # fmt: skip
+            ok = False
+            try:
+                out = self._generate_on(
+                    requested_model, prompt, lyrics, fmt, task_s, sound_effect, request_keys, kwargs,
+                    artifact_store=artifact_store, run_id=run_id, tags=tags, metadata=metadata,
+                )  # fmt: skip
+                ok = True
+            finally:
+                self._settle_switch(ok)
+            if can_switch:
+                self._note_load(task=task_s or "text_to_music", source="generation")
+            return out
 
     def _generate_on(
         self, requested_model, prompt, lyrics, fmt, task_s, sound_effect, request_keys, kwargs,
@@ -2171,6 +2442,9 @@ class _AbstractMusicCapabilityBase:
             raise TypeError("Unexpected artifact-ref output; AbstractMusic capability expects bytes output before storage.")
 
         self.last_metadata = dict(out.metadata or {})
+        if requested_model and "model_id_source" in self.last_metadata:
+            # The request named the model, also when it is the one the backend would default to.
+            self.last_metadata["model_id_source"] = "request"
         sources = _settings_sources(self._owner, self._residency_kind(), request_keys)
         if "model_id" not in request_keys and self._shared_model_for_another_backend() is not None:
             sources["model_id"] = "backend default (the shared key music_model_id names another backend's model)"
@@ -2335,6 +2609,8 @@ class _AbstractMusicDiffusersCapability(_AbstractMusicCapabilityBase):
 
         owner, kind = self._owner, "diffusers"
         cfg = DiffusersAudioBackendConfig(
+            # Built by the AbstractCore plugin: the cache only, never a download (ModelWeightsMissingError).
+            local_files_only=True,
             model_id=str(model_id),
             device=_text_setting(owner, kind, "device", "auto"),
             torch_dtype=_text_setting(owner, kind, "torch_dtype", "auto"),
@@ -2394,6 +2670,8 @@ class _AbstractMusicAceStepCapability(_AbstractMusicCapabilityBase):
         shift = _float_setting(owner, kind, "shift", None)
         extra_cfg: Dict[str, Any] = {} if shift is None else {"shift": shift}
         cfg = AceStepBackendConfig(
+            # Built by the AbstractCore plugin: the cache only, never a download (ModelWeightsMissingError).
+            local_files_only=True,
             **extra_cfg,
             revision=_text_setting(owner, kind, "revision", None),
             model_id=str(model_id),
@@ -2439,6 +2717,8 @@ class _AbstractMusicStableAudio3Capability(_AbstractMusicCapabilityBase):
 
         owner, kind = self._owner, "stable-audio-3"
         cfg = StableAudio3BackendConfig(
+            # Built by the AbstractCore plugin: the cache only, never a download (ModelWeightsMissingError).
+            local_files_only=True,
             torch_compile=_bool_setting(owner, kind, "torch_compile", False),
             model_id=str(model_id),
             device=_text_setting(owner, kind, "device", "auto"),
@@ -2533,6 +2813,8 @@ class _AbstractMusicStableAudioCapability(_AbstractMusicCapabilityBase):
 
         owner, kind = self._owner, "stable-audio"
         cfg = StableAudioBackendConfig(
+            # Built by the AbstractCore plugin: the cache only, never a download (ModelWeightsMissingError).
+            local_files_only=True,
             torch_compile=_bool_setting(owner, kind, "torch_compile", False),
             model_id=str(model_id),
             device=_text_setting(owner, kind, "device", "auto"),
@@ -2670,12 +2952,80 @@ def declared_models() -> Dict[str, Tuple[str, ...]]:
     return out
 
 
+#: Backend kinds that are remote services: nothing to download, `remote=True` in their declaration.
+_REMOTE_KINDS = frozenset({"acemusic", "elevenlabs"})
+
+
+def _model_download(kind: str, model_id: str) -> Optional[Dict[str, Any]]:
+    """What an explicit download of `model_id` fetches for a local backend kind, read from the
+    backend module that loads the files: `{"allow_patterns": [...] | None (the whole repository),
+    "requires": [{repo_id, allow_patterns, size_bytes}]}` (the repository is the model's own);
+    None for a kind with no download rule (no download is stated)."""
+
+    if kind == "minimax-music3":
+        from ..runtimes.minimax_music3.contract import MODEL_ID, SNAPSHOT_ALLOW_PATTERNS
+
+        # The published weights: only the component folders the runtimes read
+        # (`weights.resolve_snapshot`), never the legacy duplicates. A pre-quantized package
+        # holds those folders only: its whole repository.
+        return {"allow_patterns": list(SNAPSHOT_ALLOW_PATTERNS) if model_id == MODEL_ID else None}
+    if kind == "acestep":
+        from ..backends.acestep import DOWNLOAD_ALLOW_PATTERNS as patterns
+
+        return {"allow_patterns": list(patterns) if patterns else None}
+    if kind == "stable-audio-3":
+        from ..backends.stable_audio_3 import DOWNLOAD_ALLOW_PATTERNS as patterns
+
+        return {"allow_patterns": list(patterns)}
+    if kind == "stable-audio":
+        from ..backends import stable_audio as sao
+
+        return {
+            "allow_patterns": list(sao.DOWNLOAD_ALLOW_PATTERNS),
+            # Its text encoder, another repository, read at load from the cache only.
+            "requires": [
+                {"repo_id": sao.T5_ENCODER_REPO, "allow_patterns": list(sao.T5_ENCODER_ALLOW_PATTERNS), "size_bytes": sao.T5_ENCODER_BYTES}
+            ],
+        }
+    return None
+
+
+def declared_model_downloads() -> Dict[str, Dict[str, Optional[Dict[str, Any]]]]:
+    """`{backend id: {model id: None | {"download": {...}}}}`: every declared model
+    (`declared_models()`), each with what an EXPLICIT download of it fetches when the backend
+    is local (`download`: `allow_patterns` (None: the whole repository), `size_bytes` (the
+    registry's download size, approximate), `requires` (other repositories it needs at load);
+    the repository is the model id). Read from the packaged registry and the backends' own
+    file lists: no model runtime, no network, no cache lookup. Remote backends and the Diffusers
+    backend (it runs any checkpoint and declares none) state no download. Whether downloaded
+    files are usable stays the backend's own verdict (`provider_details`: `metadata.cached_models`)."""
+
+    from ..backends._weights import registry_download_gb
+
+    out: Dict[str, Dict[str, Optional[Dict[str, Any]]]] = {}
+    for backend_id, models in declared_models().items():
+        kind = str(_selected_backend_kind(backend_id) or "")
+        entries: Dict[str, Optional[Dict[str, Any]]] = {}
+        for model_id in models:
+            download = None if kind in _REMOTE_KINDS else _model_download(kind, model_id)
+            if download is not None:
+                gb = registry_download_gb(model_id)
+                download["size_bytes"] = int(round(gb * 1e9)) if gb else None
+                entries[model_id] = {"download": download}
+            else:
+                entries[model_id] = None
+        out[backend_id] = entries
+    return out
+
+
 def _declare_models(registry: Any) -> None:
-    """Tell an AbstractCore that routes a request by its model which backend runs which model
-    (`CapabilityRegistry.declare_models`); an older AbstractCore has no such method."""
+    """Tell an AbstractCore that routes a request by its model which backend runs which model,
+    and what an explicit download of each fetches (`CapabilityRegistry.declare_models`), in one
+    call. AbstractCore 2.42.0 reads the mapping as its model ids (it states no downloads and
+    refuses those downloads); an older AbstractCore has no such method."""
 
     declare = getattr(registry, "declare_models", None)
     if not callable(declare):
         return
-    for backend_id, models in declared_models().items():
-        declare("music", backend_id, models, remote=_selected_backend_kind(backend_id) in {"acemusic", "elevenlabs"})
+    for backend_id, models in declared_model_downloads().items():
+        declare("music", backend_id, models, remote=_selected_backend_kind(backend_id) in _REMOTE_KINDS)
