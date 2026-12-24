@@ -94,7 +94,7 @@ its limits, a format it does not write, a tempo or key on a model without that c
 ## Downloads / offline mode
 
 Local engines load Hugging Face weights and download missing ones by default. At startup,
-`--no-download` (read by `acestep` and `minimax-music3`) requires the cache. Within a REPL session,
+`--no-download` (read by `acestep`, `acestep15`, `minimax-music3` and `heartmula`) requires the cache. Within a REPL session,
 use:
 
 ```text
@@ -109,10 +109,10 @@ to require cache-only loading (useful for offline runs), or:
 
 to allow pulling missing files.
 
-`minimax-music3` is the exception: its weights are 12.6 GB (the default 8-bit package on Apple
-silicon) or 28.6 GB (the published weights), so it downloads only after an
-explicit `/download on` (or `--download` at startup); `/download` and `/status` show
-`off (minimax-music3 needs /download on)` until then.
+The song engines are the exception: `minimax-music3` (12.6 GB for the default 8-bit package on
+Apple silicon, 28.6 GB for the published weights), `heartmula` (22.4 GB) and `acestep15` (6.3 GB)
+download only after an explicit `/download on` (or `--download` at startup); `/download` and
+`/status` show `off (<engine> needs /download on)` until then.
 
 ## MiniMax-Music3 in the REPL
 
@@ -170,15 +170,40 @@ runtime, device, dtype, audio length, wall time, seed, stage timings).
 - `/bpm`, `/keyscale` and `/timesignature` are refused: the model has no such inputs. See
   [HeartMuLa](heartmula.md).
 
+## ACE-Step 1.5 in the REPL
+
+```text
+/engine acestep15
+/download on
+/duration 30
+/seed 42
+/bpm 128
+/keyscale F# minor
+/prompt upbeat pop rock, female vocals, electric guitar, driving drums
+/lyrics [Verse]\nWe ride the night on open roads\n[Chorus]\nHold on tight, we're never slowing down
+/run
+```
+
+- The prompt is the caption, sent as written; `/style` words are appended after a comma.
+- `/bpm` (30 to 300), `/keyscale` and `/timesignature` (2, 3, 4 or 6) are written into the prompt's
+  metas; `/vocal-language` sets the lyrics' language header (default `en`).
+- `/steps` is 1 to 20 Euler steps (default 8); `/runtime` accepts `auto` or `torch`; `/device
+  <auto|mps|cuda|cpu>` selects the torch device. There is no `/memory-mode` or `/early-end` for this
+  engine, and no guidance value: the turbo checkpoint is guidance-distilled.
+- `/instrumental on` sends the `[Instrumental]` marker; it is refused together with lyrics.
+- `/duration` is 10 to 600 s and exact. See [ACE-Step 1.5](acestep15.md).
+
 ## Duration limits
 
 - `stable-audio` (Stable Audio Open Small) supports **up to 11 seconds**.
 - `stable-audio-3` models support longer durations (Small Music up to 120s; Medium up to 380s).
 - `minimax-music3` supports up to 360s; the result is as long as the duration unless `/early-end on`
   lets the model end the song itself.
+- `heartmula` supports up to 480 s and `acestep15` 10 to 600 s, both exact (HeartMuLa may end
+  earlier with `/early-end on`).
 
 Without `/duration` (or `--duration` at startup), the REPL uses the model's own default length:
-30 s for `minimax-music3` and the Stable Audio 3 music checkpoints, 5 s for
+30 s for `minimax-music3`, `heartmula`, `acestep15` and the Stable Audio 3 music checkpoints, 5 s for
 `stabilityai/stable-audio-3-small-sfx`, 11 s for Stable Audio Open Small, 10 s for the other
 engines. `/duration default` returns to it, and `/status` and `/params` mark it "(engine default)".
 

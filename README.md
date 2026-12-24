@@ -7,8 +7,8 @@
 `abstractmusic` is a model-agnostic **text-to-music / text-to-audio** library designed to plug into
 **AbstractCore** as an optional capability plugin. One CLI (`abstractmusic`) and one Python facade
 (`MusicManager`) drive remote services (ElevenLabs Music, self-hosted ACE-Step API servers) and
-local Hugging Face models (ACE-Step, MiniMax-Music3, HeartMuLa, Stable Audio 3, Stable Audio Open
-Small, MusicGen, generic Diffusers checkpoints). The base install is lightweight; local model runtimes live
+local Hugging Face models (ACE-Step 1.5, ACE-Step XL, MiniMax-Music3, HeartMuLa, Stable Audio 3,
+Stable Audio Open Small, MusicGen, generic Diffusers checkpoints). The base install is lightweight; local model runtimes live
 behind explicit extras.
 
 **What's new in 0.3.0:** through AbstractCore, a backend this package builds never downloads:
@@ -51,7 +51,8 @@ pip install "abstractmusic @ git+https://github.com/lpalbou/AbstractMusic"
 Install a local runtime when you want in-process generation:
 
 ```bash
-pip install "abstractmusic[acestep]"             # ACE-Step XL checkpoints
+pip install "abstractmusic[acestep15]"           # ACE-Step 1.5 songs (MIT) on CUDA, Apple MPS or CPU (PyTorch)
+pip install "abstractmusic[acestep]"             # ACE-Step XL checkpoints (Diffusers)
 pip install "abstractmusic[minimax-music3-mlx]"  # MiniMax-Music3 songs on Apple silicon (MLX)
 pip install "abstractmusic[minimax-music3]"      # MiniMax-Music3 on CUDA, Apple MPS or CPU (PyTorch)
 pip install "abstractmusic[heartmula]"           # HeartMuLa songs (Apache-2.0) on CUDA, Apple MPS or CPU (PyTorch)
@@ -194,7 +195,25 @@ abstractmusic --backend minimax-music3 t2m \
 See [MiniMax-Music3](docs/minimax-music3.md) for lyric guidance, measured performance, how closely
 requests are followed, and the licence conditions.
 
-## Songs with vocals, permissive licence: HeartMuLa
+## Songs with vocals, permissive licence: ACE-Step 1.5 and HeartMuLa
+
+`acestep15` runs `ACE-Step/Ace-Step1.5`, the native-layout ACE-Step 1.5 repository (MIT; its
+Qwen3-Embedding text encoder Apache-2.0), on AbstractMusic's own PyTorch runtime (CUDA, Apple MPS
+or CPU): a caption and lyrics to a song with sung vocals, or an instrumental, 10 s to 10 minutes,
+48 kHz stereo, exactly the requested length, with tempo, key and time signature as inputs. Its
+6.3 GB of weights download only with `--download`; a song needs about 5.5 GB of GPU memory in
+bfloat16 and took 0.07 to 0.12 s of compute per second of audio on an Apple M5 Max.
+
+```bash
+pip install "abstractmusic[acestep15]"
+abstractmusic --backend acestep15 t2m \
+  "upbeat pop rock, female vocals, electric guitar, driving drums" \
+  --lyrics-file lyrics.txt --duration 30 --seed 42 --bpm 128 --download --out pop.wav
+```
+
+See [ACE-Step 1.5](docs/acestep15.md) for the caption and lyrics, settings, measured performance
+and the metadata.
+
 
 `heartmula` runs `HeartMuLa/HeartMuLa-oss-3B-happy-new-year` with its HeartCodec codec, both
 Apache-2.0, on AbstractMusic's own PyTorch runtime (CUDA, Apple MPS or CPU): songs with sung vocals
@@ -256,10 +275,11 @@ local backend ranks above the remote ones), so it never leaves the machine. See 
   strict loading, refusals) is covered by tests with stand-in pipelines and real checkpoint headers,
   not by new real generations. MiniMax-Music3 was run on Apple silicon (see its page); NVIDIA CUDA,
   Linux and Windows runs of it have not been made. HeartMuLa was run on Apple MPS (8 s and 15 s
-  songs); CUDA and the CPU have not been run on its real weights.
+  songs) and ACE-Step 1.5 on Apple MPS (30 s, 120 s and 600 s songs) and the CPU (10 s clips, as
+  the numerical reference); CUDA has not been run on either's real weights.
 - Weights come from the default Hugging Face cache. Local backends download missing weights;
-  `acestep` does not when you pass `--no-download`, and `minimax-music3` and `heartmula` download
-  only with `--download` (the other engines refuse these two options). On the CLI,
+  `acestep` does not when you pass `--no-download`, and `minimax-music3`, `heartmula` and
+  `acestep15` download only with `--download` (the other engines refuse these two options). On the CLI,
   `--model-id` must be a Hugging Face repo id.
 - On Apple silicon, `--device auto` uses MPS where the backend supports it; a failure on MPS is an
   error. `--allow-cpu-retry` (ACE-Step, Stable Audio, Diffusers) opts into one CPU retry, recorded in
@@ -272,7 +292,9 @@ local backend ranks above the remote ones), so it never leaves the machine. See 
 
 ## Licensing
 
-- `ACE-Step/acestep-v15-xl-turbo-diffusers` and the other ACE-Step XL checkpoints: MIT.
+- `ACE-Step/Ace-Step1.5` (the turbo transformer and the VAE), `ACE-Step/acestep-v15-xl-turbo-diffusers`
+  and the other ACE-Step XL checkpoints: MIT. The Qwen3-Embedding-0.6B text encoder bundled in
+  `Ace-Step1.5`: Apache-2.0.
 - `MiniMaxAI/MiniMax-Music3`: MiniMax-Music3 Community License. Commercial use is permitted under
   conditions: a commercial product must display "MiniMax-Music3"; above USD 20 million yearly revenue
   a separate authorization from MiniMax is required; hosted services that let others generate must

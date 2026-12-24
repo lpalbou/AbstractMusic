@@ -32,13 +32,15 @@ opt-in because checkpoints are large (see [Release process](release.md#real-mode
 
 ## Which backend sings lyrics locally?
 
-`minimax-music3` and `heartmula`. MiniMax-Music3 generates songs with sung vocals in several
+`acestep15`, `minimax-music3` and `heartmula`. ACE-Step 1.5 (`acestep15`, MIT) sings lyrics
+from a caption with optional tempo, key and time signature, 10 s to 10 minutes, in about two seconds of
+compute for a 30 s song on an Apple M5 Max. MiniMax-Music3 generates songs with sung vocals in several
 languages, or instrumentals, up to 6 minutes, from lyrics and a music description, on Apple silicon
 (MLX or PyTorch MPS) or the CPU; its NVIDIA CUDA path is implemented and has not been run yet.
 HeartMuLa sings lyrics from a list of style tags, up to 8 minutes, under the Apache-2.0 licence,
 with a PyTorch runtime (run on Apple MPS so far). ACE-Step (`acestep`) also sings lyrics.
 `abstractmusic models --needs lyrics` lists every model that does. See
-[MiniMax-Music3](minimax-music3.md) and [HeartMuLa](heartmula.md).
+[ACE-Step 1.5](acestep15.md), [MiniMax-Music3](minimax-music3.md) and [HeartMuLa](heartmula.md).
 
 ## Why does MiniMax-Music3 take minutes per song?
 
@@ -91,7 +93,8 @@ starts with the same music) and render the one that fits at full length. See
 The one whose capabilities match your request: `abstractmusic models --needs ...` answers it. As a
 starting point, ElevenLabs Music (`--backend elevenlabs`, paid API) needs no local runtime;
 ACE-Step XL Turbo (`--backend acestep`) is the recommended local model for music with or without
-lyrics; MiniMax-Music3 (`--backend minimax-music3`) sings full songs up to 6 minutes; HeartMuLa
+lyrics; ACE-Step 1.5 (`--backend acestep15`) sings songs up to 10 minutes under MIT in seconds of
+compute; MiniMax-Music3 (`--backend minimax-music3`) sings full songs up to 6 minutes; HeartMuLa
 (`--backend heartmula`) sings songs up to 8 minutes from style tags under a permissive licence;
 Stable Audio 3 Small SFX (`--model-id stabilityai/stable-audio-3-small-sfx`) makes sound effects.
 
@@ -129,6 +132,19 @@ Write them in the prompt (for example: "jazz with saxophone and brushed drums").
 - REPL: `/style saxophone, brushed drums, female vocalist`
 
 This nudges the model, but it is not a guaranteed identity selector (no voice cloning here).
+
+## Can ACE-Step 1.5 run here without Diffusers?
+
+Yes, with `--backend acestep15`: the native-layout repository `ACE-Step/Ace-Step1.5` (the turbo
+diffusion transformer, its VAE and the Qwen3-Embedding text encoder) runs on AbstractMusic's own
+PyTorch runtime, with no `diffusers`, `transformers` or upstream code. Songs with sung vocals or
+instrumentals from 10 s to 10 minutes, 48 kHz stereo, with tempo, key, time signature and vocal
+language as inputs. The weights are MIT (the text encoder Apache-2.0). The extra
+`abstractmusic[acestep15]` and a 6.3 GB download (fetched only with `--download`) are needed; a
+30 s song took about two seconds of compute on an Apple M5 Max (8 s on the first run, which
+compiles the GPU shaders). The `acestep` backend is a different
+path: it runs the Diffusers conversions of the XL checkpoints through `AceStepPipeline`. See
+[ACE-Step 1.5](acestep15.md).
 
 ## Can HeartMuLa generate music?
 
@@ -191,4 +207,5 @@ When official 8-bit model artifacts exist, they are preferred; otherwise the sma
 official 8-bit source. MiniMax-Music3 has none; its MLX runtime can optionally load the language
 model with 8-bit weights (`lm_bits=8`), which lowered peak memory from 29.0 GB to 22.5 GB and time
 from 111 s to 92 s for a 20 s song on an Apple M5 Max. HeartMuLa has none either: it is published in
-float32 and runs in bfloat16 on a GPU.
+float32 and runs in bfloat16 on a GPU. ACE-Step 1.5 is published in bfloat16 (its VAE in float32)
+and runs as published.

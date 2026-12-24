@@ -1,6 +1,6 @@
 # AbstractMusic
 
-> Model-agnostic remote and local music and audio generation for the Abstract ecosystem: one CLI (`abstractmusic`) and one Python facade (`MusicManager`) over remote backends (ElevenLabs Music, self-hosted ACE-Step API servers) and local Hugging Face backends (ACE-Step, MiniMax-Music3 for songs with sung vocals, Stable Audio 3, Stable Audio Open Small, MusicGen, generic Diffusers), with one typed capability record per model that decides every request.
+> Model-agnostic remote and local music and audio generation for the Abstract ecosystem: one CLI (`abstractmusic`) and one Python facade (`MusicManager`) over remote backends (ElevenLabs Music, self-hosted ACE-Step API servers) and local Hugging Face backends (ACE-Step 1.5, MiniMax-Music3 and HeartMuLa for songs with sung vocals, ACE-Step XL, Stable Audio 3, Stable Audio Open Small, MusicGen, generic Diffusers), with one typed capability record per model that decides every request.
 
 This file is an AI-readable companion to the repository docs. It summarizes each indexed document
 in turn, in the order of the index below. The linked docs and package metadata are canonical. It
@@ -8,7 +8,7 @@ describes AbstractMusic 0.3.0.
 
 ## Document Index
 
-- [README.md](README.md): overview, behaviour rules, install extras, choosing a model, CLI and Python quick starts, MiniMax-Music3, HeartMuLa, AbstractCore, limits, licensing.
+- [README.md](README.md): overview, behaviour rules, install extras, choosing a model, CLI and Python quick starts, ACE-Step 1.5, MiniMax-Music3, HeartMuLa, AbstractCore, limits, licensing.
 - [docs/README.md](docs/README.md): docs tree index.
 - [docs/getting-started.md](docs/getting-started.md): install, credentials, choosing an engine, first generations, a first song with vocals, the REPL.
 - [docs/capabilities.md](docs/capabilities.md): the capability object, `abstractmusic models`, `find_models`, `decide_request`, evidence labels, the generated capability matrix.
@@ -18,6 +18,7 @@ describes AbstractMusic 0.3.0.
 - [docs/models.md](docs/models.md): each model in prose, licences and precision policy.
 - [docs/minimax-music3.md](docs/minimax-music3.md): MiniMax-Music3 deep dive.
 - [docs/heartmula.md](docs/heartmula.md): HeartMuLa deep dive (Apache-2.0 songs from style tags and lyrics).
+- [docs/acestep15.md](docs/acestep15.md): ACE-Step 1.5 deep dive (MIT songs from a caption, lyrics, tempo, key and time signature, in seconds of compute).
 - [docs/faq.md](docs/faq.md): common questions and limits.
 - [docs/troubleshooting.md](docs/troubleshooting.md): refusals, errors and fixes.
 - [docs/release.md](docs/release.md): release workflow and publishing setup.
@@ -164,10 +165,10 @@ changelog for the 0.3.0 and 0.2.0 migration lists.
 ## docs/getting-started.md
 
 Install with `pip install abstractmusic` plus the extra of each local engine (`acestep`,
-`minimax-music3-mlx`, `minimax-music3`, `heartmula`, `stable-audio-3`, `stable-audio`, `musicgen`,
-`all-apple`, `all-gpu`). `stable-audio` and `stable-audio-3` run on inference code bundled in the
-package; the `minimax-music3` and `heartmula` extras install AbstractMusic's own runtimes (no
-Diffusers or Transformers).
+`minimax-music3-mlx`, `minimax-music3`, `heartmula`, `acestep15`, `stable-audio-3`, `stable-audio`,
+`musicgen`, `all-apple`, `all-gpu`). `stable-audio` and `stable-audio-3` run on inference code
+bundled in the package; the `minimax-music3`, `heartmula` and `acestep15` extras install
+AbstractMusic's own runtimes (no Diffusers or Transformers).
 
 Credentials are the only environment variables read: `ELEVENLABS_API_KEY`, `ACEMUSIC_API_KEY` (the
 key of your ACE-Step API server), `HF_TOKEN` for gated models. Every other setting is a flag. A
@@ -176,9 +177,10 @@ configuration variable from an earlier version (for example `ABSTRACTMUSIC_DURAT
 
 There is no default engine: every command names one with `--backend` (alias `--engine`), or a
 registry model with `--model-id`. Engines: `elevenlabs`, `acemusic` (a self-hosted ACE-Step API
-server), `acestep`, `minimax-music3`, `heartmula`, `stable-audio-3`, `stable-audio`, `musicgen`,
-`diffusers` (any Diffusers audio checkpoint named with `--model-id`). Aliases: `eleven`, `11labs`;
-`ace`, `xl`; `sa3`; `minimax`, `music3`; `heart`, `heart-mula`; `remote`, `ace-music`; `hf`. Checkpoint aliases
+server), `acestep`, `acestep15`, `minimax-music3`, `heartmula`, `stable-audio-3`, `stable-audio`,
+`musicgen`, `diffusers` (any Diffusers audio checkpoint named with `--model-id`). Aliases: `eleven`,
+`11labs`; `ace`, `xl`; `ace15`, `acestep-1.5`; `sa3`; `minimax`, `music3`; `heart`, `heart-mula`;
+`remote`, `ace-music`; `hf`. Checkpoint aliases
 (`stable-audio-3-medium`, `stable-audio-3-small`, `stable-audio-open-small`, `musicgen-small`)
 combined with a different `--model-id` are an error. `abstractmusic models`,
 `abstractmusic models --needs lyrics --language fr` and `abstractmusic models --usable` show what
@@ -192,7 +194,7 @@ default), `auto` or `off` (values a planner chooses are sent only to a model tha
 `--structure-prompt` (default on, 45 s or more) adds a section map to the caption; `--lyrics` reads
 `\n` as a line break and `--lyrics-file` a UTF-8 file; `--lyrics auto` writes English template
 lyrics for a model that sings; local engines download missing weights (`acestep` not with
-`--no-download`, `minimax-music3` and `heartmula` only with `--download`). `--metadata-out auto` writes the
+`--no-download`, `minimax-music3`, `heartmula` and `acestep15` only with `--download`). `--metadata-out auto` writes the
 metadata as JSON next to the audio. Errors are one `ERROR:` line (exit 2 for a value the request
 cannot carry, 1 otherwise, 130 for Ctrl-C).
 
@@ -200,7 +202,9 @@ Python: `MusicManager(backend=...)` with `t2m(...)` or `generate_audio(...)`;
 `AceMusicBackendConfig(base_url=..., api_key=...)` targets a self-hosted ACE-Step API server. A
 first song with vocals uses `--backend minimax-music3` with lyrics whose section tags are on their
 own lines, about 1.5 to 2.5 words per second, `--download` once; a 30 s song takes 151 to 188 s
-with MLX on an Apple M5 Max. `--backend heartmula` does the same under Apache-2.0 from a
+with MLX on an Apple M5 Max. `--backend acestep15` sings lyrics from a caption with optional tempo,
+key and time signature under MIT, 10 to 600 s, in about 2 s of compute for 30 s of audio on the same
+machine (6.3 GB download with `--download`). `--backend heartmula` does the same under Apache-2.0 from a
 comma-separated tag list, up to 8 minutes at 48 kHz, 22.4 GB downloaded once with `--download`; an
 8 s song took 34 s of compute on the same machine (PyTorch MPS). The REPL starts with
 `abstractmusic --backend acestep repl`; for ACE-Step turbo keep `/shift 3` with `/steps 8`.
@@ -289,8 +293,8 @@ The public contract: `MusicManager`, `MusicBackend`, `AudioGenerationRequest`, `
 and the model registry with one capability block per model. Entry points (CLI/REPL, library,
 AbstractCore plugin) go through the manager, the capability decision and the prompt planner to
 remote backends (`elevenlabs`, `acemusic` for self-hosted ACE-Step API servers), local backends
-(`acestep`, `stable-audio`, `stable-audio-3`, `diffusers`, `musicgen`), `minimax-music3` and
-`heartmula`.
+(`acestep`, `stable-audio`, `stable-audio-3`, `diffusers`, `musicgen`), `minimax-music3`,
+`heartmula` and `acestep15`.
 
 Request lifecycle: the model named is the model that runs; the task is the named one or the
 model's own; `decide_request` checks the request against the capability block before anything is
@@ -308,9 +312,14 @@ One lock per process serializes loads and generations; a runtime used directly r
 concurrent call. The second family, `abstractmusic.runtimes.heartmula`, runs HeartMuLa with
 HeartCodec on PyTorch (CUDA, MPS, CPU): `contract`, `torch_modules` (Llama-shaped backbone and depth
 decoder, the codec's quantizer, flow estimator and decoder), `torch_runtime` and `weights` (three
-repositories); shared primitives live in `abstractmusic.runtimes.torch_common`, and each module's
-parameter plan is checked against the checkpoint headers. Priorities through AbstractCore: ACE-Step
-30, MiniMax-Music3 20, HeartMuLa 15, Stable Audio 3 10, Stable Audio 8, Diffusers 0, ElevenLabs -5,
+repositories). The third family, `abstractmusic.runtimes.acestep15`, runs the native-layout
+ACE-Step 1.5 turbo repository without Diffusers (Qwen3 text encoder, lyric and timbre encoders, the
+diffusion transformer with alternating sliding and full attention, the Oobleck VAE decoder in
+tiles, the wavelet-domain correction). Shared primitives live in
+`abstractmusic.runtimes.torch_common` (its attention passes an explicit causal mask on MPS, where
+PyTorch's fused causal kernel is wrong in bfloat16), and each module's parameter plan is checked
+against the checkpoint headers. Priorities through AbstractCore: ACE-Step 30, ACE-Step 1.5 25,
+MiniMax-Music3 20, HeartMuLa 15, Stable Audio 3 10, Stable Audio 8, Diffusers 0, ElevenLabs -5,
 ACE Music -10.
 
 Boundaries: provider-specific logic stays in backends; text planning is a separate layer and never
@@ -328,7 +337,8 @@ choose and records the choice; a failure on MPS is an error unless one CPU retry
 MiniMax-Music3 runs large components in bfloat16 and the condition encoder and vocoder in float32,
 refuses float16, raises on non-finite values, and its MLX runtime can load the language model with
 8-bit weights (`--lm-bits 8`). HeartMuLa runs its language model in bfloat16 on a GPU and float32 on
-the CPU, its codec always in float32, and refuses float16.
+the CPU, its codec always in float32, and refuses float16. ACE-Step 1.5 runs its transformers in
+bfloat16 on a GPU and float32 on the CPU, its VAE decoder always in float32, and refuses float16.
 
 ---
 
@@ -437,7 +447,11 @@ engine runs any Diffusers audio checkpoint named with `--model-id`.
 
 Catalogue entries this package cannot run (`abstractmusic models --all`): `acemusic/ace-step-api`
 (status `retired-hosted-endpoint`; the backend works with a self-hosted ACE-Step API server);
-native-layout ACE-Step checkpoints; YuE, TinyMozart and Omni2Sound as tracked candidates.
+the non-distilled native-layout ACE-Step checkpoints (`acestep-v15-base`, `-sft`); YuE, TinyMozart
+and Omni2Sound as tracked candidates. `ACE-Step/Ace-Step1.5` (engine `acestep15`) is runnable:
+songs with vocals or instrumentals from 10 to 600 s from a caption, lyrics, tempo, key and time
+signature, 48 kHz stereo, AbstractMusic-owned PyTorch runtime (6.33 GB in nine files, downloaded on
+request), smoke-validated on Apple MPS, MIT (`commercial_use: allowed`).
 `HeartMuLa/HeartMuLa-oss-3B-happy-new-year` (engine `heartmula`) is runnable: songs with vocals or
 instrumentals up to 480 s from style tags and lyrics, 48 kHz stereo, AbstractMusic-owned PyTorch
 runtime over three repositories (22.4 GB, downloaded on request), smoke-validated on Apple MPS,
@@ -599,6 +613,55 @@ repositories.
 
 ---
 
+## docs/acestep15.md
+
+`acestep15` (backend id `abstractmusic:acestep15`, aliases `ace15`, `ace-15`, `acestep-1.5`,
+`acestep1.5`, `ace-step-1.5`, `ace-step-15`; Python `AceStep15Backend`, `AceStep15BackendConfig`)
+runs the native-layout repository `ACE-Step/Ace-Step1.5` (the guidance-distilled turbo diffusion
+transformer, its Oobleck VAE and Qwen3-Embedding-0.6B; MIT, the text encoder Apache-2.0) on
+AbstractMusic's own PyTorch runtime (`abstractmusic.runtimes.acestep15`; CUDA, MPS or CPU; no
+Diffusers, Transformers or upstream code). Output: WAV, 48 kHz stereo, peak-normalised to -1 dBFS,
+exactly the requested duration from 10 to 600 s. How it works: the caption, the metas (tempo, time
+signature, key, duration or `N/A`) and the lyrics (under a `# Languages` header) are written into
+the model's prompt templates and tokenized with the repository's Qwen2 tokenizer; the caption runs
+through the Qwen3 encoder, the lyrics through an 8-layer lyric encoder, a constant timbre token
+(from the shipped silence latent) sits between them; the 24-layer diffusion transformer predicts a
+flow-matching velocity for 25 Hz latents over 8 Euler steps on a shift-3 schedule with the
+reference's wavelet-domain correction (DCW), no classifier-free guidance; the Oobleck decoder
+renders 1920 samples per frame in tiles of 256 frames with 32 of context. Every network was checked
+against the reference in float32 (text encoder exact, VAE 9e-6, one velocity 1.3e-5, the full
+sampler 5e-5 without and 1.4e-3 with DCW).
+
+Install `abstractmusic[acestep15]` (NumPy, Torch 2.3+, Safetensors, Tokenizers, Hugging Face Hub).
+One model; `--model-id` anything else is refused (`ACE-Music/Ace-Step1.5`, the redirect, is
+accepted); the Diffusers XL conversions run on `acestep`, `acestep-v15-base`/`-sft` on neither.
+Weights (6.33 GB, nine files; the 5 Hz planner folder is not fetched) download only with
+`--download` (`local_files_only=False`); a missing file is a `ModelWeightsMissingError` naming the
+files and the commands. The caption is sent as written; `--style` words are appended; `--bpm`
+(30 to 300), `--keyscale` (`F# minor`) and `--timesignature` (2, 3, 4, 6) go into the metas;
+`--vocal-language` (49 ISO codes or English names, default `en`) into the lyrics header; lyrics are
+sent as written with `[Section]` tags; `--instrumental` sends `[Instrumental]` (refused with
+lyrics); 256 prompt and 2048 lyric tokens, counted before any load. Duration: exact, 10 to 600 s,
+and part of the prompt (a longer request with the same seed is a different song). Seeds: 0 to
+4294967295, drawn on the CPU; latents match across devices to cosine 0.99. Settings: `steps` 8
+(1 to 20; `--steps`, `num_inference_steps`), `shift` 3 (1, 2, 3), `dcw` on; no guidance scale (a
+value other than 1.0 is refused). Runtime `torch` only; device `auto` picks CUDA, then MPS, then
+CPU; dtype `auto` is bfloat16 for the transformers on a GPU, float32 on the CPU, the VAE always
+float32; float16 refused. Measured on an Apple M5 Max (MPS, warm shaders): 30 s in 2.1 s of compute
+(0.2 encode, 0.9 diffusion, 1.0 VAE), 120 s in 11.5 s, 600 s in 74.2 s; 5.5 GB resident; the first
+run of a fresh install took 8.4 s for 30 s (shader compilation). CUDA was not run. Metadata:
+`caption`, `caption_additions`, `lyrics_sent`, `vocal_language`, `bpm`/`keyscale`/`timesignature`,
+`text_tokens`, `frames`, `shift`, `dcw`, `timings` (`encode`, `diffusion`, `vae`, `total`),
+`runtime_info`, `runtime_details` (prompt as sent, timesteps, VAE tiles, `peak_before_normalization`,
+`normalization_gain`), `license` MIT. Refused: negative prompt, composition plan, minimum duration,
+guidance scale, non-WAV, sample rate other than 48000, unknown extras, blank prompt, over-long
+text, `lyrics="auto"` sent directly. AbstractCore: priority 25, keys `music_runtime`,
+`music_device`, `music_torch_dtype`, `music_duration_s`, `music_num_inference_steps`,
+`music_revision`, `music_shift`, `music_dcw`, `music_vocal_language` (`music_acestep15_*` wins);
+the declared download lists exactly the nine files.
+
+---
+
 ## docs/faq.md
 
 There is no default engine because a command that silently ran a model you did not choose would
@@ -606,8 +669,9 @@ also silently decide what happens to your lyrics, duration and format. A command
 may now fail because nothing is dropped, replaced or cut any more; the changelog lists every such
 change. Environment variables carry credentials only. The fast tests use stand-in pipelines, real
 checkpoint headers and small random checkpoints; real-model checks are opt-in. `minimax-music3`,
-`heartmula` and `acestep` sing lyrics locally (`abstractmusic models --needs lyrics`); HeartMuLa is
-the Apache-2.0 one (tags and lyrics, up to 8 minutes, PyTorch, about 4 s of compute per second of
+`heartmula`, `acestep15` and `acestep` sing lyrics locally (`abstractmusic models --needs lyrics`);
+ACE-Step 1.5 is the fast MIT one (a 30 s song in about 2 s of compute on an Apple M5 Max, with tempo,
+key and time signature as inputs); HeartMuLa is the Apache-2.0 one (tags and lyrics, up to 8 minutes, PyTorch, about 4 s of compute per second of
 audio on an Apple M5 Max). MiniMax-Music3 takes
 minutes per song (151 to 188 s for 30 s with MLX, 247 to 287 s with MPS on an Apple M5 Max; no
 NVIDIA timings published). Its licence permits commercial use under conditions
@@ -663,6 +727,15 @@ model cannot do, 1 a failure while running.
   exact on 6 of 8 through `--keyscale`; vocal sounds in instrumentals (no recognizable singing on 7
   of 14 clips, 4 s or more on 3 of 14); non-finite audio (`--dtype float32`); slow runs
   (`device=cpu` on the run line).
+- ACE-Step 1.5: weights not complete (6.3 GB, nine files; run once with `--download`); `Optional
+  dependency missing: torch` (install `abstractmusic[acestep15]`; no MLX runtime); one model only
+  (`acestep` refuses `ACE-Step/Ace-Step1.5` naming `acestep15`; `acestep-v15-base`/`-sft` run
+  nowhere); requests refused before generation (`--guidance-scale`, negative prompt, composition
+  plan, minimum duration, non-WAV, sample rate other than 48000, under 10 s or over 600 s, lyrics
+  with `--instrumental`, tempo, key, time signature or language outside the accepted forms, 256
+  prompt or 2,048 lyric tokens exceeded); out of memory (5.5 GB plus activations; a shorter
+  duration); non-finite audio (`--dtype float32`, another device); speed (about 2 s for 30 s on
+  MPS, 8 s on the first run that compiles the shaders, 74 s for 10 minutes).
 - HeartMuLa: weights not complete (22.4 GB over three repositories; run once with `--download`);
   `Optional dependency missing: torch` (install `abstractmusic[heartmula]`; no MLX runtime); one
   model only; requests refused before generation (`--bpm`, `--keyscale`, `--timesignature`,
@@ -694,7 +767,13 @@ environment) and GitHub Pages (`github-pages` environment).
 
 ## CHANGELOG.md
 
-User-visible changes only. 0.3.0: through AbstractCore, a backend the plugin builds never downloads
+User-visible changes only. Unreleased: the `acestep15` backend (the native-layout ACE-Step 1.5
+turbo checkpoint, MIT, on a package-owned PyTorch runtime; tempo, key, time signature and vocal
+language as inputs; 6.33 GB download of nine files; priority 25 through AbstractCore) and the
+`heartmula` backend (HeartMuLa with HeartCodec, Apache-2.0, on a package-owned PyTorch runtime;
+22.4 GB over three repositories; priority 15), both with runnable registry records; the shared
+attention helper passes an explicit causal mask on MPS (the fused kernel is wrong in bfloat16);
+the pre-generation length line is printed for every song engine. 0.3.0: through AbstractCore, a backend the plugin builds never downloads
 (missing or incomplete weights raise `ModelWeightsMissingError`); a model is usable only when
 everything its declared download states is on the machine; the plugin states each local model's
 download in its model declaration; `list_models` lists every declared model with `usable` and

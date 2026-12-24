@@ -222,7 +222,7 @@ def test_plugin_registers_backend_factory():
 
     reg = _Registry()
     register(reg)
-    assert len(reg.registrations) == 8
+    assert len(reg.registrations) == 9
     backend_ids = {r["backend_id"] for r in reg.registrations}
     assert backend_ids == {
         "abstractmusic:acemusic",
@@ -232,6 +232,7 @@ def test_plugin_registers_backend_factory():
         "abstractmusic:stable-audio-3",
         "abstractmusic:minimax-music3",
         "abstractmusic:heartmula",
+        "abstractmusic:acestep15",
         "abstractmusic:diffusers",
     }
     priorities = {r["backend_id"]: r["priority"] for r in reg.registrations}
@@ -239,6 +240,7 @@ def test_plugin_registers_backend_factory():
     assert priorities["abstractmusic:acemusic"] < min(v for k, v in priorities.items() if k != "abstractmusic:acemusic")
     assert sorted(priorities, key=priorities.get, reverse=True) == [
         "abstractmusic:acestep",
+        "abstractmusic:acestep15",
         "abstractmusic:minimax-music3",
         "abstractmusic:heartmula",
         "abstractmusic:stable-audio-3",

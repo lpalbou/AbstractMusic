@@ -21,7 +21,8 @@ pip install "abstractmusic @ git+https://github.com/lpalbou/AbstractMusic"
 Install the extra of each local engine you want to run:
 
 ```bash
-pip install "abstractmusic[acestep]"             # ACE-Step XL checkpoints
+pip install "abstractmusic[acestep15]"           # ACE-Step 1.5 songs (MIT), CUDA / Apple MPS / CPU (PyTorch)
+pip install "abstractmusic[acestep]"             # ACE-Step XL checkpoints (Diffusers)
 pip install "abstractmusic[minimax-music3-mlx]"  # MiniMax-Music3, Apple silicon (MLX)
 pip install "abstractmusic[minimax-music3]"      # MiniMax-Music3, CUDA / Apple MPS / CPU (PyTorch)
 pip install "abstractmusic[heartmula]"           # HeartMuLa songs (Apache-2.0), CUDA / Apple MPS / CPU (PyTorch)
@@ -40,8 +41,9 @@ pip install "abstractmusic[all-gpu]"             # every CUDA runtime
   `transformers`): `minimax-music3` adds NumPy (1.26 or later), Torch (2.3 or later), Safetensors,
   Tokenizers and Hugging Face Hub; `minimax-music3-mlx` adds MLX (0.24.2 or later, macOS arm64 only),
   NumPy, Tokenizers and Hugging Face Hub.
-- The `heartmula` extra installs the same five packages as `minimax-music3` for AbstractMusic's own
-  HeartMuLa runtime (PyTorch only; no `heartlib`, `diffusers` or `transformers`).
+- The `heartmula` and `acestep15` extras install the same five packages as `minimax-music3` for
+  AbstractMusic's own HeartMuLa and ACE-Step 1.5 runtimes (PyTorch only; no `heartlib`,
+  `diffusers` or `transformers`).
 
 ## Credentials
 
@@ -70,11 +72,12 @@ abstractmusic models --usable                        # those you can run here no
 ```
 
 The engines: `elevenlabs` (remote, ElevenLabs Music), `acemusic` (remote, a self-hosted ACE-Step API
-server), `acestep`, `minimax-music3`, `heartmula`, `stable-audio-3`, `stable-audio` (Stable Audio
-Open Small), `musicgen`, and `diffusers` (any Diffusers audio checkpoint you name with
+server), `acestep`, `acestep15`, `minimax-music3`, `heartmula`, `stable-audio-3`, `stable-audio`
+(Stable Audio Open Small), `musicgen`, and `diffusers` (any Diffusers audio checkpoint you name with
 `--model-id`). Aliases: `eleven` and `11labs` for `elevenlabs`; `ace` and `xl` for `acestep`; `sa3`
 for `stable-audio-3`; `minimax` and `music3` for `minimax-music3`; `heart` and `heart-mula` for
-`heartmula`; `remote` and `ace-music` for `acemusic`; `hf` for `diffusers`. Some aliases also select a checkpoint (`stable-audio-3-medium`, `stable-audio-3-small`,
+`heartmula`; `ace15` and `acestep-1.5` for `acestep15`; `remote` and `ace-music` for `acemusic`;
+`hf` for `diffusers`. Some aliases also select a checkpoint (`stable-audio-3-medium`, `stable-audio-3-small`,
 `stable-audio-open-small`, `musicgen-small`); combined with a different `--model-id` they are an
 error.
 
@@ -92,6 +95,7 @@ abstractmusic t2m --model-id stabilityai/stable-audio-3-small-sfx --duration 3 -
 abstractmusic --backend stable-audio t2m "A heavy wooden door slam, close-mic, natural room tail" --duration 11 --out slam.wav
 abstractmusic --backend minimax-music3 t2m "Instrumental cinematic piece, solo piano and soft strings, no vocals" --duration 30 --out piano.wav
 abstractmusic --backend heartmula t2m "lofi hip hop, mellow piano, vinyl crackle, instrumental" --instrumental --duration 30 --download --out lofi.wav
+abstractmusic --backend acestep15 t2m "warm jazz trio, brushed drums, upright bass, late night" --instrumental --bpm 90 --keyscale "Bb major" --duration 60 --download --out jazz.wav
 abstractmusic --backend acestep t2m "heroic fantasy epic music" --enhance-prompt --auto-lyrics --print-plan --duration 30 --out epic.wav
 abstractmusic --backend acestep t2m "heroic fantasy epic instrumental music" --instrumental --print-plan --duration 120 --out epic.wav
 abstractmusic --backend acestep t2m "raw prompt only" --text-planner off --duration 30 --out raw.wav
@@ -102,7 +106,7 @@ What the CLI does with a command:
 - **Format and output path.** The format defaults to the model's own (WAV for the local models, MP3
   for ElevenLabs); `--out` defaults to `out.<format>`. A format the model does not write is an error.
 - **Duration.** `--duration` defaults to the model's own default length: 10 s for ACE-Step and MusicGen, 30 s
-  for MiniMax-Music3, HeartMuLa and the Stable Audio 3 music checkpoints, 5 s for
+  for MiniMax-Music3, HeartMuLa, ACE-Step 1.5 and the Stable Audio 3 music checkpoints, 5 s for
   `stabilityai/stable-audio-3-small-sfx`, 11 s for Stable Audio Open Small, and 10 s where the
   registry states none (ElevenLabs, an ACE-Step API server, an unlisted Diffusers checkpoint).
   Local models return exactly the requested length. A duration outside a model's limits is an error.
@@ -122,8 +126,8 @@ What the CLI does with a command:
   UTF-8 file, one sung line per line. `--lyrics auto` (or `--auto-lyrics`) writes simple template
   lyrics in English for a model that sings.
 - **Downloads.** Local engines download missing Hugging Face weights. `acestep` does not when you
-  pass `--no-download`; `minimax-music3` and `heartmula` download only with an explicit
-  `--download`. The other engines do not read these two options and refuse them.
+  pass `--no-download`; `minimax-music3`, `heartmula` and `acestep15` download only with an
+  explicit `--download`. The other engines do not read these two options and refuse them.
 
 `t2m` prints the output path on stdout and a one-line run summary on stderr (backend, model,
 runtime, device, dtype, audio length, sample rate and channels, wall time, seed, and stage timings
@@ -199,6 +203,20 @@ abstractmusic --backend heartmula t2m \
 The song is exactly as long as `--duration` (the model is kept from ending it early unless you pass
 `--allow-early-end`). On an Apple M5 Max (PyTorch MPS) an 8 s song took 34 s of compute. See
 [HeartMuLa](heartmula.md).
+
+`acestep15` is the fast one: ACE-Step 1.5 (MIT) renders a 30 s song in about two seconds of compute
+on the same machine (once the GPU shaders are warm), from a caption, lyrics and optional tempo, key and time signature, 10 s to 10
+minutes at 48 kHz. Its 6.3 GB download also needs `--download` (Python:
+`AceStep15BackendConfig(local_files_only=False)`):
+
+```bash
+abstractmusic --backend acestep15 t2m \
+  "upbeat pop rock, female vocals, electric guitar, driving drums" \
+  --lyrics "[Verse]\nWe ride the night on open roads\n[Chorus]\nHold on tight, we're never slowing down" \
+  --duration 30 --seed 42 --bpm 128 --download --out pop.wav
+```
+
+See [ACE-Step 1.5](acestep15.md).
 
 ## Interactive REPL
 

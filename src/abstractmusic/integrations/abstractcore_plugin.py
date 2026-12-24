@@ -63,6 +63,7 @@ _BACKEND_ID_TO_KIND = {
     "abstractmusic:stable-audio-3": "stable-audio-3",
     "abstractmusic:minimax-music3": "minimax-music3",
     "abstractmusic:heartmula": "heartmula",
+    "abstractmusic:acestep15": "acestep15",
     "abstractmusic:diffusers": "diffusers",
 }
 
@@ -149,6 +150,7 @@ _RUNTIME_IMPORTS_BY_EXTRA = {
     "minimax-music3": ("numpy", "torch", "safetensors", "tokenizers", "huggingface_hub"),
     "minimax-music3-mlx": ("mlx", "numpy", "tokenizers", "huggingface_hub"),
     "heartmula": ("numpy", "torch", "safetensors", "tokenizers", "huggingface_hub"),
+    "acestep15": ("numpy", "torch", "safetensors", "tokenizers", "huggingface_hub"),
 }
 
 _MINIMAX_MUSIC3_MODEL_ID = "MiniMaxAI/MiniMax-Music3"
@@ -340,6 +342,7 @@ _BACKEND_PREFIX = {
     "stable-audio-3": "stable_audio_3",
     "minimax-music3": "minimax",
     "heartmula": "heartmula",
+    "acestep15": "acestep15",
 }
 
 
@@ -458,6 +461,7 @@ _BACKEND_SETTINGS: Dict[str, Tuple[Tuple[str, bool], ...]] = {
                   "silence_after_song_end", "fade_out_s")
     ),
     "heartmula": tuple((n, True) for n in (*_LOCAL_COMMON, "revision", "runtime", "memory_mode", "allow_early_end")),
+    "acestep15": tuple((n, True) for n in (*_LOCAL_COMMON, "revision", "runtime", "shift", "dcw", "vocal_language") if n != "guidance_scale"),
 }
 #: Request keywords that set one of those settings for one generation.
 _REQUEST_SETTING = {"model": "model_id", "model_id": "model_id", "seconds": "duration_s"}
@@ -2848,6 +2852,57 @@ class _AbstractMusicHeartMuLaCapability(_AbstractMusicCapabilityBase):
         return HeartMuLaBackend(config=cfg)
 
 
+class _AbstractMusicAceStep15Capability(_AbstractMusicCapabilityBase):
+    """AbstractCore MusicCapability using AbstractMusic's own ACE-Step 1.5 runtime (MIT songs)."""
+
+    backend_id = "abstractmusic:acestep15"
+
+    def _get_backend(self):
+        if self._backend is not None:
+            return self._backend
+
+        try:
+            return super()._get_backend()
+        except NotImplementedError:
+            pass
+
+        self._backend = self._build_backend_for_model(self._configured_model("acestep15") or None)
+        return self._backend
+
+    def _canonical_model(self, model_id: str) -> str:
+        from ..backends.acestep15 import _canonical_model_id
+
+        return _canonical_model_id(model_id)
+
+    def _build_backend_for_model(self, model_id: Optional[str]):
+        """An ACE-Step 1.5 backend (cheap: no runtime import, weights load on first use)."""
+
+        from ..backends.acestep15 import AceStep15Backend, AceStep15BackendConfig
+
+        owner, kind = self._owner, "acestep15"
+        defaults = AceStep15BackendConfig.__dataclass_fields__
+        settings = dict(
+            model_id=str(model_id) if model_id else None,
+            runtime=_choice_setting(owner, kind, "runtime", "auto", ("auto", "torch")),
+            device=_text_setting(owner, kind, "device", "auto"),
+            dtype=_text_setting(owner, kind, "torch_dtype", "auto"),
+            duration_s=_float_setting(owner, kind, "duration_s", defaults["duration_s"].default),
+            steps=_int_setting(owner, kind, "num_inference_steps", defaults["steps"].default),
+            shift=_float_setting(owner, kind, "shift", defaults["shift"].default),
+            dcw=_bool_setting(owner, kind, "dcw", defaults["dcw"].default),
+            vocal_language=_text_setting(owner, kind, "vocal_language", None),
+            revision=_text_setting(owner, kind, "revision", None),
+            # Discovery only offers this model once its weights are cached; a download of
+            # 6.3 GB never starts from inside a capability call.
+            local_files_only=True,
+        )
+        try:
+            cfg = AceStep15BackendConfig(**settings)
+        except ValueError as e:
+            raise MusicConfigError(f"{e}{_settings_hint(owner, kind)}") from e
+        return AceStep15Backend(config=cfg)
+
+
 class _AbstractMusicStableAudioCapability(_AbstractMusicCapabilityBase):
     """AbstractCore MusicCapability using Stable Audio Open Small (model code bundled in this package)."""
 
@@ -2956,6 +3011,20 @@ def register(registry: Any) -> None:
     )
 
     registry.register_music_backend(
+        backend_id=_AbstractMusicAceStep15Capability.backend_id,
+        factory=lambda owner, _cls=_AbstractMusicAceStep15Capability: _cls(owner, registry=registry),
+        priority=25,
+        description="AbstractMusic ACE-Step 1.5 path (package-owned PyTorch runtime on CUDA/MPS/CPU, no diffusers): "
+        "caption + lyrics to songs with vocals or instrumentals, 10 to 600 s, 48 kHz stereo, MIT weights.",
+        config_hint="Optional: music_model_id='ACE-Step/Ace-Step1.5' (the only model; local paths are rejected), "
+        "music_device='auto'/'cuda'/'mps'/'cpu', music_torch_dtype='auto'/'bfloat16'/'float32' (float16 refused), "
+        "music_duration_s (default 30, 10 to 600), music_num_inference_steps (Euler steps, 1 to 20, default 8), "
+        "music_acestep15_shift (1, 2 or 3; default 3), music_acestep15_dcw (default true), music_acestep15_vocal_language "
+        "(default en). No guidance scale: the turbo checkpoint is guidance-distilled. Needs the acestep15 extra and the "
+        "repository in the Hugging Face cache (6.3 GB). License: MIT (commercial use allowed).",
+    )
+
+    registry.register_music_backend(
         backend_id=_AbstractMusicHeartMuLaCapability.backend_id,
         factory=lambda owner, _cls=_AbstractMusicHeartMuLaCapability: _cls(owner, registry=registry),
         priority=15,
@@ -3048,6 +3117,11 @@ def _model_download(kind: str, model_id: str) -> Optional[Dict[str, Any]]:
         from ..backends.acestep import DOWNLOAD_ALLOW_PATTERNS as patterns
 
         return {"allow_patterns": list(patterns) if patterns else None}
+    if kind == "acestep15":
+        from ..backends.acestep15 import DOWNLOAD_ALLOW_PATTERNS as patterns
+
+        # One repository: the turbo transformer folder, the VAE folder and the text encoder folder.
+        return {"allow_patterns": list(patterns)}
     if kind == "stable-audio-3":
         from ..backends.stable_audio_3 import DOWNLOAD_ALLOW_PATTERNS as patterns
 

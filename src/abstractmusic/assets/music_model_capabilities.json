@@ -1144,25 +1144,52 @@
     {
       "id": "ACE-Step/Ace-Step1.5",
       "provider": "ACE-Step",
-      "backend_kinds": ["acestep"],
+      "backend_kinds": [
+        "acestep15"
+      ],
       "recommended": false,
-      "status": "incompatible-native-runtime-layout",
+      "default_for_backend": true,
+      "status": "smoke-validated-mps-bf16",
+      "caption_sensitive": false,
       "official_8bit_available": false,
-      "preferred_precision": "native ACE-Step runtime checkpoint; not loadable through AceStepPipeline",
-      "dependency_extra": "acestep",
+      "preferred_precision": "bfloat16 for the transformers (text encoder, condition encoder, diffusion transformer) on CUDA and MPS (float32 on the CPU), float32 for the VAE decoder; float16 refused",
+      "dependency_extra": "acestep15",
+      "dependency_extras": [
+        "acestep15"
+      ],
       "source_url": "https://huggingface.co/ACE-Step/Ace-Step1.5",
-      "notes": "Official ACE-Step checkpoint published in the native transformers repository layout (config.json + modeling code, no model_index.json). It cannot be loaded by the public `acestep` backend, which uses Diffusers `AceStepPipeline.from_pretrained`. Kept in the catalog as provider knowledge; for local generation through AbstractMusic use one of the official XL `-diffusers` conversions, which are larger checkpoints.",
+      "notes": "The native-layout ACE-Step 1.5 repository (the guidance-distilled turbo diffusion transformer, its Oobleck VAE and Qwen3-Embedding-0.6B; 6.33 GB in one repository, downloaded only on explicit request). A caption plus lyrics to a song with vocals, or an instrumental, 48 kHz stereo, 10 to 600 s. AbstractMusic owns the inference runtime under abstractmusic.runtimes.acestep15 (PyTorch on CUDA, MPS and CPU; numpy, safetensors and tokenizers; no diffusers, transformers or upstream code): text2music only, 8 Euler steps on the shift-3 schedule with the wavelet-domain differential correction the reference applies; the timbre branch is fed the reference's silence latent (no reference audio), the 5 Hz language-model planner of the upstream project is not used. Validated on real weights: every network matches the checkpoint's own modeling code or diffusers in float32 (text encoder 0 difference, VAE 9e-6, one velocity 1.3e-5, the full 8-step sampler 5e-5 without and 1.4e-3 with the correction), and 30 s, 120 s and 600 s clips were generated on Apple MPS in bfloat16 (harmonic ratio 0.58 to 0.64, voiced frames 99 to 100%, no clipping, no broadband repetition: tonal, structured audio; not listened to). The reference peak-normalises every clip to -1 dBFS; so does this runtime. Lyric recall, language, tempo and key adherence are not measured. Status is smoke-validated: a wider validation run is pending (backlog 056). Hugging Face redirects ACE-Step/Ace-Step1.5 to ACE-Music/Ace-Step1.5; the Diffusers conversions (ACE-Step/acestep-v15-xl-*-diffusers) run on the acestep backend.",
       "deprecation": null,
       "capabilities": {
         "schema_version": 1,
-        "tasks": ["text_to_music", "audio_to_audio", "inpainting"],
+        "tasks": [
+          "text_to_music"
+        ],
         "inputs": {
-          "prompt": {"support": "native", "range": null, "default": null, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": null, "note": "caption (https://raw.githubusercontent.com/ace-step/ACE-Step-1.5/main/docs/en/INFERENCE.md)."},
-          "lyrics": {"support": "native", "range": null, "default": null, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": null, "note": "'Use \"[Instrumental]\" for instrumental tracks' (https://raw.githubusercontent.com/ace-step/ACE-Step-1.5/main/docs/en/INFERENCE.md)."},
-          "section_tags": {
+          "prompt": {
             "support": "native",
+            "note": "The caption; the runtime wraps it in the reference's instruction template with a metas block (bpm, time signature, key, duration; N/A when not given).",
             "range": null,
             "default": null,
+            "values": null,
+            "adherence": null,
+            "requires": null,
+            "excludes": null,
+            "model_supports": null
+          },
+          "lyrics": {
+            "support": "native",
+            "note": "Sent as written with their [Verse]/[Chorus] section tags under a language header; '[Instrumental]' when absent. Recall is not measured.",
+            "range": null,
+            "default": null,
+            "values": null,
+            "adherence": null,
+            "requires": null,
+            "excludes": null,
+            "model_supports": null
+          },
+          "section_tags": {
+            "support": "native",
             "values": [
               "intro",
               "verse",
@@ -1179,77 +1206,412 @@
               "fade out",
               "silence"
             ],
+            "note": "The tutorial's common structure tags; tags combine with '-', e.g. [Chorus - anthemic] (https://raw.githubusercontent.com/ace-step/ACE-Step-1.5/main/docs/en/Tutorial.md).",
+            "range": null,
+            "default": null,
+            "adherence": null,
+            "requires": null,
+            "excludes": null,
+            "model_supports": null
+          },
+          "vocal_language": {
+            "support": "native",
+            "values": [
+              "ar",
+              "az",
+              "bg",
+              "bn",
+              "ca",
+              "cs",
+              "da",
+              "de",
+              "el",
+              "en",
+              "es",
+              "fa",
+              "fi",
+              "fr",
+              "he",
+              "hi",
+              "hr",
+              "ht",
+              "hu",
+              "id",
+              "is",
+              "it",
+              "ja",
+              "ko",
+              "la",
+              "lt",
+              "ms",
+              "ne",
+              "nl",
+              "no",
+              "pa",
+              "pl",
+              "pt",
+              "ro",
+              "ru",
+              "sa",
+              "sk",
+              "sr",
+              "sv",
+              "sw",
+              "ta",
+              "te",
+              "th",
+              "tl",
+              "tr",
+              "uk",
+              "ur",
+              "vi",
+              "zh"
+            ],
+            "note": "An ISO 639-1 code (or its English name) written into the lyric branch's '# Languages' header; default en. The reference's list; its three-letter 'yue' (Cantonese) is accepted by the backend but cannot be listed in this schema.",
+            "range": null,
+            "default": null,
+            "adherence": null,
+            "requires": null,
+            "excludes": null,
+            "model_supports": null
+          },
+          "negative_prompt": {
+            "support": "unsupported",
+            "note": "Refused by the backend: the diffusion transformer has no negative input (the upstream planner's lm_negative_prompt is not part of this runtime).",
+            "range": null,
+            "default": null,
+            "values": null,
+            "adherence": null,
+            "requires": null,
+            "excludes": null,
+            "model_supports": null
+          },
+          "reference_audio": {
+            "support": "unsupported",
+            "note": "The model's timbre branch exists but this runtime feeds it the published silence latent: no reference-audio input.",
+            "range": null,
+            "default": null,
+            "values": null,
+            "adherence": null,
+            "requires": null,
+            "excludes": null,
+            "model_supports": true
+          },
+          "source_audio": {
+            "support": "unsupported",
+            "note": "Cover and repaint are not implemented here.",
+            "range": null,
+            "default": null,
+            "values": null,
+            "adherence": null,
+            "requires": null,
+            "excludes": null,
+            "model_supports": true
+          },
+          "video": {
+            "support": "unsupported",
+            "range": null,
+            "default": null,
+            "values": null,
             "adherence": null,
             "requires": null,
             "excludes": null,
             "model_supports": null,
-            "note": "The tutorial's common structure tags; tags combine with '-', e.g. [Chorus - anthemic] (https://raw.githubusercontent.com/ace-step/ACE-Step-1.5/main/docs/en/Tutorial.md)."
+            "note": null
           },
-          "vocal_language": {"support": null, "range": null, "default": null, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": null, "note": null},
-          "negative_prompt": {"support": null, "range": null, "default": null, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": null, "note": "None for the DiT; the language model planner has lm_negative_prompt (https://raw.githubusercontent.com/ace-step/ACE-Step-1.5/main/docs/en/INFERENCE.md)."},
-          "reference_audio": {"support": "native", "range": null, "default": null, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": null, "note": "reference_audio for style/timbre (https://raw.githubusercontent.com/ace-step/ACE-Step-1.5/main/docs/en/INFERENCE.md)."},
-          "source_audio": {"support": "native", "range": null, "default": null, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": null, "note": "src_audio for cover and repaint; extract, lego and complete for base only (https://raw.githubusercontent.com/ace-step/ACE-Step-1.5/main/docs/en/INFERENCE.md, https://raw.githubusercontent.com/ace-step/ACE-Step-1.5/main/README.md)."},
-          "video": {"support": "unsupported", "range": null, "default": null, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": null, "note": null},
-          "composition_plan": {"support": null, "range": null, "default": null, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": null, "note": null}
+          "composition_plan": {
+            "support": "unsupported",
+            "note": "Refused by the backend; put sections into the lyrics and styles into the caption.",
+            "range": null,
+            "default": null,
+            "values": null,
+            "adherence": null,
+            "requires": null,
+            "excludes": null,
+            "model_supports": null
+          }
         },
         "content": {
-          "vocals": {"support": "supported", "how": "lyrics", "values": ["en", "es", "fr", "de", "it", "pt", "zh", "ja", "ko", "hi", "bn", "ar", "tr", "th", "vi", "sv", "nl", "pl", "he"], "note": "'50+ languages'; the listed ones are those the musicians' guide names (https://raw.githubusercontent.com/ace-step/ACE-Step-1.5/main/docs/en/ace_step_musicians_guide.md; Cantonese is under zh)."},
-          "instrumental": {"support": "supported", "how": "lyrics '[Instrumental]' or instrumental=True", "values": null, "note": "https://raw.githubusercontent.com/ace-step/ACE-Step-1.5/main/docs/en/INFERENCE.md"}
+          "vocals": {
+            "support": "supported",
+            "how": "lyrics",
+            "values": [
+              "ar",
+              "az",
+              "bg",
+              "bn",
+              "ca",
+              "cs",
+              "da",
+              "de",
+              "el",
+              "en",
+              "es",
+              "fa",
+              "fi",
+              "fr",
+              "he",
+              "hi",
+              "hr",
+              "ht",
+              "hu",
+              "id",
+              "is",
+              "it",
+              "ja",
+              "ko",
+              "la",
+              "lt",
+              "ms",
+              "ne",
+              "nl",
+              "no",
+              "pa",
+              "pl",
+              "pt",
+              "ro",
+              "ru",
+              "sa",
+              "sk",
+              "sr",
+              "sv",
+              "sw",
+              "ta",
+              "te",
+              "th",
+              "tl",
+              "tr",
+              "uk",
+              "ur",
+              "vi",
+              "zh"
+            ],
+            "note": "'50+ languages' (https://raw.githubusercontent.com/ace-step/ACE-Step-1.5/main/README.md); the codes the reference accepts. Not measured here."
+          },
+          "instrumental": {
+            "support": "supported",
+            "how": "no lyrics, or instrumental=True (the model receives '[Instrumental]')",
+            "note": "'Use \"[Instrumental]\" for instrumental tracks' (https://raw.githubusercontent.com/ace-step/ACE-Step-1.5/main/docs/en/INFERENCE.md); how reliably the result is free of singing is not measured.",
+            "values": null
+          }
         },
         "output": {
-          "formats": ["wav"],
-          "sample_rates_hz": [48000],
+          "formats": [
+            "wav"
+          ],
+          "sample_rates_hz": [
+            48000
+          ],
           "channels": 2,
           "max_duration_s": 600,
           "min_duration_s": 10,
-          "default_duration_s": null,
-          "duration_semantics": null,
+          "default_duration_s": 30,
+          "duration_semantics": "exact",
+          "note": "The result has the requested length: latent frames at 25 Hz (1920 samples each) are rendered to cover it and the audio is trimmed to the exact sample count (30 s -> 1,440,000 samples). 10 to 600 s per the reference (https://raw.githubusercontent.com/ace-step/ACE-Step-1.5/main/docs/en/INFERENCE.md).",
           "duration_semantics_by_format": null,
-          "duration_set_s": null,
-          "note": "10 to 600 s (https://raw.githubusercontent.com/ace-step/ACE-Step-1.5/main/docs/en/INFERENCE.md), lowered per GPU tier (https://raw.githubusercontent.com/ace-step/ACE-Step-1.5/main/docs/en/GPU_COMPATIBILITY.md). 'Actual generation may vary slightly' (https://raw.githubusercontent.com/ace-step/ACE-Step-1.5/main/docs/en/Tutorial.md): the length semantics are not established."
+          "duration_set_s": null
         },
         "controls": {
-          "seed": {"support": "native", "range": null, "default": null, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": null, "note": "seed; -1 means random (https://raw.githubusercontent.com/ace-step/ACE-Step-1.5/main/docs/en/INFERENCE.md)."},
-          "inference_steps": {"support": "native", "range": null, "default": 8, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": null, "note": "Model Zoo default (https://raw.githubusercontent.com/ace-step/ACE-Step-1.5/main/README.md); other official sources disagree for base and sft (8, 32)."},
-          "guidance_scale": {"support": "native", "range": null, "default": null, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": null, "note": null},
-          "tempo": {"support": "native", "range": [30, 300], "default": null, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": null, "note": "bpm, 30 to 300; 'a guide, not exact' (https://raw.githubusercontent.com/ace-step/ACE-Step-1.5/main/docs/en/INFERENCE.md, https://raw.githubusercontent.com/ace-step/ACE-Step-1.5/main/docs/en/Tutorial.md)."},
-          "key": {"support": "native", "range": null, "default": null, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": null, "note": "keyscale, e.g. 'C Major', 'Am' (https://raw.githubusercontent.com/ace-step/ACE-Step-1.5/main/docs/en/INFERENCE.md)."},
-          "time_signature": {"support": "native", "range": null, "default": null, "values": ["2", "3", "4", "6"], "adherence": null, "requires": null, "excludes": null, "model_supports": null, "note": "timesignature as a number: '4' for 4/4 (https://raw.githubusercontent.com/ace-step/ACE-Step-1.5/main/docs/en/INFERENCE.md); the tutorial writes '4/4'."},
-          "style_tags": {"support": null, "range": null, "default": null, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": null, "note": null},
-          "negative_styles": {"support": null, "range": null, "default": null, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": null, "note": null},
-          "structure": {"support": null, "range": null, "default": null, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": null, "note": null},
-          "instrumental_switch": {"support": "native", "range": null, "default": null, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": null, "note": "instrumental=True (https://raw.githubusercontent.com/ace-step/ACE-Step-1.5/main/docs/en/INFERENCE.md)."},
-          "early_end": {"support": null, "range": null, "default": null, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": null, "note": null},
-          "fade": {"support": null, "range": null, "default": null, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": null, "note": null}
+          "seed": {
+            "support": "native",
+            "range": [
+              0,
+              4294967295
+            ],
+            "note": "Random when not given, reported in the metadata; the noise is drawn on the CPU from one generator, so a seed reproduces across devices of the same dtype policy.",
+            "default": null,
+            "values": null,
+            "adherence": null,
+            "requires": null,
+            "excludes": null,
+            "model_supports": null
+          },
+          "inference_steps": {
+            "support": "native",
+            "default": 8,
+            "range": [
+              1,
+              20
+            ],
+            "note": "Euler steps on the shifted flow-matching schedule (the reference exposes 1 to 20 for turbo; 8 is its default).",
+            "values": null,
+            "adherence": null,
+            "requires": null,
+            "excludes": null,
+            "model_supports": null
+          },
+          "guidance_scale": {
+            "support": "unsupported",
+            "note": "The turbo checkpoint is guidance-distilled: there is no guidance scale. A request value other than 1.0 is refused.",
+            "range": null,
+            "default": null,
+            "values": null,
+            "adherence": null,
+            "requires": null,
+            "excludes": null,
+            "model_supports": null
+          },
+          "tempo": {
+            "support": "native",
+            "range": [
+              30,
+              300
+            ],
+            "note": "bpm, written into the metas block; 'a guide, not exact' (https://raw.githubusercontent.com/ace-step/ACE-Step-1.5/main/docs/en/Tutorial.md). Adherence not measured.",
+            "default": null,
+            "values": null,
+            "adherence": null,
+            "requires": null,
+            "excludes": null,
+            "model_supports": null
+          },
+          "key": {
+            "support": "native",
+            "note": "keyscale: a note, an optional # or b, and major or minor ('F# minor', 'Bb major'; 'Am' is read as A minor), written into the metas block. Adherence not measured.",
+            "range": null,
+            "default": null,
+            "values": null,
+            "adherence": null,
+            "requires": null,
+            "excludes": null,
+            "model_supports": null
+          },
+          "time_signature": {
+            "support": "native",
+            "values": [
+              "2",
+              "3",
+              "4",
+              "6"
+            ],
+            "note": "Beats per bar the checkpoint knows ('4/4' is read as 4), written into the metas block.",
+            "range": null,
+            "default": null,
+            "adherence": null,
+            "requires": null,
+            "excludes": null,
+            "model_supports": null
+          },
+          "style_tags": {
+            "support": "native",
+            "note": "Explicit styles (positive_styles) are appended to the caption.",
+            "range": null,
+            "default": null,
+            "values": null,
+            "adherence": null,
+            "requires": null,
+            "excludes": null,
+            "model_supports": null
+          },
+          "negative_styles": {
+            "support": "unsupported",
+            "range": null,
+            "default": null,
+            "values": null,
+            "adherence": null,
+            "requires": null,
+            "excludes": null,
+            "model_supports": null,
+            "note": null
+          },
+          "structure": {
+            "support": "prompt",
+            "note": "Through [section] tags in the lyrics.",
+            "range": null,
+            "default": null,
+            "values": null,
+            "adherence": null,
+            "requires": null,
+            "excludes": null,
+            "model_supports": null
+          },
+          "instrumental_switch": {
+            "support": "native",
+            "excludes": [
+              "lyrics"
+            ],
+            "note": "instrumental=True (CLI --instrumental), or no lyrics; both at once are refused (the lyrics would not be sung).",
+            "range": null,
+            "default": null,
+            "values": null,
+            "adherence": null,
+            "requires": null,
+            "model_supports": null
+          },
+          "early_end": {
+            "support": "unsupported",
+            "note": "The length is exact; the model has no end-of-song decision.",
+            "range": null,
+            "default": null,
+            "values": null,
+            "adherence": null,
+            "requires": null,
+            "excludes": null,
+            "model_supports": null
+          },
+          "fade": {
+            "support": "unsupported",
+            "note": "No fade is applied; the clip ends where the requested samples end.",
+            "range": null,
+            "default": null,
+            "values": null,
+            "adherence": null,
+            "requires": null,
+            "excludes": null,
+            "model_supports": null
+          }
         },
         "limits": {
           "prompt": {
-            "max": 512,
-            "unit": "characters",
-            "overflow": null,
-            "note": "caption: 'Max 512 characters' (https://raw.githubusercontent.com/ace-step/ACE-Step-1.5/main/docs/en/INFERENCE.md)."
+            "max": 256,
+            "unit": "tokens",
+            "overflow": "refused",
+            "note": "The caption branch: the template (instruction, caption, metas) tokenized by the Qwen3 tokenizer must stay within 256 tokens (the reference's truncation length; refused here, never cut). The template itself takes about 40 tokens."
           },
           "lyrics": {
-            "max": 4096,
-            "unit": "characters",
-            "overflow": null,
-            "note": "'Max 4096 characters' (https://raw.githubusercontent.com/ace-step/ACE-Step-1.5/main/docs/en/INFERENCE.md)."
+            "max": 2048,
+            "unit": "tokens",
+            "overflow": "refused",
+            "note": "The lyric branch (language header included) must stay within 2048 tokens (the reference's truncation length; refused here)."
           },
-          "lyrics_words_per_second": {"range": null, "max": null, "note": null}
+          "lyrics_words_per_second": {
+            "note": "Not measured.",
+            "range": null,
+            "max": null
+          }
         },
         "runtime": {
           "location": "local",
-          "runtimes": null,
-          "validated_devices": null,
-          "download_gb": 10.03,
-          "memory_gb": null,
-          "memory_measured_on": null,
-          "compute_s_per_audio_s": null,
-          "speed_measured_on": null,
-          "seed_reproducibility": {"scope": null, "prefix_across_durations": null, "note": null},
-          "api_key_required": null,
-          "api_key_env": null,
-          "note": "Native ACE-Step repository layout (no model_index.json): AceStepPipeline cannot load it, so the acestep backend refuses it. Download: turbo DiT, 1.7B language model, Qwen3-Embedding-0.6B, VAE (10,029,206,151 B, https://huggingface.co/api/models/ACE-Step/Ace-Step1.5/tree/main?recursive=true). The provider: CUDA recommended, also MPS, ROCm, Intel XPU, CPU; VRAM from under 4 GB (2B turbo, INT8 and CPU offload) (https://raw.githubusercontent.com/ace-step/ACE-Step-1.5/main/README.md). Hugging Face redirects ACE-Step/Ace-Step1.5 to ACE-Music/Ace-Step1.5."
+          "runtimes": {
+            "torch": [
+              "cuda",
+              "mps",
+              "cpu"
+            ]
+          },
+          "validated_devices": [
+            "mps"
+          ],
+          "download_gb": 6.33,
+          "memory_gb": {
+            "resident_bfloat16": 5.5
+          },
+          "memory_measured_on": "Apple M5 Max, 128 GB unified memory, macOS, torch 2.12 (MPS); torch.mps.current_allocated_memory after loading the four networks (text encoder 1.2 GB, condition encoder 0.8 GB, DiT 3.2 GB bfloat16, VAE 0.3 GB float32), unchanged after a 30 s, a 120 s and a 600 s request (the VAE decodes in tiles). CUDA and CPU not measured.",
+          "compute_s_per_audio_s": {
+            "mps_resident": [
+              0.07,
+              0.12
+            ]
+          },
+          "speed_measured_on": "Apple M5 Max (torch 2.12, MPS, bfloat16 transformers, float32 VAE, Metal shaders already cached from an earlier run): a 30 s request in 2.1 s (0.2 s conditioning, 0.9 s for 8 diffusion steps, 1.0 s VAE in 3 tiles), a 120 s request in 11.5 s (4.8 s diffusion, 6.5 s VAE in 12 tiles), a 600 s request in 74.2 s (44.9 s diffusion, 29.1 s VAE in 59 tiles), each in a fresh process with a cool-down between them. The first run of a fresh install is slower (shader compilation: a 30 s request took 8.4 s). Loading from the file cache: 1.2 to 6.6 s.",
+          "seed_reproducibility": {
+            "scope": "same_runtime_device_precision",
+            "note": "The noise comes from a CPU generator seeded by the request; GPU kernels still differ across devices and dtypes. Measured on one 10 s clip: the same seed gives latents with cosine similarity 0.99 between bfloat16 (MPS or CPU) and float32 (CPU), 0.998 between MPS and CPU bfloat16.",
+            "prefix_across_durations": null
+          },
+          "api_key_required": false,
+          "note": "Needs the repository in the Hugging Face cache (the three component folders; the upstream language model folder is not read); the CLI downloads it only with an explicit --download. The VAE decodes in tiles of 256 latent frames with 32 frames of context on each side (exactly equal to a whole decode: the decoder's receptive field is under 16 frames).",
+          "api_key_env": null
         },
         "licence": {
           "name": "MIT",
@@ -1257,19 +1619,36 @@
           "commercial_use": "allowed",
           "conditions": [
             "Keep the MIT copyright and permission notice (https://raw.githubusercontent.com/ace-step/ACE-Step-1.5/main/LICENSE).",
-            "The bundled Qwen3-Embedding-0.6B's own licence is not stated by the card (not established)."
+            "The bundled Qwen3-Embedding-0.6B is published by Alibaba under Apache-2.0 (https://huggingface.co/Qwen/Qwen3-Embedding-0.6B); its notice travels with the weights."
           ],
           "components": null
         },
         "evidence": {
-          "tasks": ["documented"],
-          "inputs": ["documented"],
-          "content": ["documented"],
-          "output": ["documented"],
-          "controls": ["documented"],
-          "limits": ["documented"],
-          "runtime": ["documented"],
-          "licence": ["documented"]
+          "tasks": [
+            "code"
+          ],
+          "inputs": [
+            "code",
+            "documented"
+          ],
+          "content": [
+            "documented"
+          ],
+          "output": [
+            "code"
+          ],
+          "controls": [
+            "code"
+          ],
+          "limits": [
+            "code"
+          ],
+          "runtime": [
+            "measured"
+          ],
+          "licence": [
+            "documented"
+          ]
         }
       }
     },

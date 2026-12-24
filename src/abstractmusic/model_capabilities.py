@@ -79,6 +79,7 @@ RUNNABLE_BACKEND_KINDS: Tuple[str, ...] = (
     "stable-audio-3",
     "minimax-music3",
     "heartmula",
+    "acestep15",
     "diffusers",
 )
 #: Backend kinds named by catalogue entries that have no backend in this package.

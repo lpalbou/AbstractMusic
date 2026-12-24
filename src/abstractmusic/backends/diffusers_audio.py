@@ -201,6 +201,11 @@ def _reject_known_incompatible_model(model_id: str) -> None:
     except UnknownModelError:
         return  # an id the registry does not list: the pipeline loads it or fails on it
     # Any other failure (an unreadable registry) is raised: the layout check is never skipped silently.
+    if "acestep15" in {str(k) for k in spec.backend_kinds}:
+        raise CapabilityNotSupportedError(
+            f"{model_id} is the native-layout ACE-Step 1.5 repository, which no Diffusers pipeline can load; it runs "
+            "on the acestep15 backend (CLI: --backend acestep15)."
+        )
     if str(spec.status).startswith("incompatible"):
         raise CapabilityNotSupportedError(
             f"{model_id} is published in a repository layout no Diffusers pipeline can load "

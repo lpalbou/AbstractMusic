@@ -25,7 +25,7 @@ Core docs:
 - [Models](models.md): each model in prose, licences, and precision policy.
 - [FAQ](faq.md): recurring questions and limits.
 - [Troubleshooting](troubleshooting.md): the refusals and errors you can meet, each with its fix,
-  including the MiniMax-Music3 and HeartMuLa ones.
+  including the MiniMax-Music3, HeartMuLa and ACE-Step 1.5 ones.
 - [Release process](release.md): version source, preflight, real-model checks, the documentation
   files to update, and publishing.
 
@@ -37,6 +37,11 @@ Topic deep dives:
   how closely requests are followed (what was measured and what was not), limits, and licence
   conditions. Read it after Getting started
   when you want local songs with vocals.
+- [ACE-Step 1.5](acestep15.md): MIT songs with sung vocals or instrumentals from 10 s to 10 minutes
+  from a caption, lyrics and optional tempo, key and time signature, on AbstractMusic's own PyTorch
+  runtime: install, the 6.3 GB download, first song, caption and lyrics, instrumental pieces,
+  duration, seeds, settings (steps, shift, DCW), devices and precision, measured performance,
+  metadata, limits, AbstractCore keys and licence.
 - [HeartMuLa](heartmula.md): Apache-2.0 songs with sung vocals or instrumentals up to 8 minutes
   from style tags and lyrics, on AbstractMusic's own PyTorch runtime: install, the 22.4 GB weights
   download (model, codec, tokenizer), first song, tags and lyrics, instrumental pieces, duration and

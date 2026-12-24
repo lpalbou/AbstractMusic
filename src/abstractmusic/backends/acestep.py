@@ -149,6 +149,13 @@ def _require_pipeline_compatible_model(model_id: str) -> None:
     except UnknownModelError:
         return  # an id the registry does not list: the pipeline loads it or fails on it
     # Any other failure (an unreadable registry) is raised: the layout check is never skipped silently.
+    kinds = {str(k) for k in spec.backend_kinds}
+    if "acestep" not in kinds and kinds:
+        other = sorted(kinds)[0]
+        raise CapabilityNotSupportedError(
+            f"{model_id} runs on the {other} backend (CLI: --backend {other}), not on acestep: AceStepPipeline "
+            "cannot load it. Name that backend, or a Diffusers-layout ACE-Step checkpoint for this one."
+        )
     if str(spec.status).startswith("incompatible"):
         alternatives = [
             m.id

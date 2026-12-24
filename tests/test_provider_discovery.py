@@ -88,7 +88,7 @@ def test_incompatible_layout_models_are_never_offered_even_when_cached(all_runti
     does not make it usable.
     """
 
-    cache_model("ACE-Step/Ace-Step1.5")
+    cache_model("ACE-Step/acestep-v15-base")
     capability = _capability()
     assert capability.available_providers(task="text_to_music") == []
     assert [r for r in capability.list_models(task="text_to_music") if r["metadata"]["usable"]] == []
@@ -105,16 +105,16 @@ def test_cached_incompatible_checkpoint_is_explained_not_denied(all_runtimes_ins
     """With only an incompatible checkpoint cached, the provider must say why it
     is unusable — not claim no weights exist — and keep the catalog visible."""
 
-    cache_model("ACE-Step/Ace-Step1.5")
+    cache_model("ACE-Step/acestep-v15-base")
     details = {item["provider_id"]: item for item in _capability().provider_details(task="text_to_music")}
     acestep = details["acestep"]
 
     assert acestep["usable"] is False
     assert acestep["status"] == "no-loadable-weights"
-    assert "ACE-Step/Ace-Step1.5" in acestep["metadata"]["reason"]
-    assert "ACE-Step/Ace-Step1.5" in acestep["metadata"]["cached_models"]
+    assert "ACE-Step/acestep-v15-base" in acestep["metadata"]["reason"]
+    assert "ACE-Step/acestep-v15-base" in acestep["metadata"]["cached_models"]
     # Catalog knowledge survives: both the incompatible and the loadable ids are listed.
-    assert "ACE-Step/Ace-Step1.5" in acestep["metadata"]["models"]
+    assert "ACE-Step/acestep-v15-base" in acestep["metadata"]["models"]
     assert "ACE-Step/acestep-v15-xl-sft-diffusers" in acestep["metadata"]["models"]
 
 
@@ -125,8 +125,8 @@ def test_configured_model_id_cannot_resurrect_an_incompatible_checkpoint(
     """music_model_id must not route an unloadable checkpoint through the
     generic diffusers provider: no Diffusers pipeline can load it either."""
 
-    cache_model("ACE-Step/Ace-Step1.5")
-    capability = _capability("abstractmusic:diffusers", {"music_model_id": "ACE-Step/Ace-Step1.5"})
+    cache_model("ACE-Step/acestep-v15-base")
+    capability = _capability("abstractmusic:diffusers", {"music_model_id": "ACE-Step/acestep-v15-base"})
 
     assert capability.available_providers(task="text_to_music") == []
     assert [r for r in capability.list_models(task="text_to_music") if r["metadata"]["usable"]] == []

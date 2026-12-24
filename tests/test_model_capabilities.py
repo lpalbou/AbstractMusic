@@ -172,13 +172,17 @@ def test_acestep_registry_tracks_supported_route():
     # Native-runtime-layout checkpoints stay in the catalog but are marked as
     # unloadable by the `acestep` backend (no Diffusers model_index.json).
     for model_id in (
-        "ACE-Step/Ace-Step1.5",
         "ACE-Step/acestep-v15-base",
         "ACE-Step/acestep-v15-sft",
     ):
         native = MusicModelCapabilitiesRegistry().get(model_id)
         assert native.status == "incompatible-native-runtime-layout"
         assert native.backend_kinds[0] == "acestep"
+    # The native-layout turbo repository runs on the package-owned acestep15 runtime instead.
+    native = MusicModelCapabilitiesRegistry().get("ACE-Step/Ace-Step1.5")
+    assert native.backend_kinds == ("acestep15",) and native.dependency_extra == "acestep15"
+    assert native.status.startswith("smoke-validated") and native.default_for_backend is True
+    assert native.supports_guidance_scale is False and native.license == "MIT"
 
 
 @pytest.mark.unit

@@ -333,7 +333,7 @@ def test_blocks_from_the_registry_are_deeply_immutable():
 @pytest.mark.unit
 def test_the_flat_view_keeps_unknown_as_none():
     reg = default_registry()
-    native = reg.get("ACE-Step/Ace-Step1.5")  # negative prompt: not established for the DiT
+    native = reg.get("ACE-Step/acestep-v15-base")  # negative prompt: not established for the DiT
     assert native.supports_negative_prompt is None and native.raw["supports_negative_prompt"] is None
     generic = reg.generic_capabilities("diffusers").legacy_fields()
     assert generic["supports_negative_prompt"] is None and generic["supports_reference_audio"] is None

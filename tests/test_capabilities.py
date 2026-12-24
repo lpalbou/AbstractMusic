@@ -188,6 +188,7 @@ def test_the_owner_question_has_a_true_answer():
     # ACE-Step XL: French is named by the Diffusers documentation, key is a pipeline argument,
     # 10 to 600 s; MiniMax-Music3: French measured, key written into the caption.
     assert {spec.id for spec in found} == {
+        "ACE-Step/Ace-Step1.5",  # French in the reference's language list, key in the metas block, 10 to 600 s
         "MiniMaxAI/MiniMax-Music3",
         "AbstractFramework/minimax-music3-8bit",  # its pre-quantized MLX packages: the same model, the same capabilities
         "AbstractFramework/minimax-music3-4bit",
@@ -227,6 +228,7 @@ def test_query_filters():
     assert "MiniMaxAI/MiniMax-Music3" in ids(commercial="conditional") and "facebook/musicgen-small" in ids(commercial=False)
     assert set(ids(needs="negative_prompt")) == {"elevenlabs/music_v1"}
     assert set(ids(exact_duration=True, min_duration_s=120)) == {
+        "ACE-Step/Ace-Step1.5",
         "MiniMaxAI/MiniMax-Music3",
         "AbstractFramework/minimax-music3-8bit",
         "AbstractFramework/minimax-music3-4bit",
@@ -239,11 +241,11 @@ def test_query_filters():
         "stabilityai/stable-audio-3-medium",
     }
     default = ids(needs="lyrics")
-    assert "HeartMuLa/HeartMuLa-oss-3B-happy-new-year" in default and "ACE-Step/Ace-Step1.5" not in default
+    assert "HeartMuLa/HeartMuLa-oss-3B-happy-new-year" in default and "ACE-Step/acestep-v15-base" not in default
     assert default == ids(needs="lyrics", runnable=True)
     assert "m-a-p/YuE-s1-7B-anneal-en-cot" in ids(needs="lyrics", include_unrunnable=True)
     assert set(ids(needs="lyrics", runnable=False)) == {
-        "acemusic/ace-step-api", "ACE-Step/Ace-Step1.5", "ACE-Step/acestep-v15-base", "ACE-Step/acestep-v15-sft",
+        "acemusic/ace-step-api", "ACE-Step/acestep-v15-base", "ACE-Step/acestep-v15-sft",
         "m-a-p/YuE-s1-7B-anneal-en-cot",
     }
     assert ids(backend="acemusic") == [] and ids(backend="acemusic", include_unrunnable=True) == ["acemusic/ace-step-api"]
@@ -650,6 +652,7 @@ def test_cli_models_answers_the_owner_question(capsys):
     assert code == 0
     rows = out.strip().splitlines()
     assert rows[0].startswith("model") and {r.split()[0] for r in rows[1:]} == {
+        "ACE-Step/Ace-Step1.5",
         "MiniMaxAI/MiniMax-Music3",
         "AbstractFramework/minimax-music3-8bit",
         "AbstractFramework/minimax-music3-4bit",
@@ -666,13 +669,13 @@ def test_cli_models_json_is_the_typed_block(capsys):
     payload = json.loads(out)
     assert {item["model_id"] for item in payload} == {
         "elevenlabs/music_v1", "MiniMaxAI/MiniMax-Music3", "AbstractFramework/minimax-music3-8bit", "AbstractFramework/minimax-music3-4bit",
-        "HeartMuLa/HeartMuLa-oss-3B-happy-new-year",
+        "HeartMuLa/HeartMuLa-oss-3B-happy-new-year", "ACE-Step/Ace-Step1.5",
     }
     code, out, _err = _cli(["--json", "--needs", "lyrics", "--runnable"], capsys)
     runnable = {item["model_id"] for item in json.loads(out)}
     assert "MiniMaxAI/MiniMax-Music3" in runnable
     assert "HeartMuLa/HeartMuLa-oss-3B-happy-new-year" in runnable
-    assert not runnable & {"m-a-p/YuE-s1-7B-anneal-en-cot", "ACE-Step/Ace-Step1.5"}
+    assert not runnable & {"m-a-p/YuE-s1-7B-anneal-en-cot", "ACE-Step/acestep-v15-base"}
     for item in payload:
         assert item["capabilities"] == default_registry().capabilities(item["model_id"]).to_dict()
 

@@ -17,6 +17,7 @@ nav:
   - Models: models.md
   - MiniMax-Music3: minimax-music3.md
   - HeartMuLa: heartmula.md
+  - ACE-Step 1.5: acestep15.md
   - FAQ: faq.md
   - Troubleshooting: troubleshooting.md
   - Release Process: release.md

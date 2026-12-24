@@ -363,6 +363,7 @@ def test_the_plugin_declares_which_backend_runs_which_model(monkeypatch):
         ),
         "abstractmusic:stable-audio": ({"stabilityai/stable-audio-open-small"}, False),
         "abstractmusic:heartmula": ({"HeartMuLa/HeartMuLa-oss-3B-happy-new-year"}, False),
+        "abstractmusic:acestep15": ({"ACE-Step/Ace-Step1.5"}, False),
         "abstractmusic:diffusers": (set(), False),  # declared, and empty: it runs any checkpoint
     }
     # Every model is declared by exactly one backend, so a model alone selects a backend.
@@ -404,9 +405,16 @@ def test_the_plugin_states_what_an_explicit_download_of_each_local_model_fetches
     }
     assert {b for b, d in downloads.items() if d} == {
         "abstractmusic:minimax-music3", "abstractmusic:acestep", "abstractmusic:stable-audio-3", "abstractmusic:stable-audio",
-        "abstractmusic:heartmula",
+        "abstractmusic:heartmula", "abstractmusic:acestep15",
     }
+    from abstractmusic.backends import acestep15 as a15
     from abstractmusic.backends import heartmula as hm
+
+    # One repository: the three component folders the runtime reads (9 files, 6.33 GB).
+    assert downloads["abstractmusic:acestep15"]["ACE-Step/Ace-Step1.5"] == {
+        "allow_patterns": list(a15.DOWNLOAD_ALLOW_PATTERNS),
+        "size_bytes": 6_330_000_000,
+    }
 
     # The language model's files, and the codec and tokenizer repositories it reads at load.
     assert downloads["abstractmusic:heartmula"]["HeartMuLa/HeartMuLa-oss-3B-happy-new-year"] == {

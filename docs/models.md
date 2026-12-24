@@ -9,8 +9,8 @@ generated capability matrix; this page describes each model in prose.
 
 The registry never changes the model you name. On the CLI, a model is a Hugging Face repo id
 (`--model-id`); local checkpoint directories are not accepted there. In Python,
-`MiniMaxMusic3BackendConfig` and `HeartMuLaBackendConfig` also accept a `cache_dir` and a local
-directory laid out like their model repository. Remote engines run their own model only.
+`MiniMaxMusic3BackendConfig`, `HeartMuLaBackendConfig` and `AceStep15BackendConfig` also accept a
+`cache_dir` and a local directory laid out like their model repository. Remote engines run their own model only.
 
 ## Licence fields
 
@@ -29,6 +29,18 @@ keeps `license`, `license_url`, `license_conditions` and `commercial_allowed` (t
   ElevenLabs has deprecated `music_v1` and will remove it on 2027-01-31 (replacement `music_v2_5`,
   not yet supported here); results carry a `deprecation` entry. ElevenLabs Music Terms:
   commercial rights depend on the plan (`commercial_use: conditional`).
+- `ACE-Step/Ace-Step1.5` (engine `acestep15`, local, the engine's only model): the native-layout
+  ACE-Step 1.5 repository: the guidance-distilled turbo diffusion transformer, its Oobleck VAE and
+  the Qwen3-Embedding-0.6B text encoder, 6.33 GB in nine files, downloaded only on request. A
+  caption and lyrics to a song with sung vocals, or an instrumental, 10 to 600 s, WAV at 48 kHz
+  stereo, exactly the requested length; tempo (30 to 300), key, time signature (2, 3, 4, 6) and the
+  vocal language (49 codes) are inputs; 8 Euler steps by default (1 to 20), shift 1, 2 or 3, no
+  guidance value (one is refused). AbstractMusic-owned PyTorch runtime (CUDA, MPS, CPU; no
+  `diffusers`, `transformers` or upstream code), checked network by network against the reference
+  in float32. Smoke-validated on Apple MPS in bfloat16 (30 s, 120 s and 600 s songs, 0.07 to 0.12 s of
+  compute per second of audio); CUDA has not been run. MIT for the model and VAE, Apache-2.0 for the
+  text encoder (`commercial_use: allowed`). Lyric recall, language, tempo and key adherence have not
+  been measured. See [ACE-Step 1.5](acestep15.md).
 - `ACE-Step/acestep-v15-xl-turbo-diffusers` (engine `acestep`, local, recommended, the engine's
   default): text-to-music with lyrics, MIT. Guidance-distilled: 8 steps, and no guidance value
   (one is refused). 10 to 600 s, WAV at 48 kHz, exactly the requested length. Package-owned
@@ -98,10 +110,11 @@ earlier releases.
   service (`api.acemusic.ai`) has retired the chat-completions API the `acemusic` backend speaks
   (HTTP 410). The backend works with a self-hosted ACE-Step API server (`--acemusic-base-url`); the
   hosted service's task API is not implemented here.
-- `ACE-Step/Ace-Step1.5`, `ACE-Step/acestep-v15-base`, `ACE-Step/acestep-v15-sft` (status
-  `incompatible-native-runtime-layout`): official checkpoints in the native ACE-Step repository
-  layout, which `AceStepPipeline` cannot load. Running one fails before any weights load, with an
-  error that names the loadable alternatives.
+- `ACE-Step/acestep-v15-base`, `ACE-Step/acestep-v15-sft` (status
+  `incompatible-native-runtime-layout`): the non-distilled checkpoints in the native ACE-Step
+  repository layout, which `AceStepPipeline` cannot load and the `acestep15` runtime (turbo only)
+  does not run. Running one fails before any weights load, with an error that names the loadable
+  alternatives.
 - `m-a-p/YuE-s1-7B-anneal-en-cot` (planned research): Apache-2.0 YuE Stage-1 model; not an
   end-to-end audio checkpoint by itself.
 - `LH-Tech-AI/TinyMozart_v2_85M` (research): small unconditional MIDI piano generator, licence not
@@ -117,6 +130,8 @@ Prefer official 8-bit artifacts when available, then official 16-bit artifacts; 
 models publishes an official 8-bit checkpoint. MiniMax-Music3's MLX runtime can load its language
 model with 8-bit weights (`--lm-bits 8`). HeartMuLa is published in float32 and runs its language
 model in bfloat16 on a GPU (float32 on the CPU), its codec always in float32; float16 is refused.
+ACE-Step 1.5 (`acestep15`) runs its three transformers in bfloat16 on a GPU (float32 on the CPU)
+and its VAE decoder always in float32; float16 is refused.
 
 An explicit `--dtype` or `--device` is used as named, or refused when the backend knows it cannot
 run it. With `auto`, each backend chooses and records its choice: ACE-Step picks bfloat16 on

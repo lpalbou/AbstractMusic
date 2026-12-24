@@ -281,7 +281,7 @@ def test_plugin_records_keep_unknown_as_none_and_abstractcore_reads_it_so():
     from abstractmusic.integrations import abstractcore_plugin as plugin
     from abstractmusic.model_capabilities import default_registry
 
-    spec = default_registry().get("ACE-Step/Ace-Step1.5")  # negative prompt: not established
+    spec = default_registry().get("ACE-Step/acestep-v15-base")  # negative prompt: not established
     record = plugin._model_record_from_spec(spec, backend_id="abstractmusic:acestep", installed=True, cached=True)
     assert record["metadata"]["supports_negative_prompt"] is None
     assert record["recommended"] is spec.recommended

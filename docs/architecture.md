@@ -41,6 +41,7 @@ flowchart TB
         LOCAL["Local<br/>acestep, stable-audio,<br/>stable-audio-3, diffusers, musicgen"]
         MINIMAX["Local<br/>minimax-music3"]
         HEART["Local<br/>heartmula"]
+        ACE15["Local<br/>acestep15"]
     end
 
     subgraph runtimes ["AbstractMusic-owned runtimes"]
@@ -48,6 +49,7 @@ flowchart TB
         TORCH["torch runtime<br/>CUDA, MPS, CPU"]
         MLX["MLX runtime<br/>Apple silicon"]
         HCONTRACT["abstractmusic.runtimes.heartmula<br/>contract + torch runtime<br/>CUDA, MPS, CPU"]
+        A15CONTRACT["abstractmusic.runtimes.acestep15<br/>contract + torch runtime<br/>CUDA, MPS, CPU"]
     end
 
     WEIGHTS[("Published weights<br/>Hugging Face cache")]
@@ -147,8 +149,16 @@ rule: `contract` (the 9-slot frame layout, the prompt encoding, the sampling rec
 window plan), `torch_modules` (the Llama-shaped backbone and depth decoder, the codec's residual
 quantizer, flow estimator and convolutional decoder, built from the checkpoints' `config.json`),
 `torch_runtime` (PyTorch on CUDA, MPS or CPU) and `weights` (the three repositories in the cache).
-Primitives both families share (RMSNorm, rotary embeddings, attention, weight-norm folding, a KV
-cache, safetensors readers and parameter assignment) live in `abstractmusic.runtimes.torch_common`.
+The third family is `abstractmusic.runtimes.acestep15`, which runs the native-layout
+`ACE-Step/Ace-Step1.5` repository (the guidance-distilled turbo diffusion transformer, its Oobleck
+VAE and the Qwen3-Embedding-0.6B text encoder) without Diffusers: `contract` (prompt and lyrics
+templates, limits, the shifted Euler schedule and the wavelet-domain correction constants),
+`torch_modules` (the Qwen3 encoder, the condition encoders, the diffusion transformer with its
+alternating sliding and full attention, the Oobleck decoder, the Haar wavelet correction),
+`torch_runtime` (PyTorch on CUDA, MPS or CPU; tiled VAE decoding) and `weights` (one repository,
+nine files). Primitives the families share (RMSNorm, rotary embeddings, attention, weight-norm
+folding, a KV cache, safetensors readers and parameter assignment) live in
+`abstractmusic.runtimes.torch_common`.
 Each module's parameter plan is checked against the checkpoint headers in the tests, so a tensor the
 runtime expects but the checkpoint lacks, or a shape change, fails before any weights load.
 
@@ -173,6 +183,15 @@ flowchart LR
     HCODEC --> HWAV["WAV 48 kHz stereo<br/>+ metadata"]
 ```
 
+```mermaid
+flowchart LR
+    AREQ["AudioGenerationRequest<br/>caption + lyrics + metas"] --> ABACKEND["AceStep15Backend<br/>validation, templates, metadata"]
+    ABACKEND --> AENC["Qwen3-Embedding text encoder<br/>+ lyric and timbre encoders"]
+    AENC --> ADIT["Diffusion transformer<br/>8 Euler steps, shift 3, DCW<br/>25 latent frames per second"]
+    ADIT --> AVAE["Oobleck VAE decoder<br/>tiles of 256 frames"]
+    AVAE --> AWAV["WAV 48 kHz stereo<br/>peak -1 dBFS + metadata"]
+```
+
 In `staged` memory mode, the runtime releases the stage-1 components before it loads the stage-2
 components; in `resident` mode it keeps all of them loaded; `auto` (the default) picks one of the two
 from the machine's memory and reports the choice and its reason in the metadata (thresholds in
@@ -182,7 +201,8 @@ generations with one lock per process, across backend instances, so two callers 
 copies of the weights. See
 [MiniMax-Music3](minimax-music3.md) for usage and measurements. HeartMuLa has the same two memory
 modes without `auto` (`resident` is the default) and the same per-process lock; see
-[HeartMuLa](heartmula.md).
+[HeartMuLa](heartmula.md). ACE-Step 1.5 keeps its four networks resident (5.5 GB in bfloat16) under
+the same lock; see [ACE-Step 1.5](acestep15.md).
 
 ## Discovery Flow
 
@@ -271,8 +291,8 @@ which is standard-library only:
 `available_providers(...)` returns usable providers; `provider_details(...)` returns every known
 provider with a `usable` flag and the reason it is not, so an empty list is always explainable.
 When the host names no backend, the plugin's provider priorities decide, and every local backend
-ranks above every remote one, so such a request never leaves the machine: ACE-Step 30,
-MiniMax-Music3 20, HeartMuLa 15, Stable Audio 3 10, Stable Audio 8, Diffusers 0, ElevenLabs -5,
+ranks above every remote one, so such a request never leaves the machine: ACE-Step 30, ACE-Step
+1.5 25, MiniMax-Music3 20, HeartMuLa 15, Stable Audio 3 10, Stable Audio 8, Diffusers 0, ElevenLabs -5,
 ACE Music -10.
 
 The CLI's `abstractmusic models --usable` and the no-engine message use the same local rule but
@@ -284,8 +304,8 @@ Heavy runtime stacks are imported lazily. The base package holds contracts, mana
 helpers, the CLI and plugin shells, the registry, and standard-library remote clients (ElevenLabs
 Music, and the ACE-Step chat-completions protocol of self-hosted ACE-Step API servers). Local
 engines live behind explicit extras such as `acestep`, `stable-audio`, `stable-audio-3`,
-`musicgen`, `minimax-music3`, `minimax-music3-mlx`, `heartmula`, `diffusers`, `apple`, `gpu`,
-`all-apple`, and `all-gpu`. The `minimax-music3` and `heartmula` extras install only NumPy, Torch,
+`musicgen`, `minimax-music3`, `minimax-music3-mlx`, `heartmula`, `acestep15`, `diffusers`, `apple`,
+`gpu`, `all-apple`, and `all-gpu`. The `minimax-music3`, `heartmula` and `acestep15` extras install only NumPy, Torch,
 Safetensors, Tokenizers, and Hugging Face Hub for the torch runtimes; `minimax-music3-mlx` installs
 MLX (macOS arm64 only), NumPy, Tokenizers, and Hugging Face Hub. Stable Audio Open Small and Stable Audio 3 run on inference
 code bundled under `abstractmusic.vendor` (modified copies of Stability AI's MIT-licensed code), so
@@ -314,6 +334,11 @@ weights (`lm_bits=8`).
 language model in bfloat16 on CUDA or MPS and in float32 on the CPU, the codec always in float32;
 float16 is refused and non-finite values at any stage are an error.
 
+`acestep15` runs the checkpoint as published: its three transformers in bfloat16 on CUDA or MPS and
+in float32 on the CPU, the VAE decoder always in float32; float16 is refused and non-finite values
+are an error. On MPS the shared attention helper passes an explicit causal mask because PyTorch's
+fused causal kernel is wrong in bfloat16 there (torch 2.12).
+
 ## Discovery Of Partially Downloaded Repositories
 
 Some model repositories are downloaded partially by design. For `MiniMaxAI/MiniMax-Music3`,
@@ -322,6 +347,8 @@ folders rather than "any weights present": a half-finished download is reported 
 `provider_details(...)` as not runnable, with the missing components in the reason. Every other
 local model is checked the same way against its own declared download (its files, the whole
 Diffusers pipeline, the repositories it requires). HeartMuLa declares its model files and the two
-repositories it requires (codec and tokenizer), so a missing codec is reported the same way. The
+repositories it requires (codec and tokenizer), so a missing codec is reported the same way;
+ACE-Step 1.5 declares its nine files, so the repository's unused language-model folder is neither
+fetched nor required. The
 MiniMax-Music3 provider counts as installed when either of its runtimes is: the torch extra on any
 platform, or the MLX extra on Apple silicon.

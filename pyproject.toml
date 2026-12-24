@@ -225,6 +225,13 @@ heartmula = [
   "tokenizers>=0.22.0",
   "huggingface_hub>=1.7.1",
 ]
+acestep15 = [
+  "numpy>=1.26.0",
+  "torch>=2.3,<3.0.0",
+  "safetensors>=0.7.0",
+  "tokenizers>=0.22.0",
+  "huggingface_hub>=1.7.1",
+]
 omni2sound = []
 yue = []
 dev = [
@@ -258,6 +265,7 @@ packages = [
   "abstractmusic.runtimes",
   "abstractmusic.runtimes.minimax_music3",
   "abstractmusic.runtimes.heartmula",
+  "abstractmusic.runtimes.acestep15",
   "abstractmusic.vendor",
   "abstractmusic.vendor.stable_audio_open_min",
   "abstractmusic.vendor.stable_audio_open_min.data",

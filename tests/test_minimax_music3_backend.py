@@ -1966,7 +1966,7 @@ def test_cli_help_states_the_duration_default(monkeypatch):
 
     monkeypatch.setenv("COLUMNS", "2000")  # no line wrapping inside flag names
     text = " ".join(build_parser()._subparsers._group_actions[0].choices["t2m"].format_help().split())
-    assert "Default: 10 for every engine except MiniMax-Music3, whose default is 30" in text
+    assert "Default: 10 for every engine except MiniMax-Music3, HeartMuLa and ACE-Step 1.5, whose default is 30" in text
     assert "exactly this long (max 360) unless --allow-early-end" in text
 
 

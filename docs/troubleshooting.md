@@ -543,6 +543,68 @@ A sustained GPU load throttles the machine, so long songs run slower per second 
 `--guidance-scale 1` halves the autoregressive stage (no classifier-free guidance; the tags are
 followed less closely).
 
+## ACE-Step 1.5
+
+Usage, limits and measurements are in [ACE-Step 1.5](acestep15.md). The run line
+(`run: backend=abstractmusic:acestep15 ... runtime=torch device=... dtype=...`) tells you where a
+generation ran.
+
+### "ACE-Step 1.5 weights are not complete on this machine"
+
+The 6.3 GB of weights (nine files of `ACE-Step/Ace-Step1.5`: the turbo transformer, the VAE and
+Qwen3-Embedding-0.6B) are downloaded only when you ask. Run once with `--download` (REPL:
+`/download on`; Python: `AceStep15BackendConfig(local_files_only=False)`). The error names the
+missing files and the cache directory; an interrupted download resumes with the same command.
+Through AbstractCore, `provider_details(...)` reports `no-local-weights` for `acestep15` until the
+nine files are in the cache; fetch them with the CLI or, with AbstractCore 2.43.0 or later,
+`abstractcore models download acestep15 ACE-Step/Ace-Step1.5`.
+
+### "Optional dependency missing: torch"
+
+Install the extra: `pip install "abstractmusic[acestep15]"`. `--runtime mlx` is refused: this
+model has a PyTorch runtime only.
+
+### "runs ACE-Step/Ace-Step1.5 only" or "runs on the acestep15 backend"
+
+`acestep15` runs the native-layout repository `ACE-Step/Ace-Step1.5` only (or a local directory
+laid out like it, in Python); the Diffusers conversions `ACE-Step/acestep-v15-xl-*-diffusers` run
+on `acestep`, and `acestep` refuses `ACE-Step/Ace-Step1.5` with a message naming `acestep15`.
+`ACE-Step/acestep-v15-base` and `-sft` run on neither (non-distilled checkpoints that need guidance).
+
+### The request is refused before generation
+
+`--guidance-scale`: the turbo checkpoint is guidance-distilled and has no guidance value. A
+`--negative-prompt`, a composition plan, `--min-duration`, a format other than `wav`, a
+`--sample-rate` other than 48000, a duration under 10 s or over 600 s, lyrics together with
+`--instrumental`, and a blank prompt are refused by name. `--bpm` is 30 to 300, `--timesignature`
+2, 3, 4 or 6, `--keyscale` a note with an optional accidental and `major` or `minor`, and
+`--vocal-language` one of the model's 49 codes (or an English name); another value is refused with
+the accepted forms.
+
+### "prompt is N tokens; ACE-Step 1.5 reads at most 256"
+
+The caption (with the model's template) may hold 256 tokens and the lyrics 2,048; both are counted
+with the model's tokenizer before any weights load. Shorten the caption, or the lyrics (about 1.5
+to 2.5 words per second of singing is plenty).
+
+### "ran out of memory"
+
+The four networks hold about 5.5 GB on a GPU in bfloat16 plus activations; the VAE decodes in
+tiles, so the peak barely grows with the duration. Close other GPU jobs, or try a shorter duration;
+`--dtype float32` doubles the transformers' size and is for the CPU.
+
+### "non-finite audio" or a numerical error
+
+The run is stopped and no audio is written. Try `--dtype float32` or another `--device`; `float16`
+is refused up front because the transformer overflows in it.
+
+### Generation is slow
+
+On an Apple M5 Max (MPS, bfloat16) a 30 s song takes about two seconds of compute (8 s on the
+first run, which compiles the GPU shaders) and a 10 minute song 74 s; the CPU in float32 is far slower. A sustained GPU load throttles the machine,
+so long songs run slower per second than short ones. Fewer `--steps` (down to 1) trade quality for
+time.
+
 ## Which device and precision did a generation use?
 
 Read the run line the CLI prints on stderr after every generation:

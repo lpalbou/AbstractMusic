@@ -205,13 +205,17 @@ def test_acestep_rejects_native_layout_checkpoints_with_actionable_error():
     from abstractmusic.backends.acestep import AceStepBackend, AceStepBackendConfig
     from abstractmusic.errors import CapabilityNotSupportedError
 
-    backend = AceStepBackend(config=AceStepBackendConfig(model_id="ACE-Step/Ace-Step1.5"))
+    backend = AceStepBackend(config=AceStepBackendConfig(model_id="ACE-Step/acestep-v15-base"))
     with pytest.raises(CapabilityNotSupportedError) as excinfo:
         backend._load_pipe()
     message = str(excinfo.value)
     assert "native ACE-Step repository layout" in message
     assert "acestep-v15-xl-turbo-diffusers" in message  # names a working alternative
     assert "connect" not in message.lower()  # not a network-shaped error
+    # The native-layout turbo repository has its own backend: this one says so instead of loading.
+    backend = AceStepBackend(config=AceStepBackendConfig(model_id="ACE-Step/Ace-Step1.5"))
+    with pytest.raises(CapabilityNotSupportedError, match="runs on the acestep15 backend"):
+        backend._load_pipe()
 
 
 @pytest.mark.unit

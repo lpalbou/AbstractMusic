@@ -6,6 +6,43 @@ All notable changes to AbstractMusic will be documented in this file.
 
 ### Added
 
+- `acestep15` backend (`AceStep15Backend`, `AceStep15BackendConfig`, backend id
+  `abstractmusic:acestep15`, CLI aliases `ace15`, `ace-15`, `acestep-1.5`, `acestep1.5`,
+  `ace-step-1.5`, `ace-step-15`): the native-layout ACE-Step 1.5 repository `ACE-Step/Ace-Step1.5`
+  (the guidance-distilled turbo diffusion transformer, its Oobleck VAE and Qwen3-Embedding-0.6B;
+  MIT, the text encoder Apache-2.0) on AbstractMusic's own PyTorch runtime
+  (`abstractmusic.runtimes.acestep15`: contract, torch modules, torch runtime, weights resolver;
+  CUDA, MPS, CPU; no `diffusers`, `transformers` or upstream code). A caption and lyrics to a song
+  with sung vocals, or an instrumental, WAV at 48 kHz stereo, exactly the requested length from 10
+  to 600 s; tempo (`bpm`, 30 to 300), key (`keyscale`), time signature (`timesignature`, 2, 3, 4,
+  6) and the vocal language (49 codes) are inputs written into the model's prompt. Settings: 8
+  Euler steps (`--steps`, 1 to 20), `shift` 1, 2 or 3 (default 3), `dcw` (the reference's
+  wavelet-domain correction, on), no guidance scale (a value other than 1.0 is refused). The 6.33 GB
+  (nine files; the repository's language-model planner is not fetched) download only with
+  `--download` (`local_files_only=False`). Every network was checked against the reference in
+  float32 (text encoder exact, VAE 9e-6, one velocity 1.3e-5, the 8-step sampler 5e-5 without and
+  1.4e-3 with the correction). Measured on an Apple M5 Max (MPS, bfloat16): a 30 s song in 2.1 s
+  of compute, 120 s in 11.5 s, 600 s in 74 s, 5.5 GB resident; CUDA has not been run. Extra
+  `abstractmusic[acestep15]` (NumPy, Torch, Safetensors, Tokenizers, Hugging Face Hub).
+- AbstractCore: `abstractmusic:acestep15` is registered at priority 25 (below the Diffusers
+  ACE-Step backend, above MiniMax-Music3 and HeartMuLa) with host keys `music_runtime`,
+  `music_device`, `music_torch_dtype`, `music_duration_s`, `music_num_inference_steps`,
+  `music_revision`, `music_shift`, `music_dcw`, `music_vocal_language` (`music_acestep15_*` wins;
+  no `music_guidance_scale`). Its declared download lists exactly the nine files the runtime reads,
+  so `abstractcore models download acestep15 ACE-Step/Ace-Step1.5` fetches 6.33 GB and discovery
+  reports an incomplete download with the missing files.
+- Registry: the `ACE-Step/Ace-Step1.5` record is runnable (status `smoke-validated-mps-bf16`, the
+  `acestep15` engine's default) with a full capability block: native lyrics, instrumental switch,
+  style tags, seed, inference steps, tempo, key, time signature and vocal language; guidance scale,
+  negative prompt, early end, fade, reference audio unsupported; 256 prompt and 2,048 lyric tokens;
+  5.5 GB resident in bfloat16; 0.07 to 0.12 s of compute per second of audio on MPS.
+  `abstractmusic models --needs lyrics`, `--commercial allowed` and `--fits-memory 8` list it.
+  `ACE-Step/acestep-v15-base` and `-sft` stay `incompatible-native-runtime-layout`.
+- CLI: `--runtime`, `--download`, `--revision`, `--dtype`, `--shift` and `--steps` apply to
+  `acestep15`; `--print-plan` prints `Caption sent to the model:` and the lyrics as sent;
+  `--duration` defaults to 30 s for it; the pre-generation line `Generating N s with <engine>
+  (...)` is printed for `heartmula` and `acestep15` as well as `minimax-music3`; the REPL's
+  `/download` label and `/engine` help name every song engine.
 - `heartmula` backend (`HeartMuLaBackend`, `HeartMuLaBackendConfig`, backend id
   `abstractmusic:heartmula`, CLI aliases `heart`, `heart-mula`, `heartmula-oss`): songs with sung
   vocals or instrumentals up to 480 s from comma-separated style tags and lyrics, WAV at 48 kHz
@@ -43,9 +80,16 @@ All notable changes to AbstractMusic will be documented in this file.
 
 ### Changed
 
+- `acestep` refuses `ACE-Step/Ace-Step1.5` with a message naming the `acestep15` backend (it used
+  to name only the Diffusers alternatives), and `diffusers` refuses it the same way.
+- `abstractmusic.runtimes.torch_common.attention` passes an explicit causal mask on Apple MPS:
+  PyTorch's fused `is_causal` kernel returns wrong values in bfloat16 there (torch 2.12; relative
+  error about 0.5). HeartMuLa's language model, which used the fused kernel on MPS, is affected:
+  its outputs on MPS now match the CPU. `fold_weight_norm` returns float32 so a bfloat16 checkpoint
+  is not rounded twice.
 - `docs/models.md`, the FAQ and the backlog no longer describe HeartMuLa as a planned research
-  entry; `RUNNABLE_BACKEND_KINDS` gains `heartmula` and the catalogue-only kinds are `yue`, `midi`
-  and `omni2sound-external`.
+  entry; `RUNNABLE_BACKEND_KINDS` gains `heartmula` and `acestep15` and the catalogue-only kinds are
+  `yue`, `midi` and `omni2sound-external`.
 
 ## [0.3.0] - 2026-12-04
 

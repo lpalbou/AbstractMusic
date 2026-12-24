@@ -227,6 +227,11 @@ def attention(
     repeats = q.shape[1] // k.shape[1]
     k = repeat_kv(k, repeats)
     v = repeat_kv(v, repeats)
+    if mask is None and is_causal and q.device.type == "mps":
+        # torch's MPS kernel for `is_causal=True` is wrong in bfloat16 (relative error ~0.5 against
+        # the CPU, torch 2.12); an explicit boolean mask takes the correct path. Same semantics:
+        # query i attends keys j <= i (top-left aligned when the lengths differ).
+        mask = torch.ones(q.shape[2], k.shape[2], dtype=torch.bool, device=q.device).tril()
     if mask is not None and mask.dtype == torch.bool and mask.dim() == 2:
         mask = mask[None, None, :, :]
     return F.scaled_dot_product_attention(q, k, v, attn_mask=mask, is_causal=is_causal and mask is None, scale=scale)
@@ -265,7 +270,9 @@ def fold_weight_norm(g: torch.Tensor, v: torch.Tensor, dim: int = 0) -> torch.Te
     v32 = v.float()
     dims = [d for d in range(v32.dim()) if d != dim]
     norm = v32.pow(2).sum(dim=dims, keepdim=True).sqrt()
-    return (g.float() * v32 / norm).to(v.dtype)
+    # Returned in float32: a bfloat16 checkpoint folded and rounded back to bfloat16 would lose
+    # the precision the reference keeps (it folds after upcasting). Callers cast afterwards.
+    return g.float() * v32 / norm
 
 
 def timestep_embedding(t: torch.Tensor, dim: int, *, max_period: float = 10000.0, flip_sin_to_cos: bool = True, scale: float = 1.0) -> torch.Tensor:
