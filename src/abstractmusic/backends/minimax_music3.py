@@ -122,14 +122,14 @@ _SETTING_EXTRAS = (
     "depth_top_k",
     "depth_temperature",
 )
-# Generic request keys other surfaces send (CLI, MusicManager, AbstractCore plugin).
-_CAPTION_HINT_EXTRAS = ("bpm", "keyscale", "timesignature", "positive_styles")
+# Typed request fields written into the caption as hints (the checkpoint's only channel).
+_CAPTION_HINT_FIELDS = ("bpm", "keyscale", "timesignature", "positive_styles")
+#: The typed request fields this backend uses; any other (negative styles) is refused by name.
+_SUPPORTED_FIELDS = frozenset({"instrumental", *_CAPTION_HINT_FIELDS})
 _ACCEPTED_EXTRAS = frozenset(
     {
         *_SETTING_EXTRAS,
-        *_CAPTION_HINT_EXTRAS,
         "seconds",
-        "instrumental",
         "allow_early_end",
         "structure_fill",
         "silence_after_song_end",
@@ -281,6 +281,12 @@ TEMPO_HINT_NOTE = (
     "MiniMax-Music3 treats a tempo request as a hint: in measurements only about one clip in ten landed within 5% "
     "of the requested bpm. If the tempo matters, generate several seeds and keep the one that fits."
 )
+
+
+def _hint_values(request: AudioGenerationRequest) -> Dict[str, Any]:
+    """The typed request fields the caption hints are written from."""
+
+    return {name: getattr(request, name, None) for name in _CAPTION_HINT_FIELDS}
 
 
 def _tempo_was_requested(prompt: str, extra: Mapping[str, Any]) -> bool:
@@ -1408,17 +1414,22 @@ class MiniMaxMusic3Backend:
             )
         # F9: a key this model does not read is an error, never dropped (a None value means
         # "not set": the CLI and the manager send unset keys). Shared helper with the backends.
-        from ._request_checks import refuse_unknown_extra
+        from ._request_checks import refuse_unknown_extra, refuse_unsupported_fields
 
         try:
             refuse_unknown_extra(extra, _ACCEPTED_EXTRAS, backend="MiniMax-Music3")
+            refuse_unsupported_fields(request, _SUPPORTED_FIELDS, backend="MiniMax-Music3")
         except MusicRequestError as error:
             raise MiniMaxMusic3RequestError(str(error)) from None
         if request.composition_plan is not None:
-            raise MiniMaxMusic3RequestError(
-                "MiniMax-Music3 does not use the request field(s) composition_plan: it would be ignored. Put its "
-                "sections and styles into the lyrics and the prompt."
-            )
+            # The checkpoint reads [tag] lines in the lyrics and style hints in the caption: the
+            # plan becomes those (and the length).
+            from ..composition import apply_composition_plan
+
+            try:
+                request = apply_composition_plan(request, backend="MiniMax-Music3", styles_supported=True)
+            except MusicRequestError as error:
+                raise MiniMaxMusic3RequestError(str(error)) from None
 
         caption = str(request.prompt or "").strip()
         if not caption:
@@ -1455,7 +1466,7 @@ class MiniMaxMusic3Backend:
         from ._request_checks import parse_bool
 
         try:
-            instrumental_flag = bool(parse_bool(extra.get("instrumental"), field="instrumental", backend="MiniMax-Music3"))
+            instrumental_flag = bool(parse_bool(request.instrumental, field="instrumental", backend="MiniMax-Music3"))
         except MusicRequestError as error:
             raise MiniMaxMusic3RequestError(str(error)) from None
         instrumental = instrumental_flag or lyrics_in is None or is_instrumental_lyrics(lyrics_in)
@@ -1478,12 +1489,13 @@ class MiniMaxMusic3Backend:
         advisories: List[Tuple[str, str]] = []
         users_caption = caption
         caption_additions: List[str] = []
+        hint_values = _hint_values(request)
         caption, hints, conflicts = self._caption_hints(
-            caption, extra, vocal_language=request.vocal_language, sung=not instrumental
+            caption, hint_values, vocal_language=request.vocal_language, sung=not instrumental
         )
         caption_additions.extend(hints)
         advisories.extend(conflicts)
-        if _tempo_was_requested(users_caption, extra):
+        if _tempo_was_requested(users_caption, hint_values):
             advisories.append(("tempo_request_is_a_hint", TEMPO_HINT_NOTE))
         if instrumental and lyrics_in is None and not instrumental_flag and _prompt_asks_for_a_voice(users_caption):
             advisories.append((

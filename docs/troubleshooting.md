@@ -54,7 +54,9 @@ or `--lyrics auto` to a model that does not sing (Stable Audio, MusicGen); `--bp
 `--timesignature` to a model without that control; `--steps` to ElevenLabs, ACE Music or MusicGen;
 `--guidance-scale` to the ACE-Step turbo checkpoint (it is guidance-distilled); `--instrumental` to a
 model without an instrumental switch (Stable Audio Open, Stable Audio 3, generic Diffusers);
-`--negative-style` to a model that takes no composition plan.
+`--negative-style` to any model but ElevenLabs (no negative-style channel); `--composition-plan` to
+a model with no plan channel (Stable Audio, MusicGen, ACE Music, generic Diffusers; the song models render a
+plan into their lyrics and styles instead).
 
 ## "writes wav; format='mp3' is not one of them"
 
@@ -376,7 +378,8 @@ or an English language name), a `--bpm` that is not a whole number from 20 to 30
 `--lyrics-file`, `--lyrics auto` with a non-English `--vocal-language` (the built-in lyric
 templates are English only: write the lyrics or use a text planner), `--instrumental` together with
 lyrics (pass one of the two), a negative `--seed` (omit it for a random seed), `--negative-style`
-(the model takes no composition plan), or a setting or request key the model does not have. The
+(only ElevenLabs has a negative-style channel), or a setting or request key the model does not
+have. The
 message lists the accepted values. These checks run before any weights load.
 
 ### "ERROR: <Type>: ... (rerun with --verbose for the traceback)"

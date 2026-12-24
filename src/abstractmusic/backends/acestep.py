@@ -265,7 +265,9 @@ DOWNLOAD_ALLOW_PATTERNS = None
 _DTYPE_NAMES = {"auto": "auto", "bfloat16": "bfloat16", "bf16": "bfloat16", "float16": "float16", "fp16": "float16",
                 "half": "float16", "float32": "float32", "fp32": "float32", "float": "float32"}
 #: Request `extra` keys this backend sends to AceStepPipeline (anything else set is refused).
-_ACCEPTED_EXTRA = frozenset({"bpm", "keyscale", "timesignature", "instrumental", "shift"})
+_ACCEPTED_EXTRA = frozenset({"shift"})
+#: The typed request fields this backend sends to AceStepPipeline; styles are refused by name.
+_SUPPORTED_FIELDS = frozenset({"instrumental", "bpm", "keyscale", "timesignature"})
 #: Keys the CLI forwards to every engine with a value meaning "no choice".
 _NEUTRAL_EXTRA = {"composition_mode": ("auto",)}
 #: The lyrics this package sends for an instrumental request (the planner writes the same marker).
@@ -583,10 +585,15 @@ class AceStepBackend:
             raise ValueError("ACE-Step does not support negative_prompt.")
         fmt, format_source = _checks.resolve_format(request.format, ("wav",), backend=name, default="wav")
         if request.composition_plan is not None:
-            raise _checks.MusicRequestError(f"{name} takes no composition_plan: it would not be used. Omit it.")
+            # AceStepPipeline reads [verse]/[chorus] tags in the lyrics and a free-text prompt: the
+            # plan becomes those (and the length); it has no style input of its own.
+            from ..composition import apply_composition_plan
+
+            request = apply_composition_plan(request, backend=name, styles_supported=False)
         extra = _checks.refuse_unknown_extra(request.extra, _ACCEPTED_EXTRA, backend=name, neutral=_NEUTRAL_EXTRA)
+        _checks.refuse_unsupported_fields(request, _SUPPORTED_FIELDS, backend=name)
         seed = _checks.parse_seed(request.seed, backend=name)
-        instrumental = _checks.parse_bool(extra.get("instrumental"), field="instrumental", backend=name)
+        instrumental = _checks.parse_bool(request.instrumental, field="instrumental", backend=name)
         lyrics = str(request.lyrics or "")
         lyrics_say_instrumental = _checks.is_instrumental_marker(lyrics)
         if instrumental and lyrics.strip() and not lyrics_say_instrumental:
@@ -600,7 +607,7 @@ class AceStepBackend:
             # ACE-Step has no instrumental switch: the request is expressed the way this package's
             # planner expresses it for this model, as the instrumental lyrics marker.
             lyrics = _INSTRUMENTAL_LYRICS
-        bpm = _checks.parse_int(extra.get("bpm"), field="bpm", backend=name)
+        bpm = _checks.parse_int(request.bpm, field="bpm", backend=name)
         if bpm is not None and not _MIN_BPM <= bpm <= _MAX_BPM:
             raise _checks.MusicRequestError(
                 f"{name}: bpm={bpm} is outside the documented range {_MIN_BPM}-{_MAX_BPM} ({_DOCS_URL})."
@@ -681,8 +688,9 @@ class AceStepBackend:
         if bpm is not None:
             wanted["bpm"] = (bpm, True)
         for key in ("keyscale", "timesignature"):
-            if extra.get(key) is not None:
-                wanted[key] = (str(extra[key]), True)
+            value = getattr(request, key)
+            if value is not None:
+                wanted[key] = (str(value), True)
 
         pipe_name = type(pipe).__name__
         if params and not accepts_any:

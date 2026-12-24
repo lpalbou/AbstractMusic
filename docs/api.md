@@ -64,8 +64,14 @@ the model, otherwise the backend's own capabilities).
 
 `AudioGenerationRequest` fields: `prompt`, `lyrics`, `vocal_language`, `negative_prompt`,
 `duration_s`, `num_inference_steps`, `guidance_scale`, `seed`, `format`, `sample_rate`,
-`composition_plan`, `extra`. Request keys the capability decision reads, with the capability each
-maps to:
+`composition_plan`, `instrumental`, `positive_styles`, `negative_styles`, `bpm`, `keyscale`,
+`timesignature`, `extra`. The last six before `extra` are the typed fields every backend reads by
+name (`abstractmusic.types.PROMOTED_REQUEST_FIELDS`): a misspelt one is a `TypeError`, one the
+model has no channel for is refused by name, and one written under `extra` is moved to the field
+(the same value in both places is accepted; two different values raise `ValueError`). `extra`
+holds only backend-specific settings (`shift`, `dcw`, `allow_early_end`, `memory_mode`, ...); a
+key the backend does not read is refused. Request keys the capability decision reads, with the
+capability each maps to:
 
 | Request key | Capability |
 | --- | --- |
@@ -149,12 +155,27 @@ a model without a tempo control records `bpm` under `planner_values_not_sent`.
 
 ### Styles and composition plans
 
-`positive_styles` (instruments, vocal traits, production notes) reach a model through planning,
-which writes them into the prompt, or directly to a model with a `style_tags` control; without
-planning, a model without that control refuses them. `negative_styles` are an input of the planning
-step: they go only into a composition plan, so a model that takes no plan refuses them. A
-`composition_plan` goes only to a model that takes one (ElevenLabs); on ElevenLabs a plan beside a
-non-empty prompt is refused (put the prompt's content in the plan).
+`positive_styles` (instruments, vocal traits, production notes; a list of words or one
+comma-separated string) reach a model through planning, which writes them into the prompt, or
+directly to a model with a `style_tags` control; without planning, a model without that control
+refuses them. `negative_styles` are an input of the planning step: they go only into a composition
+plan sent as written, so every model but ElevenLabs refuses them (the song models that render a
+plan have no negative-style channel either).
+
+A `composition_plan` (a `MusicCompositionPlan`, or a dict with `positive_styles`,
+`negative_styles` and `sections`, each section `name`, `lines`, `duration_ms`, `positive_styles`;
+the ElevenLabs spellings `positive_global_styles`, `section_name`, `positive_local_styles` are
+read too) is handled as the model's `inputs.composition_plan` cell says:
+
+| Cell | Models | What happens |
+| --- | --- | --- |
+| `native` | ElevenLabs | Sent as written; a plan beside a non-empty prompt is refused (put the prompt's content in the plan). |
+| `prompt` | ACE-Step 1.5, HeartMuLa, MiniMax-Music3, the ACE-Step XL checkpoints | Rendered by `MusicManager`: each section becomes a `[Name]` line followed by its lines in the lyrics; the plan's styles (section styles included) join `positive_styles`, or are appended to the prompt for a model without a style input; when every section states a `duration_ms` their total is the length (a different `duration_s` is refused). A backend called directly applies the same rendering (`abstractmusic.composition.apply_composition_plan`). Refused: a plan with sections beside your own lyrics, and negative styles in the plan (these models have no channel for them). The run metadata records `composition_plan_rendered` (sections, styles, duration, notes) and `duration_source: composition_plan`. |
+| `unsupported` | Stable Audio, MusicGen, ACE Music, generic Diffusers | Refused before generation. |
+
+On the CLI, `--composition-plan PATH` reads the dict form from a JSON file and behaves the same;
+when every section states `duration_ms` and no `--duration` is given, the sections' total is the
+length (the pre-generation line says `the composition plan's sections`).
 
 Planner providers can be callables accepting `request_dict`, objects with
 `plan_music_text(request_dict)`, or objects with `create_plan(MusicPlanningRequest)`. Planners keep the prompt's line breaks (runs of
@@ -554,10 +575,11 @@ reported when omitted); `num_inference_steps` overrides the config's steps per r
 keywords: `instrumental` (sends the `[Instrumental]` marker; refused together with lyrics),
 `positive_styles` (appended to the caption), `shift`, `dcw`, `bpm` (30 to 300), `keyscale` (for
 example `F# minor`) and `timesignature` (2, 3, 4 or 6), the last three written into the prompt's
-metas. A `negative_prompt`, a composition plan, a minimum duration, a `guidance_scale` other than
-1.0 (the model is guidance-distilled), a format other than `wav`, a `sample_rate` other than 48000,
-an unknown extra key, a blank prompt, over-long text (256 prompt or 2,048 lyric tokens) and
-`lyrics="auto"` sent directly to the backend are refused.
+metas. A `composition_plan` is rendered into the lyrics, the caption and the length (see Styles
+and composition plans). A `negative_prompt`, a minimum duration, a `guidance_scale` other than 1.0
+(the model is guidance-distilled), a format other than `wav`, a `sample_rate` other than 48000, an
+unknown extra key, `negative_styles`, a blank prompt, over-long text (256 prompt or 2,048 lyric
+tokens) and `lyrics="auto"` sent directly to the backend are refused.
 
 Errors: `AceStep15RequestError` (a subclass of `abstractmusic.errors.MusicRequestError`) for a
 request the model cannot run as asked; `AceStep15RuntimeError` (an `AbstractMusicError`) for a
@@ -627,11 +649,12 @@ run repeatable (a random seed is drawn and reported when omitted); `num_inferenc
 steps) and `guidance_scale` override the config per request. Extra keywords: `allow_early_end`,
 `instrumental` (sends the `[instrumental]` marker; refused together with lyrics), `positive_styles`
 (appended as tags), `top_k`, `temperature`, `codec_steps` and `codec_guidance_scale`;
-`vocal_language` appends the English name of the language as a tag. A `negative_prompt`, a
-composition plan, a minimum duration, a format other than `wav`, a `sample_rate` other than 48000,
+`vocal_language` appends the English name of the language as a tag. A `composition_plan` is
+rendered into the lyrics, the tags and the length (see Styles and composition plans). A
+`negative_prompt`, a minimum duration, a format other than `wav`, a `sample_rate` other than 48000,
 an unknown extra key, a blank prompt and `lyrics="auto"` sent directly to the backend are refused.
-Tempo, key and time signature are not inputs of the model: the capability block refuses `bpm`,
-`keyscale` and `timesignature`.
+Tempo, key and time signature are not inputs of the model: the request fields `bpm`, `keyscale`,
+`timesignature` and `negative_styles` are refused by name.
 
 Errors: `HeartMuLaRequestError` (a subclass of `abstractmusic.errors.MusicRequestError`) for a
 request the model cannot run as asked; `HeartMuLaRuntimeError` (an `AbstractMusicError`) for a

@@ -6,7 +6,8 @@ AbstractMusic is organized around a small public contract:
   can honour it, and delegates generation to a backend.
 - `MusicBackend`: the provider interface implemented by each engine (remote or local).
 - `AudioGenerationRequest`: the normalized request (prompt, lyrics, duration, format, seed,
-  controls, optional composition plan, `extra` keys).
+  the typed fields `instrumental`, `positive_styles`, `negative_styles`, `bpm`, `keyscale`,
+  `timesignature`, optional composition plan, backend-specific `extra` keys).
 - `GeneratedAsset`: the result: bytes, MIME type and metadata (what ran, and where each value came
   from).
 - `MusicModelCapabilities` and `MusicModelCapabilitiesRegistry`: one typed capability block per
@@ -240,8 +241,10 @@ Text planning is a separate layer from backend generation. `MusicPlanningRequest
 raw prompt, lyrics, duration, metadata hints, and model/backend context. A planner returns a
 `MusicPromptPlan`; `compile_music_prompt_plan(...)` renders that plan for the selected backend.
 Values the planner chose (a tempo, a key, a language) are sent only to a model that takes them and
-are otherwise recorded under `planner_values_not_sent`. A composition plan goes only to a model
-that takes one (ElevenLabs); a caller's plan on any other model is refused.
+are otherwise recorded under `planner_values_not_sent`. A composition plan goes as written only to
+a model that takes one (ElevenLabs); for the song models that read `[section]` tags and style words
+(`inputs.composition_plan` is `prompt`) `MusicManager` renders it into the lyrics, the styles and
+the length (`abstractmusic.composition`); on any other model it is refused.
 
 The built-in planner is dependency-free and low-confidence by design. AbstractMusic does not import
 AbstractCore or any LLM runtime for planning. Hosts can inject a planner through `MusicManager` or

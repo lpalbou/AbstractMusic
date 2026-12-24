@@ -582,8 +582,10 @@ looks like a sampling setting the model does not have (for example `top_p` or `s
 refused rather than ignored.
 
 Not supported, and refused before generation: a negative prompt (describe what you want instead),
-negative styles, a composition plan, reference or source audio, an output format other than WAV,
-and a sample rate other than 44,100 Hz (resample downstream). There is no streaming.
+negative styles, reference or source audio, an output format other than WAV, and a sample rate
+other than 44,100 Hz (resample downstream). A composition plan is rendered into the lyrics
+(sections as `[tag]` lines), the caption hints (its styles) and the length (the sections' total);
+see `docs/api.md`. There is no streaming.
 
 ## Runtimes and devices
 
@@ -741,8 +743,8 @@ tempo and key match. Listen to your takes.
 `allow_early_end`, `ended_by_end_token`, `frames`, `prompt_tokens`, `timings` (seconds per stage),
 `sampling_rate`, `channels`, `instrumental`, `caption` (the description as sent),
 `caption_additions`, `notes` and `warnings` (see below), `license`, `license_url` and
-`license_conditions`. A request field the model does not use (negative styles, a composition plan,
-an unknown key) is refused, not recorded as ignored. With planning, the planner's provenance is added
+`license_conditions`. A request field the model does not use (negative styles, an unknown key) is
+refused, not recorded as ignored. With planning, the planner's provenance is added
 (`planner_backend`, `planner_warnings`, `caption_planner_enhanced`, ...).
 
 `runtime_details` records where the model considered the song finished:

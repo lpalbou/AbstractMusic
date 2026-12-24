@@ -370,12 +370,24 @@ def test_unset_generic_keys_are_accepted_and_unread_values_refused(make_backend)
         _request(lyrics="hold on", extra={"bpm": None, "keyscale": None, "timesignature": None, "negative_styles": None})
     )
     assert made[0].calls
-    for extra in ({"composition_mode": "auto"}, {"negative_styles": ["noise"]}, {"language": "fr"}, {"voice": "x"}):
+    for extra in ({"composition_mode": "auto"}, {"language": "fr"}, {"voice": "x"}):
         with pytest.raises(MiniMaxMusic3RequestError, match=f"does not use the request field\\(s\\) {next(iter(extra))}.*fade_out_s"):
             backend.generate_audio(_request(lyrics="hold on", extra=extra))
-    with pytest.raises(MiniMaxMusic3RequestError, match="does not use the request field\\(s\\) composition_plan"):
-        backend.generate_audio(_request(lyrics="hold on", composition_plan={"sections": []}))
-    assert len(made[0].calls) == 1
+    # negative_styles is a typed request field (also accepted under extra, moved to the field):
+    # refused by name because the checkpoint has no negative-style channel.
+    for request in (_request(lyrics="hold on", negative_styles=["noise"]), _request(lyrics="hold on", extra={"negative_styles": ["noise"]})):
+        with pytest.raises(MiniMaxMusic3RequestError, match="does not use the request field\\(s\\) negative_styles: they would be ignored"):
+            backend.generate_audio(request)
+    # A composition plan is rendered into the lyrics and the caption hints, never ignored.
+    plan = {"positive_styles": ["dreamy"], "sections": [{"name": "Verse", "duration_ms": 4000, "lines": ["hold on"]}]}
+    backend.generate_audio(_request(composition_plan=plan))
+    sent = made[0].calls[-1]["lyrics"]
+    assert "verse" in sent.lower() and "hold on" in sent  # the section tag line, then its line
+    with pytest.raises(MiniMaxMusic3RequestError, match="composition_plan and lyrics were both given"):
+        backend.generate_audio(_request(lyrics="hold on", composition_plan=plan))
+    with pytest.raises(MiniMaxMusic3RequestError, match="names negative styles"):
+        backend.generate_audio(_request(composition_plan={**plan, "negative_styles": ["noise"]}))
+    assert len(made[0].calls) == 2
 
 
 @pytest.mark.unit

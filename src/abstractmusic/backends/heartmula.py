@@ -69,7 +69,10 @@ _INSTALL_HINT = "Install via: pip install 'abstractmusic[heartmula]' (torch, num
 
 #: `extra` keys this backend reads. Anything else is refused (never dropped).
 _SETTING_EXTRAS = ("top_k", "temperature", "codec_steps", "codec_guidance_scale")
-_ACCEPTED_EXTRAS = frozenset({"seconds", "allow_early_end", "instrumental", "positive_styles", *_SETTING_EXTRAS})
+#: `extra` keys this backend reads (per-request settings); the typed request fields it uses are
+#: `_SUPPORTED_FIELDS`, and any other typed field (tempo, key, metre, negative styles) is refused by name.
+_ACCEPTED_EXTRAS = frozenset({"seconds", "allow_early_end", *_SETTING_EXTRAS})
+_SUPPORTED_FIELDS = frozenset({"instrumental", "positive_styles"})
 
 LYRICS_GUIDANCE = (
     "Lyrics are sung as written, lower-cased, with section tags such as [verse] and [chorus] on their own "
@@ -528,22 +531,22 @@ class HeartMuLaBackend:
             raise HeartMuLaRequestError(f"Invalid HeartMuLa setting: {e}") from e
 
     @staticmethod
-    def _tags(prompt: str, extra: Dict[str, Any], vocal_language: Optional[str]) -> Tuple[str, List[str]]:
+    def _tags(prompt: str, styles: Any, vocal_language: Optional[str]) -> Tuple[str, List[str]]:
         """The model's tag string: the prompt split into tags, explicit styles and the vocal
         language (as an English language word) appended as tags. Returns (tags, additions)."""
 
+        from ._request_checks import style_words
+
         tags = contract.tags_from_prompt(prompt)
         additions: List[str] = []
-        styles = extra.get("positive_styles")
-        if styles is not None:
-            if isinstance(styles, str):
-                styles = [s for s in re.split(r"[,\n;]+", styles)]
-            if not isinstance(styles, (list, tuple)):
-                raise HeartMuLaRequestError(f"positive_styles must be a list of style words, got {styles!r}.")
-            for style in styles:
-                word = str(style).strip().lower()
-                if word and word not in tags.split(","):
-                    additions.append(word)
+        try:
+            words = style_words(styles, field="positive_styles", backend="HeartMuLa")
+        except MusicRequestError as error:
+            raise HeartMuLaRequestError(str(error)) from None
+        for style in words:
+            word = style.lower()
+            if word not in tags.split(",") and word not in additions:
+                additions.append(word)
         if vocal_language:
             from ..prompt_planner import minimax_music3_language_name as language_name
 
@@ -572,20 +575,24 @@ class HeartMuLaBackend:
                 "Omit sample_rate (or pass 48000) and resample downstream."
             )
         if request.composition_plan is not None:
-            raise HeartMuLaRequestError(
-                "HeartMuLa does not use the request field(s) composition_plan: it would be ignored. Put its sections "
-                "into the lyrics ([verse], [chorus]) and its styles into the prompt tags."
-            )
+            # The model reads [section] tags and style tags: the plan becomes those (and the length).
+            from ..composition import apply_composition_plan
+
+            try:
+                request = apply_composition_plan(request, backend="HeartMuLa", styles_supported=True)
+            except MusicRequestError as error:
+                raise HeartMuLaRequestError(str(error)) from None
         extra = dict(request.extra or {})
         if extra.get("min_duration_s") is not None:
             raise HeartMuLaRequestError(
                 "HeartMuLa has one duration: duration_s is the length of the generated song. Pass allow_early_end=True "
                 "(CLI: --allow-early-end) to let the model end the song before duration_s."
             )
-        from ._request_checks import refuse_unknown_extra
+        from ._request_checks import refuse_unknown_extra, refuse_unsupported_fields
 
         try:
             refuse_unknown_extra(extra, _ACCEPTED_EXTRAS, backend="HeartMuLa")
+            refuse_unsupported_fields(request, _SUPPORTED_FIELDS, backend="HeartMuLa")
         except MusicRequestError as error:
             raise HeartMuLaRequestError(str(error)) from None
 
@@ -608,7 +615,7 @@ class HeartMuLaBackend:
         settings = self._settings(request, extra, duration_s, seed)
 
         lyrics_in = request.lyrics if isinstance(request.lyrics, str) and request.lyrics.strip() else None
-        instrumental_flag = _as_bool("instrumental", extra.get("instrumental"), False)
+        instrumental_flag = _as_bool("instrumental", request.instrumental, False)
         if instrumental_flag and lyrics_in is not None and not is_instrumental_lyrics(lyrics_in):
             raise HeartMuLaRequestError(
                 "HeartMuLa: instrumental=True and lyrics were both given; the lyrics would not be sung. Remove one of "
@@ -616,7 +623,7 @@ class HeartMuLaBackend:
             )
         instrumental = instrumental_flag or lyrics_in is None or is_instrumental_lyrics(lyrics_in)
         lyrics = contract.INSTRUMENTAL_LYRICS if instrumental else contract.normalize_lyrics(lyrics_in or "")
-        tags, tag_additions = self._tags(prompt, extra, request.vocal_language)
+        tags, tag_additions = self._tags(prompt, request.positive_styles, request.vocal_language)
         prompt_frames = self._prompt_frames(tags, lyrics, settings)
 
         runtime = self._ensure_runtime()

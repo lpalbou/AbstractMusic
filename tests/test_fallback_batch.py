@@ -476,10 +476,10 @@ def test_planner_chosen_metadata_goes_only_to_a_model_with_that_control():
 
     sa3 = FakeBackend("stabilityai/stable-audio-3-small-music", backend_id="abstractmusic:stable-audio-3")
     MusicManager(backend=sa3).generate_audio("a long ambient song", planning=True, duration_s=90)
-    assert not {"bpm", "keyscale", "timesignature"} & set(sa3.requests[0].extra)
+    assert (sa3.requests[0].bpm, sa3.requests[0].keyscale, sa3.requests[0].timesignature) == (None, None, None)
     acestep = FakeBackend("ACE-Step/acestep-v15-xl-turbo-diffusers", backend_id="abstractmusic:acestep")
     MusicManager(backend=acestep).generate_audio("a long ambient song", planning=True, duration_s=90)
-    assert acestep.requests[0].extra.get("bpm") is not None
+    assert acestep.requests[0].bpm is not None
     with pytest.raises(MusicRequestError, match="no tempo control"):
         MusicManager(backend=sa3).generate_audio("a long ambient song", planning=True, duration_s=90, bpm=100)
 
@@ -532,10 +532,10 @@ def test_b3_instrumental_is_decided_by_the_block_on_every_surface(model_id, outc
     backend = FakeBackend(model_id)
     if outcome == "sent":
         MusicManager(backend=backend).generate_audio("x", instrumental=True, task=task)
-        assert backend.requests[0].extra["instrumental"] is True
+        assert backend.requests[0].instrumental is True
     elif outcome == "inherent":  # MusicGen makes instrumental music only: accepted, not sent
         MusicManager(backend=backend).generate_audio("x", instrumental=True, task=task)
-        assert "instrumental" not in backend.requests[0].extra
+        assert backend.requests[0].instrumental is None
     else:
         with pytest.raises(MusicRequestError, match=outcome):
             MusicManager(backend=backend).generate_audio("x", instrumental=True, task=task)
@@ -550,7 +550,7 @@ def test_b3_cli_sends_the_instrumental_request(captured_run, tmp_path, capsys):
     assert code == 2 and "no instrumental switch" in err
     code, err = _main(["t2m", "a calm piece", "--backend", "musicgen", "--instrumental"], tmp_path, capsys)
     assert code == 0 and captured_run["kwargs"]["instrumental"] is True  # asked for by the user...
-    assert "instrumental" not in captured_run["request"].extra  # ...satisfied by construction, not sent
+    assert captured_run["request"].instrumental is None  # ...satisfied by construction, not sent
 
 
 @pytest.mark.unit
@@ -568,7 +568,7 @@ def test_b5_negative_styles_reach_a_model_that_takes_a_plan():
     MusicManager(backend=eleven).generate_audio("a calm piece", planning=True, negative_styles=["drums"], instrumental=True)
     plan = eleven.requests[0].composition_plan
     assert "drums" in json.dumps(plan.to_dict() if hasattr(plan, "to_dict") else plan)
-    assert "negative_styles" not in eleven.requests[0].extra
+    assert eleven.requests[0].negative_styles == ()
     sa3 = FakeBackend("stabilityai/stable-audio-3-small-music", backend_id="abstractmusic:stable-audio-3")
     with pytest.raises(MusicRequestError, match="cannot honour negative_styles"):
         MusicManager(backend=sa3).generate_audio("x", planning=True, negative_styles=["drums"])
@@ -582,10 +582,10 @@ def test_b2_planned_positive_styles_stay_only_where_the_model_takes_them():
 
     sa3 = FakeBackend("stabilityai/stable-audio-3-small-music", backend_id="abstractmusic:stable-audio-3")
     MusicManager(backend=sa3).generate_audio("a calm piece", planning=True, positive_styles=["jazz"])
-    assert "positive_styles" not in sa3.requests[0].extra and "jazz" in sa3.requests[0].prompt
+    assert sa3.requests[0].positive_styles == () and "jazz" in sa3.requests[0].prompt
     minimax = FakeBackend(backend_id="abstractmusic:minimax-music3")
     MusicManager(backend=minimax).generate_audio("a calm piece", planning=True, positive_styles=["jazz"])
-    assert minimax.requests[0].extra["positive_styles"] == ["jazz"]
+    assert minimax.requests[0].positive_styles == ("jazz",)
 
 
 @pytest.mark.unit
@@ -657,3 +657,31 @@ def test_d_cpu_retry_is_an_explicit_opt_in(captured_run, tmp_path, capsys):
     assert cap._get_backend()._config.auto_retry_cpu_on_mps_error is True
     with pytest.raises(MusicConfigError, match="music_allow_cpu_retry must be true or false"):
         _capability("abstractmusic:acestep", {"music_allow_cpu_retry": "sometimes"})._get_backend()
+
+
+@pytest.mark.unit
+def test_cli_renders_a_composition_plan_and_takes_its_length(captured_run, tmp_path, capsys):
+    """--composition-plan on a song model without a plan input: sections become the lyrics, the
+    plan's styles the request's styles, and the sections' total the length (no --duration)."""
+
+    import json
+
+    plan = {
+        "positive_styles": ["dreamy"],
+        "sections": [
+            {"name": "Verse", "duration_ms": 12000, "lines": ["neon rain"]},
+            {"name": "Chorus", "duration_ms": 18000, "lines": ["hold the light"]},
+        ],
+    }
+    path = tmp_path / "plan.json"
+    path.write_text(json.dumps(plan))
+    code, err = _main(["t2m", "synth pop", "--backend", "acestep15", "--composition-plan", str(path), "--seed", "1"], tmp_path, capsys)
+    assert code == 0, err
+    assert "Generating 30 s with acestep15 (the composition plan's sections)." in err
+    request = captured_run["request"]
+    assert request.composition_plan is None
+    assert request.lyrics == "[Verse]\nneon rain\n\n[Chorus]\nhold the light"
+    assert request.positive_styles == ("dreamy",) and request.duration_s == 30.0
+    # A --duration that disagrees with the sections is refused before anything loads.
+    code, err = _main(["t2m", "synth pop", "--backend", "acestep15", "--composition-plan", str(path), "--duration", "20"], tmp_path, capsys)
+    assert code == 2 and "sections total 30 s" in err

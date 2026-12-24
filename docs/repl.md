@@ -49,8 +49,8 @@ Use style tags to steer instrumentation and vocal character without rewriting yo
 ```
 
 With the deterministic planner (the default), style tags are written into the prompt; negative
-style tags go only into a composition plan, so an engine whose model takes no plan refuses them at
-`/run`. This is not voice cloning or a guaranteed vocalist identity selector; for voices, use
+style tags go only into a composition plan, so an engine whose model has no negative-style channel
+(every engine but ElevenLabs) refuses them at `/run`. This is not voice cloning or a guaranteed vocalist identity selector; for voices, use
 AbstractVoice.
 
 ## Discover engines and models

@@ -148,7 +148,7 @@ _BACKEND_NAME = "Stable Audio 3 (abstractmusic:stable-audio-3)"
 #: Request `extra` keys this backend uses (anything else set by the caller is refused).
 _ACCEPTED_EXTRA = frozenset({"sampler_type", "duration_padding_sec", "apg_scale", "chunked_decode"})
 #: Keys the CLI forwards to every engine with a value meaning "no choice".
-_NEUTRAL_EXTRA = {"composition_mode": ("auto",), "instrumental": (False,)}
+_NEUTRAL_EXTRA = {"composition_mode": ("auto",)}
 #: Checkpoint tensors this module deliberately does not load, with the reason. Empty: the
 #: T5Gemma text encoder is loaded by its own `from_pretrained` (subfolder t5gemma-b-b-ul2) and
 #: is not part of the module's state_dict, and every tensor of model.safetensors maps 1:1 onto
@@ -606,6 +606,7 @@ class StableAudio3Backend:
             if value is not None and (not isinstance(value, str) or value.strip()):
                 raise _checks.MusicRequestError(f"{name} takes no {field}: it would be ignored. Remove it.")
         extra = _checks.refuse_unknown_extra(request.extra, _ACCEPTED_EXTRA, backend=name, neutral=_NEUTRAL_EXTRA)
+        _checks.refuse_unsupported_fields(request, (), backend=name)
         seed, seed_source = _checks.resolve_seed(request.seed, backend=name)
         _checks.check_sample_rate(
             request.sample_rate, int(_MODEL_INFO[str(self._config.model_id)]["sample_rate_hz"]), backend=name

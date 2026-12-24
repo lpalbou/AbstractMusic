@@ -83,7 +83,7 @@ _MAPPED_PIPELINE_ARGS = frozenset({
     "audio_end_in_s",
 })
 #: Keys the CLI forwards to every engine with a value meaning "no choice".
-_NEUTRAL_EXTRA = {"composition_mode": ("auto",), "instrumental": (False,)}
+_NEUTRAL_EXTRA = {"composition_mode": ("auto",)}
 
 
 def resolve_dtype_name(dtype: Any, *, device: str, backend: str = _BACKEND_NAME) -> str:
@@ -444,6 +444,7 @@ class DiffusersAudioBackend:
         extra = _checks.refuse_unknown_extra(
             request.extra, accepted_extra, backend=f"{name} pipeline {pipe_name}", neutral=_NEUTRAL_EXTRA
         )
+        _checks.refuse_unsupported_fields(request, (), backend=name)
 
         text_lengths = _pipeline_text_lengths(pipe, prompt, request.negative_prompt, backend=name)
         sr, sr_source = self._sampling_rate_and_source(pipe)

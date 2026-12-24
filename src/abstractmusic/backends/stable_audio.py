@@ -54,7 +54,7 @@ _MAX_DURATION_S = 11.0
 #: Request `extra` keys this backend uses (anything else set by the caller is refused).
 _ACCEPTED_EXTRA = frozenset({"sampler_type"})
 #: Keys the CLI forwards to every engine with a value meaning "no choice".
-_NEUTRAL_EXTRA = {"composition_mode": ("auto",), "instrumental": (False,)}
+_NEUTRAL_EXTRA = {"composition_mode": ("auto",)}
 #: The files of the checkpoint repository the vendored loader reads
 #: (`vendor/stable_audio_open_min/models/pretrained.py::get_pretrained_model`: model_config.json,
 #: then model.safetensors; model.ckpt only when a repository has no model.safetensors, which the
@@ -461,6 +461,7 @@ class StableAudioBackend:
             if value is not None and (not isinstance(value, str) or value.strip()):
                 raise _checks.MusicRequestError(f"{name} takes no {field}: it would be ignored. Remove it.")
         extra = _checks.refuse_unknown_extra(request.extra, _ACCEPTED_EXTRA, backend=name, neutral=_NEUTRAL_EXTRA)
+        _checks.refuse_unsupported_fields(request, (), backend=name)
         seed, seed_source = _checks.resolve_seed(request.seed, backend=name)
 
         prompt = str(request.prompt or "")

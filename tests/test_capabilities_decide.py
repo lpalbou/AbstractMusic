@@ -44,7 +44,8 @@ def _edit(model_id, path, value):
         ("MiniMaxAI/MiniMax-Music3", {"negative_prompt": "drums"}, "refuse", "does not support negative_prompt"),
         ("MiniMaxAI/MiniMax-Music3", {"reference_audio": "r.wav"}, "refuse", "takes no reference audio input"),
         ("MiniMaxAI/MiniMax-Music3", {"source_audio": "s.wav"}, "refuse", "takes no source audio input"),
-        ("MiniMaxAI/MiniMax-Music3", {"composition_plan": {"sections": []}}, "refuse", "takes no composition plan"),
+        ("MiniMaxAI/MiniMax-Music3", {"composition_plan": {"sections": []}}, "accept", None),  # rendered into lyrics/caption
+        ("stabilityai/stable-audio-3-small-music", {"composition_plan": {"sections": []}}, "refuse", "takes no composition plan"),
         ("MiniMaxAI/MiniMax-Music3", {"format": "mp3"}, "refuse", "writes wav"),
         ("MiniMaxAI/MiniMax-Music3", {"format": "WAV"}, "accept", None),
         ("MiniMaxAI/MiniMax-Music3", {"sample_rate": 48000}, "refuse", "produces 44100 Hz"),

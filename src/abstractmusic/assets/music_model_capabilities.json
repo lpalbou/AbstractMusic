@@ -976,7 +976,7 @@
           "reference_audio": {"support": "unsupported", "range": null, "default": null, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": null, "note": "Refused by the backend (an unused request field)."},
           "source_audio": {"support": "unsupported", "range": null, "default": null, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": null, "note": "Refused by the backend (an unused request field)."},
           "video": {"support": "unsupported", "range": null, "default": null, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": null, "note": null},
-          "composition_plan": {"support": "unsupported", "range": null, "default": null, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": null, "note": "Refused by the backend; planning renders a plan's sections and styles into the lyrics and the caption."}
+          "composition_plan": {"support": "prompt", "range": null, "default": null, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": null, "note": "Rendered by MusicManager: the plan's sections become [tag] lines of the lyrics, its styles caption hints, and the sections' total the length; negative styles in a plan are refused (no channel)."}
         },
         "content": {
           "vocals": {"support": "supported", "how": "lyrics", "values": ["en", "zh", "es", "fr", "ja"], "note": "Each language detected as requested on one clip by speech-recognition language identification (earlier method; a wider run is pending; see inputs.vocal_language.adherence)."},
@@ -1320,8 +1320,8 @@
             "note": null
           },
           "composition_plan": {
-            "support": "unsupported",
-            "note": "Refused by the backend; put sections into the lyrics and styles into the caption.",
+            "support": "prompt",
+            "note": "Rendered by MusicManager: the plan's sections become [tag] lines of the lyrics, its styles caption words, and the sections' total the length; negative styles in a plan are refused (no channel).",
             "range": null,
             "default": null,
             "values": null,
@@ -1939,7 +1939,7 @@
           "reference_audio": {"support": "unsupported", "range": null, "default": null, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": true, "note": "Not implemented here: AceStepPipeline takes reference_audio for timbre conditioning (https://huggingface.co/docs/diffusers/main/en/api/pipelines/ace_step); the backend refuses it."},
           "source_audio": {"support": "unsupported", "range": null, "default": null, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": true, "note": "Not implemented here: src_audio with task_type cover and repaint (https://huggingface.co/docs/diffusers/main/en/api/pipelines/ace_step, https://raw.githubusercontent.com/ace-step/ACE-Step-1.5/main/README.md); the backend refuses it."},
           "video": {"support": "unsupported", "range": null, "default": null, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": null, "note": null},
-          "composition_plan": {"support": "unsupported", "range": null, "default": null, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": null, "note": "Refused by the backend; a plan the planner compiled is not sent (its content is in the prompt and lyrics)."}
+          "composition_plan": {"support": "prompt", "range": null, "default": null, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": null, "note": "Rendered by MusicManager: the plan's sections become [tag] lines of the lyrics, its styles words appended to the prompt, and the sections' total the length; negative styles in a plan are refused (no channel)."}
         },
         "content": {
           "vocals": {"support": "supported", "how": "lyrics", "values": ["en", "zh", "ja", "ko", "fr", "de", "es", "it", "pt", "ru"], "note": "'50+ languages for lyrics - including English, Chinese, Japanese, Korean, French, German, Spanish, Italian, Portuguese, and Russian' (https://huggingface.co/docs/diffusers/main/en/api/pipelines/ace_step); the named ten are listed."},
@@ -2080,7 +2080,7 @@
           "reference_audio": {"support": "unsupported", "range": null, "default": null, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": true, "note": "Not implemented here: AceStepPipeline takes reference_audio for timbre conditioning (https://huggingface.co/docs/diffusers/main/en/api/pipelines/ace_step); the backend refuses it."},
           "source_audio": {"support": "unsupported", "range": null, "default": null, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": true, "note": "Not implemented here: src_audio with task_type cover and repaint (https://huggingface.co/docs/diffusers/main/en/api/pipelines/ace_step, https://raw.githubusercontent.com/ace-step/ACE-Step-1.5/main/README.md); the backend refuses it."},
           "video": {"support": "unsupported", "range": null, "default": null, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": null, "note": null},
-          "composition_plan": {"support": "unsupported", "range": null, "default": null, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": null, "note": "Refused by the backend; a plan the planner compiled is not sent (its content is in the prompt and lyrics)."}
+          "composition_plan": {"support": "prompt", "range": null, "default": null, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": null, "note": "Rendered by MusicManager: the plan's sections become [tag] lines of the lyrics, its styles words appended to the prompt, and the sections' total the length; negative styles in a plan are refused (no channel)."}
         },
         "content": {
           "vocals": {"support": "supported", "how": "lyrics", "values": ["en", "zh", "ja", "ko", "fr", "de", "es", "it", "pt", "ru"], "note": "'50+ languages for lyrics - including English, Chinese, Japanese, Korean, French, German, Spanish, Italian, Portuguese, and Russian' (https://huggingface.co/docs/diffusers/main/en/api/pipelines/ace_step); the named ten are listed."},
@@ -2221,7 +2221,7 @@
             "note": "Not implemented here: src_audio with task_type cover, repaint, extract, lego and complete (https://huggingface.co/docs/diffusers/main/en/api/pipelines/ace_step, https://raw.githubusercontent.com/ace-step/ACE-Step-1.5/main/README.md); the backend refuses it."
           },
           "video": {"support": "unsupported", "range": null, "default": null, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": null, "note": null},
-          "composition_plan": {"support": "unsupported", "range": null, "default": null, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": null, "note": "Refused by the backend; a plan the planner compiled is not sent (its content is in the prompt and lyrics)."}
+          "composition_plan": {"support": "prompt", "range": null, "default": null, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": null, "note": "Rendered by MusicManager: the plan's sections become [tag] lines of the lyrics, its styles words appended to the prompt, and the sections' total the length; negative styles in a plan are refused (no channel)."}
         },
         "content": {
           "vocals": {"support": "supported", "how": "lyrics", "values": ["en", "zh", "ja", "ko", "fr", "de", "es", "it", "pt", "ru"], "note": "'50+ languages for lyrics - including English, Chinese, Japanese, Korean, French, German, Spanish, Italian, Portuguese, and Russian' (https://huggingface.co/docs/diffusers/main/en/api/pipelines/ace_step); the named ten are listed."},
@@ -2353,7 +2353,7 @@
           "reference_audio": {"support": "unsupported", "range": null, "default": null, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": null, "note": "The model's reference-audio (MuQ) slot exists but this runtime feeds it zeros: no reference-audio input."},
           "source_audio": {"support": "unsupported", "range": null, "default": null, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": null, "note": null},
           "video": {"support": "unsupported", "range": null, "default": null, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": null, "note": null},
-          "composition_plan": {"support": "unsupported", "range": null, "default": null, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": null, "note": "Refused by the backend; put sections into the lyrics and styles into the prompt tags."}
+          "composition_plan": {"support": "prompt", "range": null, "default": null, "values": null, "adherence": null, "requires": null, "excludes": null, "model_supports": null, "note": "Rendered by MusicManager: the plan's sections become [tag] lines of the lyrics, its styles prompt tags, and the sections' total the length; negative styles in a plan are refused (no channel)."}
         },
         "content": {
           "vocals": {"support": "supported", "how": "lyrics", "values": ["zh", "en", "ja", "ko", "es"], "note": "Card metadata languages (https://huggingface.co/api/models/HeartMuLa/HeartMuLa-oss-3B-happy-new-year); the README claims 'almost all languages'. Not measured here."},

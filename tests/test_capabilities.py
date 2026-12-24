@@ -167,7 +167,7 @@ def test_flat_keys_are_derived_from_the_block():
     assert reg.get("stabilityai/stable-audio-open-small").commercial_allowed is False
     assert reg.get("LH-Tech-AI/TinyMozart_v2_85M").commercial_allowed is None
     heart = reg.get("HeartMuLa/HeartMuLa-oss-3B-happy-new-year")
-    assert list(heart.input_modalities) == ["text", "lyrics", "tags"]
+    assert list(heart.input_modalities) == ["text", "lyrics", "tags", "composition_plan"]  # a plan is rendered into lyrics and tags
     mozart = reg.get("LH-Tech-AI/TinyMozart_v2_85M")
     assert list(mozart.input_modalities) == [] and mozart.tasks == ("unconditional_midi",)
     # Changing the block changes the flat view.
@@ -432,7 +432,7 @@ def _manager(model_id: str, **kw):
         ("LH-Tech-AI/TinyMozart_v2_85M", {"lyrics": "la", "task": "unconditional_midi"}, "has no lyrics input"),
         ("stabilityai/stable-audio-3-small-sfx", {"task": "text_to_music"}, "does not do the task 'text_to_music'"),
         ("MiniMaxAI/MiniMax-Music3", {"task": "speech"}, "does not do the task 'speech'"),
-        ("MiniMaxAI/MiniMax-Music3", {"composition_plan": {"sections": []}}, "takes no composition plan"),
+        ("stabilityai/stable-audio-3-small-music", {"composition_plan": {"sections": []}}, "takes no composition plan"),
     ],
 )
 def test_a_feature_the_model_cannot_honour_is_refused_before_generation(model_id, kwargs, message):

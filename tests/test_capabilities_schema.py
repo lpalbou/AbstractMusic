@@ -348,7 +348,7 @@ def test_the_flat_view_keeps_unknown_as_none():
     assert reg.get(MM).max_duration_s == 360 and reg.get(ACE).max_duration_s is None
     assert reg.get(EL).raw["license_url"] == "https://elevenlabs.io/music-terms"
     assert reg.get("Dalision/Omni2Sound").input_modalities == ("text", "video")
-    assert reg.get(HEART).input_modalities == ("text", "lyrics", "tags")
+    assert reg.get(HEART).input_modalities == ("text", "lyrics", "tags", "composition_plan")
     assert reg.get(EL).input_modalities == ("text", "lyrics", "composition_plan")
     assert reg.get(EL).raw["supports_reference_audio"] is False and reg.get(EL).raw["supports_video"] is False
     assert reg.get(XL).raw["supports_reference_audio"] is False

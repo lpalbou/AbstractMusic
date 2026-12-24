@@ -297,9 +297,11 @@ device. Exit statuses are in [API: CLI Output](api.md#cli-output).
 - WAV at 48 kHz stereo only: a `format` other than `wav` or a `sample_rate` other than 48000 is
   refused.
 - Text to music only: no reference audio, no audio-to-audio, no repainting or extension, no
-  negative prompt, no composition plan, no minimum duration, no guidance scale (the model is
+  negative prompt, no negative styles, no minimum duration, no guidance scale (the model is
   guidance-distilled), no voice selection beyond what the caption describes. The upstream 5 Hz
   language-model planner is not used.
+- A composition plan is rendered into the lyrics (sections as `[Name]` lines), the caption (its
+  styles) and the length (the sections' total); see `docs/api.md`.
 - 10 to 600 s per song; 256 caption tokens and 2048 lyric tokens.
 - The runtime refuses a second concurrent call on the same instance; the backend serializes loads,
   unloads and generations with one lock per process across its instances.

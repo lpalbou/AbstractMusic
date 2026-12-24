@@ -88,8 +88,13 @@ failure.
   AbstractCore plugin check a request against it before anything loads or is sent. Query it before
   generating (recipe 7).
 - **Request**: `prompt` (description), `lyrics` (section tags such as `[verse]`), `duration_s`,
-  `seed`, `num_inference_steps`, `guidance_scale`, `format`; other keywords go to the backend in
-  `extra`. A field, value or keyword the model does not take is refused, never ignored (lyrics to
+  `seed`, `num_inference_steps`, `guidance_scale`, `format`, and the typed fields `instrumental`,
+  `positive_styles`, `negative_styles`, `bpm`, `keyscale`, `timesignature`; a `composition_plan`
+  (sections with names, lines and durations, plus styles) is sent as written to ElevenLabs and
+  rendered into section-tagged lyrics, styles and the length for ACE-Step 1.5, HeartMuLa,
+  MiniMax-Music3 and ACE-Step XL. Only backend-specific settings go to the backend in `extra`
+  (`shift`, `dcw`, `allow_early_end`, ...). A field, value or keyword the model does not take is
+  refused, never ignored (lyrics to
   a model that does not sing, `--bpm` to a model without a tempo control, `--instrumental` together
   with lyrics, a format the model does not write, a duration outside its limits, an option another
   engine reads). Without `--duration` the model's own default length is used (30 s for
@@ -323,9 +328,9 @@ backend.unload()  # release the weights when done
 ```
 
 Without a seed, one is drawn and returned in `meta["seed"]` (`seed_was_random` true); a negative
-seed is refused. Extra
-keywords: `allow_early_end`, `bpm`, `keyscale`, `timesignature`, `positive_styles` (added to the
-description). `lm_bits=8` in the config (MLX only) lowers memory.
+seed is refused. Request fields `bpm`, `keyscale`, `timesignature` and `positive_styles` are
+written into the description; the extra keyword `allow_early_end` lets the model end sooner.
+`lm_bits=8` in the config (MLX only) lowers memory.
 
 ### 4. Instrumental pieces (MiniMax-Music3)
 

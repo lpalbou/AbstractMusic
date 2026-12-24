@@ -12,6 +12,7 @@ pull in a model runtime.
 from __future__ import annotations
 
 import io
+import re
 import secrets
 import struct
 import wave
@@ -209,6 +210,64 @@ def given_extra(extra: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
     """The `extra` keys the caller actually set: a None value means "not set"."""
 
     return {str(k): v for k, v in dict(extra or {}).items() if v is not None and str(k).strip()}
+
+
+#: The typed request fields a backend must either use or refuse (see `refuse_unsupported_fields`).
+PROMOTED_FIELDS: Tuple[str, ...] = ("instrumental", "positive_styles", "negative_styles", "bpm", "keyscale", "timesignature")
+
+
+def field_given(request: Any, name: str) -> bool:
+    """A typed request field counts as given when it is not None and not an empty collection
+    (`instrumental=False` is a stated choice and counts)."""
+
+    value = getattr(request, name, None)
+    if value is None:
+        return False
+    if isinstance(value, (list, tuple, set)):
+        return len(value) > 0
+    if isinstance(value, str):
+        return bool(value.strip())
+    return True
+
+
+def refuse_unsupported_fields(request: Any, supported: Iterable[str], *, backend: str) -> None:
+    """Refuse a typed request field (`PROMOTED_FIELDS`) the backend's model has no input for.
+
+    The capability block refuses these before MusicManager calls a backend; this check gives
+    a backend called directly the same answer, by field name, instead of ignoring the value.
+    """
+
+    allowed = {str(name) for name in supported}
+    unused = sorted(name for name in PROMOTED_FIELDS if name not in allowed and field_given(request, name))
+    if unused:
+        _refuse(
+            f"{backend} does not use the request field(s) {', '.join(unused)}: they would be ignored. "
+            "Remove them, or choose a model that takes them (abstractmusic models --needs ...)."
+        )
+
+
+def style_words(value: Any, *, field: str, backend: str) -> Tuple[str, ...]:
+    """Style words from a request field: a sequence of words, or one string split on commas,
+    semicolons and line breaks; blanks dropped, order kept, case-insensitive duplicates dropped."""
+
+    if value is None:
+        return ()
+    if isinstance(value, str):
+        parts = re.split(r"[,;\n]+", value)
+    elif isinstance(value, (list, tuple)):
+        parts = list(value)
+    else:
+        _refuse(f"{backend}: {field} must be a list of style words (or one comma-separated string), got {value!r}.")
+    out: List[str] = []
+    seen = set()
+    for part in parts:
+        if not isinstance(part, str):
+            _refuse(f"{backend}: {field} must contain words (strings), got {part!r}.")
+        word = " ".join(part.split())
+        if word and word.lower() not in seen:
+            seen.add(word.lower())
+            out.append(word)
+    return tuple(out)
 
 
 def refuse_unknown_extra(

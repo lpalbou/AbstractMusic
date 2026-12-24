@@ -271,7 +271,6 @@ def test_instrumental_requests(layout):
         ({"negative_prompt": "drums"}, "no negative prompt"),
         ({"format": "mp3"}, "writes WAV only"),
         ({"sample_rate": 44100}, "produces 48000 Hz"),
-        ({"composition_plan": {"sections": []}}, "composition_plan"),
         ({"extra": {"bpm": 120}}, r"does not use the request field\(s\) bpm"),
         ({"extra": {"min_duration_s": 10}}, "has one duration"),
         ({"extra": {"seconds": 5}, "duration_s": 6}, "disagree"),
@@ -504,3 +503,23 @@ def test_cli_refuses_minimax_only_flags_for_heartmula(capsys):
 
     code = cli.main(["--backend", "heartmula", "--lm-bits", "8", "t2m", "pop", "--out", "x.wav"])
     assert code == 2 and "--lm-bits (8) does not apply to engine heartmula" in capsys.readouterr().err
+
+
+@pytest.mark.unit
+def test_music_manager_renders_a_composition_plan_into_lyrics_and_tags(layout):
+    from abstractmusic import MusicManager
+
+    backend, runtimes = _backend(layout)
+    plan = {
+        "positive_styles": ["Dreamy"],
+        "sections": [
+            {"name": "verse", "duration_ms": 8000, "lines": ["first line"]},
+            {"name": "chorus", "duration_ms": 8000, "lines": ["hook"]},
+        ],
+    }
+    asset = MusicManager(backend=backend).generate_audio("synth pop", composition_plan=plan, seed=1, planning=False)
+    call = runtimes[0].calls[0]
+    assert call["lyrics"] == "[verse]\nfirst line\n\n[chorus]\nhook"
+    assert "dreamy" in call["tags"].split(",")
+    assert call["settings"].duration_s == 16.0
+    assert asset.metadata["duration_source"] == "composition_plan"

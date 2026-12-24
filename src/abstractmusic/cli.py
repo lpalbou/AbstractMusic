@@ -439,11 +439,25 @@ def _duration_and_source(args: argparse.Namespace) -> tuple[float, str]:
     value = getattr(args, "duration", None)
     if value is not None:
         return float(value), "request"
+    plan_total = _composition_plan_total_s(args)
+    if plan_total is not None:
+        return plan_total, "composition_plan"
     spec = _args_model_spec(args)
     default = spec.capabilities.output.default_duration_s if spec is not None and spec.capabilities else None
     if default is not None:
         return float(default), "model_default"
     return CLI_DEFAULT_DURATION_S, "cli_default"
+
+
+def _composition_plan_total_s(args: argparse.Namespace) -> Optional[float]:
+    """The sections' total of a --composition-plan whose every section states duration_ms
+    (that total is the length to generate), else None."""
+
+    plan = _load_composition_plan(getattr(args, "composition_plan", None))
+    sections = (plan or {}).get("sections") or ()
+    if not sections or not all(isinstance(s, dict) and s.get("duration_ms") for s in sections):
+        return None
+    return sum(float(s["duration_ms"]) for s in sections) / 1000.0
 
 
 def _args_model_spec(args: argparse.Namespace) -> Any:
@@ -1487,9 +1501,10 @@ def _duration_line(args: argparse.Namespace) -> Optional[str]:
     engine = str(getattr(args, "backend", "") or "").strip().lower()
     if engine not in _LENGTH_LINE_ENGINES:
         return None
-    source = "--duration" if getattr(args, "duration", None) is not None else "default; --duration to change"
+    length, origin = _duration_and_source(args)
+    source = {"request": "--duration", "composition_plan": "the composition plan's sections"}.get(origin, "default; --duration to change")
     early = "; the model may end it earlier (--allow-early-end)" if getattr(args, "allow_early_end", False) else ""
-    return f"Generating {_duration(args):g} s with {engine} ({source}){early}."
+    return f"Generating {length:g} s with {engine} ({source}){early}."
 
 
 def _generate_asset(mm: Any, prompt: str, **kwargs: Any) -> tuple[bytes, dict[str, Any], float]:
@@ -1504,7 +1519,9 @@ def _generate_asset(mm: Any, prompt: str, **kwargs: Any) -> tuple[bytes, dict[st
 
 
 def _backend_extra_kwargs(args: argparse.Namespace) -> dict[str, Any]:
-    """Request keys only some backends understand, sent only to them."""
+    """Request keywords only some backends understand, sent only to them (`positive_styles` is a
+    typed request field the manager fills; it is sent to the engines whose model has a style
+    input, other engines get the styles through the planner's prompt)."""
 
     backend_kind = _engine_name(args).strip().lower()
     extra: dict[str, Any] = {}

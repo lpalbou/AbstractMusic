@@ -8,12 +8,14 @@ delegates execution to a configured backend.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from typing import Any, Dict, Optional, Union
+import re
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 from .artifacts import MediaStore
 from .errors import BackendNotConfiguredError, CapabilityNotSupportedError
 from .model_capabilities import MusicModelCapabilitiesRegistry
 from .capabilities import decide_request, request_features
+from .composition import append_style_words, merge_style_words, refuse_plan_negative_styles, render_composition_plan
 from .prompt_planner import (
     MusicPlanningRequest,
     MusicRequestError,
@@ -32,6 +34,24 @@ _UNSET = object()
 
 #: Request keys a backend reads as the length, besides duration_s.
 _DURATION_ALIASES = ("seconds", "music_length_ms")
+
+
+def _style_list(value: Any, name: str) -> Tuple[str, ...]:
+    """Style words as a tuple: a list/tuple of words, or one string split on commas/semicolons/newlines."""
+
+    if value is None:
+        return ()
+    if isinstance(value, str):
+        parts = [p.strip() for p in re.split(r"[,;\n]+", value)]
+    elif isinstance(value, (list, tuple, set, frozenset)):
+        parts = []
+        for item in value:
+            if not isinstance(item, str):
+                raise MusicRequestError(f"{name} must be words (strings); got {item!r}.")
+            parts.append(item.strip())
+    else:
+        raise MusicRequestError(f"{name} must be a list of words or one comma-separated string; got {value!r}.")
+    return merge_style_words((), parts)
 
 
 @dataclass
@@ -188,6 +208,12 @@ class MusicManager:
         enhance_prompt = parse_request_flag("enhance_prompt", kwargs.pop("enhance_prompt", False), default=False)
         structure_prompt = parse_request_flag("structure_prompt", kwargs.pop("structure_prompt", True), default=True)
         auto_lyrics = parse_request_flag("auto_lyrics", kwargs.pop("auto_lyrics", False), default=False)
+        # The typed request fields every backend reads by name (not `extra` keys).
+        positive_styles = _style_list(kwargs.pop("positive_styles", None), "positive_styles")
+        negative_styles = _style_list(kwargs.pop("negative_styles", None), "negative_styles")
+        bpm = kwargs.pop("bpm", None)
+        keyscale = kwargs.pop("keyscale", None)
+        timesignature = kwargs.pop("timesignature", None)
 
         lyrics = kwargs.pop("lyrics", None)
         vocal_language = kwargs.pop("vocal_language", None)
@@ -216,6 +242,24 @@ class MusicManager:
         planned_plan = kwargs.pop("planned_composition_plan", None)
 
         model_name = (getattr(caps, "model_id", None) if caps is not None else None) or self.model_id
+        rendered_plan = None
+        if composition_plan is not None and block is not None and block.inputs.composition_plan.support == "prompt":
+            # A model with no plan input that reads [section] tags in its lyrics and style words
+            # in its caption: the plan becomes those two texts (and the sections' total length).
+            rendered_plan = render_composition_plan(
+                composition_plan, lyrics=lyrics, duration_s=duration_s if given else None
+            )
+            if not block.controls.negative_styles.supported:
+                refuse_plan_negative_styles(rendered_plan, model=str(model_name))
+            if rendered_plan.lyrics is not None:
+                lyrics = rendered_plan.lyrics
+            if rendered_plan.positive_styles:
+                if block.controls.style_tags.supported:
+                    positive_styles = merge_style_words(positive_styles, rendered_plan.positive_styles)
+                else:
+                    prompt = append_style_words(str(prompt or ""), rendered_plan.positive_styles)
+            if rendered_plan.duration_s is not None and not given:
+                duration_s, duration_source = rendered_plan.duration_s, "composition_plan"
         if block is not None:
             # One decision, shared with find_models: on what the CALLER asked, before any
             # planning folds it away (lyrics a model does not sing, negative styles ...).
@@ -231,6 +275,11 @@ class MusicManager:
                 format=output_format,
                 sample_rate=sample_rate,
                 composition_plan=composition_plan,
+                positive_styles=positive_styles,
+                negative_styles=negative_styles,
+                bpm=bpm,
+                keyscale=keyscale,
+                timesignature=timesignature,
                 extra=dict(kwargs),
             )
             features = request_features(caller)
@@ -257,11 +306,11 @@ class MusicManager:
                 lyrics=lyrics,
                 vocal_language=vocal_language,
                 duration_s=duration_s,
-                bpm=kwargs.get("bpm"),
-                keyscale=kwargs.get("keyscale"),
-                timesignature=kwargs.get("timesignature"),
-                positive_styles=kwargs.get("positive_styles") or (),
-                negative_styles=kwargs.pop("negative_styles", None) or (),
+                bpm=bpm,
+                keyscale=keyscale,
+                timesignature=timesignature,
+                positive_styles=positive_styles,
+                negative_styles=negative_styles,
                 instrumental=instrumental,
                 enhance_prompt=enhance_prompt,
                 structure_prompt=structure_prompt,
@@ -286,15 +335,17 @@ class MusicManager:
             lyrics = compiled.lyrics
             # (a) The planner consumed the styles: they stay only for a model with a style input.
             if block is not None and not block.controls.style_tags.supported:
-                kwargs.pop("positive_styles", None)
+                positive_styles = ()
+            # The planner consumed the negative styles (they go into the plan it writes).
+            negative_styles = ()
             # The compiled plan's content is already in the prompt and lyrics; the plan itself
-            # goes only to a model that takes one (a caller's plan is checked below).
-            if composition_plan is None and (block is None or block.inputs.composition_plan.supported):
+            # goes only to a model that takes one as written (a caller's plan is checked above).
+            if composition_plan is None and (block is None or block.inputs.composition_plan.support == "native"):
                 composition_plan = compiled.composition_plan
-            explicit = {"vocal_language": vocal_language, **{k: kwargs.get(k) for k in ("bpm", "keyscale", "timesignature")}}
+            explicit = {"vocal_language": vocal_language, "bpm": bpm, "keyscale": keyscale, "timesignature": timesignature}
             send, not_sent = route_planned_values(block, explicit, compiled.metadata)
             vocal_language = send.pop("vocal_language", None)
-            kwargs.update({k: v for k, v in send.items() if v is not None})
+            bpm, keyscale, timesignature = send.get("bpm"), send.get("keyscale"), send.get("timesignature")
             plan_meta = {k: v for k, v in compiled.metadata.items() if k not in not_sent}
             if not_sent:
                 plan_meta["planner_values_not_sent"] = dict(not_sent)
@@ -304,17 +355,23 @@ class MusicManager:
                 request_metadata = plan_meta
 
         if composition_plan is None and planned_plan is not None and (
-            block is None or block.inputs.composition_plan.supported
+            block is None or block.inputs.composition_plan.support == "native"
         ):
             composition_plan = planned_plan
             if isinstance(request_metadata, dict):
                 request_metadata = {**request_metadata, "composition_plan_source": "planner"}
             else:
                 request_metadata = {"composition_plan_source": "planner"}
-        if instrumental and not (block is not None and block.controls.instrumental_switch.support == "inherent"):
-            # Backends read the flag from `extra` (an "inherent" switch is satisfied by
-            # construction and is not sent).
-            kwargs["instrumental"] = True
+        if rendered_plan is not None:
+            # The plan is in the lyrics, the styles and the length now; the backend gets those.
+            composition_plan = None
+            plan_meta = {"composition_plan_rendered": rendered_plan.as_metadata()}
+            request_metadata = {**plan_meta, **request_metadata} if isinstance(request_metadata, dict) else plan_meta
+        # Backends read the switch from the request field (an "inherent" switch is satisfied
+        # by construction and is not sent).
+        send_instrumental: Optional[bool] = True if instrumental and not (
+            block is not None and block.controls.instrumental_switch.support == "inherent"
+        ) else None
 
         req = AudioGenerationRequest(
             prompt=str(prompt or ""),
@@ -328,6 +385,12 @@ class MusicManager:
             format=output_format,
             sample_rate=sample_rate,
             composition_plan=composition_plan,
+            instrumental=send_instrumental,
+            positive_styles=positive_styles,
+            negative_styles=negative_styles,
+            bpm=bpm,
+            keyscale=keyscale,
+            timesignature=timesignature,
             extra=dict(kwargs),
         )
         self._require_model_support(task)

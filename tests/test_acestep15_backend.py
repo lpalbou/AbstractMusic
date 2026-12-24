@@ -255,7 +255,6 @@ def test_instrumental_requests(layout):
         ({"negative_prompt": "drums"}, "no negative prompt"),
         ({"format": "mp3"}, "writes WAV only"),
         ({"sample_rate": 44100}, "produces 48000 Hz"),
-        ({"composition_plan": {"sections": []}}, "composition_plan"),
         ({"guidance_scale": 3.0}, "guidance-distilled"),
         ({"extra": {"min_duration_s": 10}}, "has one duration"),
         ({"extra": {"seconds": 12}, "duration_s": 11}, "disagree"),
@@ -503,3 +502,24 @@ def test_cli_refuses_other_engines_flags_and_guidance_for_acestep15(capsys):
     assert code == 2 and "--lm-bits (8) does not apply to engine acestep15" in capsys.readouterr().err
     code = cli.main(["--backend", "acestep15", "--memory-mode", "staged", "t2m", "pop", "--out", "x.wav"])
     assert code == 2 and "does not apply to engine acestep15" in capsys.readouterr().err
+
+
+@pytest.mark.unit
+def test_music_manager_renders_a_composition_plan_into_lyrics_caption_and_length(layout):
+    from abstractmusic import MusicManager
+
+    backend, runtimes = _backend(layout)
+    plan = {
+        "positive_styles": ["dreamy"],
+        "sections": [
+            {"name": "Verse", "duration_ms": 10000, "lines": ["first line"]},
+            {"name": "Chorus", "duration_ms": 20000, "lines": ["hook"], "positive_styles": ["anthemic"]},
+        ],
+    }
+    asset = MusicManager(backend=backend).generate_audio("synth pop", composition_plan=plan, seed=1, planning=False)
+    call = runtimes[0].calls[0]
+    assert call["lyrics"] == "[Verse]\nfirst line\n\n[Chorus]\nhook"
+    assert call["caption"] == "synth pop, dreamy, anthemic"
+    assert call["settings"].duration_s == 30.0
+    assert asset.metadata["duration_source"] == "composition_plan"
+    assert asset.metadata["composition_plan_rendered"]["positive_styles"] == ["dreamy", "anthemic"]

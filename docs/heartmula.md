@@ -271,8 +271,10 @@ device. Exit statuses are in [API: CLI Output](api.md#cli-output).
 - One model; a `--model-id` naming anything else is refused.
 - WAV at 48 kHz stereo only: a `format` other than `wav` or a `sample_rate` other than 48000 is
   refused.
-- No negative prompt, no composition plan, no minimum duration, no tempo, key or time signature
-  control, no reference audio, no voice selection beyond what the tags describe.
+- No negative prompt, no negative styles, no minimum duration, no tempo, key or time signature
+  control, no reference audio, no voice selection beyond what the tags describe. A composition
+  plan is rendered into the lyrics (sections as `[name]` lines), the tags (its styles) and the
+  length (the sections' total); see `docs/api.md`.
 - Up to 480 s per song; the prompt and the song share 8192 frames.
 - The runtime refuses a second concurrent call on the same instance; the backend serializes loads,
   unloads and generations with one lock per process across its instances.

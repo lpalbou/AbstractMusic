@@ -444,8 +444,8 @@ def test_capability_uses_injected_text_planner_without_abstractcore_import():
     assert backend.last_request.prompt == "planned fantasy cue with brass theme"
     assert backend.last_request.lyrics == "[Instrumental]"
     assert backend.last_request.vocal_language == "en"
-    assert backend.last_request.extra["bpm"] == 96
-    assert backend.last_request.extra["keyscale"] == "D minor"
+    assert backend.last_request.bpm == 96
+    assert backend.last_request.keyscale == "D minor"
 
 
 @pytest.mark.unit
@@ -521,8 +521,8 @@ def test_capability_uses_abstractcore_host_text_service_for_planning():
     assert backend.last_request.prompt.startswith("Original retro arcade space shooter")
     assert backend.last_request.lyrics == "[Instrumental]"
     assert backend.last_request.vocal_language == "en"
-    assert backend.last_request.extra["bpm"] == 150
-    assert backend.last_request.extra["keyscale"] == "C minor"
+    assert backend.last_request.bpm == 150
+    assert backend.last_request.keyscale == "C minor"
 
 
 @pytest.mark.unit
@@ -569,7 +569,7 @@ def test_capability_host_text_service_can_fall_back_to_json_text():
     assert service.text_calls[0]["purpose"] == "abstractmusic.text_planning"
     assert backend.last_request.prompt == "text-only host planned synth battle cue"
     assert backend.last_request.lyrics == "[Instrumental]"
-    assert backend.last_request.extra["bpm"] == 148
+    assert backend.last_request.bpm == 148
 
 
 @pytest.mark.unit

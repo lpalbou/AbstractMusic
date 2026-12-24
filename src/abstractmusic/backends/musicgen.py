@@ -23,7 +23,7 @@ _BACKEND_NAME = "MusicGen (abstractmusic:musicgen)"
 #: The longest request this backend accepts (the Transformers MusicGen limit: 30 s, 1503 tokens).
 _MAX_DURATION_S = 30.0
 #: Request `extra` keys this backend uses (anything else set by the caller is refused).
-_ACCEPTED_EXTRA = frozenset({"token_rate_hz", "max_new_tokens", "do_sample", "temperature", "top_k", "top_p", "instrumental"})
+_ACCEPTED_EXTRA = frozenset({"token_rate_hz", "max_new_tokens", "do_sample", "temperature", "top_k", "top_p"})
 #: Keys the CLI forwards to every engine with a value meaning "no choice".
 _NEUTRAL_EXTRA = {"composition_mode": ("auto",)}
 
@@ -235,8 +235,9 @@ class MusicGenBackend:
                 f"{name} is autoregressive and has no num_inference_steps; omit it (the length sets the token count)."
             )
         extra = _checks.refuse_unknown_extra(request.extra, _ACCEPTED_EXTRA, backend=name, neutral=_NEUTRAL_EXTRA)
+        _checks.refuse_unsupported_fields(request, ("instrumental",), backend=name)
         # MusicGen has no vocals: an instrumental request is what it always makes.
-        instrumental = _checks.parse_bool(extra.get("instrumental"), field="instrumental", backend=name)
+        instrumental = _checks.parse_bool(request.instrumental, field="instrumental", backend=name)
         if instrumental is False:
             raise _checks.MusicRequestError(f"{name} makes instrumental music only; instrumental=False cannot be honoured.")
         seed, seed_source = _checks.resolve_seed(request.seed, backend=name)

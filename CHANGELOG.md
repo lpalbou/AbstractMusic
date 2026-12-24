@@ -2,6 +2,57 @@
 
 All notable changes to AbstractMusic will be documented in this file.
 
+## [Unreleased]
+
+Style words, the instrumental switch, tempo, key and time signature are typed fields of
+`AudioGenerationRequest`, and a composition plan now reaches every song model: as written on
+ElevenLabs, rendered into section-tagged lyrics, styles and the length on ACE-Step 1.5, HeartMuLa,
+MiniMax-Music3 and the ACE-Step XL checkpoints.
+
+### Added
+
+- `AudioGenerationRequest.instrumental`, `positive_styles`, `negative_styles`, `bpm`, `keyscale`,
+  `timesignature` (`abstractmusic.types.PROMOTED_REQUEST_FIELDS`). A misspelt field is a `TypeError`;
+  a field the model has no channel for is refused by name, by the capability decision in
+  `MusicManager` and by every backend called directly (`<backend> does not use the request field(s)
+  ...`). `positive_styles` and `negative_styles` take a list of words or one comma-separated string.
+- `abstractmusic.composition`: `coerce_composition_plan` (the typed `MusicCompositionPlan`, its dict
+  form, or the ElevenLabs MusicPrompt spellings) and `render_composition_plan` (sections to `[Name]`
+  lines with their lines, styles collected, the sections' total as the duration), with
+  `RenderedCompositionPlan.as_metadata()`.
+- `MusicManager.generate_audio` renders a `composition_plan` for a model whose
+  `inputs.composition_plan` cell is `prompt`: the plan's lines become the lyrics, its styles join
+  `positive_styles` (or the prompt, for a model without a style input), and the sections' total is
+  the length when no `duration_s` was given (`duration_source: composition_plan`). The run metadata
+  records `composition_plan_rendered`. On the CLI, `--composition-plan PATH` without `--duration`
+  takes the sections' total as the length. Refused there: a plan with sections beside your own lyrics,
+  a `duration_s` that differs from the sections' total by more than half a second, negative styles
+  in the plan (these models have no channel for them). The `acestep15`, `heartmula`,
+  `minimax-music3` and `acestep` backends apply the same rendering to a plan given to them
+  directly (`abstractmusic.composition.apply_composition_plan`).
+- Registry: `inputs.composition_plan` is `prompt` for `ACE-Step/Ace-Step1.5`,
+  `HeartMuLa/HeartMuLa-oss-3B-happy-new-year`, `MiniMaxAI/MiniMax-Music3` (and its 8-bit and 4-bit
+  packages) and the three ACE-Step XL Diffusers checkpoints, so `abstractmusic models --needs
+  composition_plan` lists them and their `input_modalities` include `composition_plan`.
+
+### Changed
+
+- A plan the planning step compiled is attached to the request only for a model whose cell is
+  `native` (ElevenLabs); for the others its content is already in the prompt and lyrics.
+- Backends read the six typed fields from the request, not from `extra`: `acestep15`, `heartmula`,
+  `minimax-music3`, `acestep`, `acemusic`, `elevenlabs`, `musicgen`. The accepted `extra` keys of
+  each backend are its own settings only (`shift`, `dcw`, `allow_early_end`, `memory_mode`, ...).
+
+### Migration
+
+- Code that passed `instrumental`, `positive_styles`, `negative_styles`, `bpm`, `keyscale` or
+  `timesignature` under `extra=` keeps working: the value is moved to the field. The same key given
+  both as the field and under `extra` with two different values raises `ValueError`. Code that read
+  those keys from `request.extra` in a custom backend must read the fields.
+- A `composition_plan` sent to MiniMax-Music3, HeartMuLa, ACE-Step 1.5 or ACE-Step XL, through
+  `MusicManager`, the CLI (`--composition-plan`) or the backend itself, is no longer refused: it is
+  rendered as described above.
+
 ## [0.4.0] - 2026-12-24
 
 Two song backends under permissive licences on AbstractMusic's own PyTorch runtimes: ACE-Step 1.5

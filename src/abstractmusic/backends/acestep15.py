@@ -61,7 +61,10 @@ _OUT_OF_MEMORY = re.compile(r"out of memory|OOM|insufficient memory|cannot alloc
 _INSTALL_HINT = "Install via: pip install 'abstractmusic[acestep15]' (torch, numpy, safetensors, tokenizers, huggingface_hub)."
 
 #: `extra` keys this backend reads. Anything else is refused (never dropped).
-_ACCEPTED_EXTRAS = frozenset({"seconds", "instrumental", "positive_styles", "shift", "dcw", "bpm", "keyscale", "timesignature"})
+#: `extra` keys this backend reads (per-request settings); the typed request fields it uses are
+#: `_SUPPORTED_FIELDS`, and any other typed field is refused by name.
+_ACCEPTED_EXTRAS = frozenset({"seconds", "shift", "dcw"})
+_SUPPORTED_FIELDS = frozenset({"instrumental", "positive_styles", "bpm", "keyscale", "timesignature"})
 
 LYRICS_GUIDANCE = (
     "Lyrics are sent as written with their [Verse]/[Chorus] section tags; without lyrics (or with "
@@ -483,32 +486,31 @@ class AceStep15Backend:
         if extra.get("shift") is not None:
             values["shift"] = _as_number("shift", extra["shift"], float)
         try:
-            values["bpm"] = contract.normalize_bpm(extra.get("bpm"))
-            values["timesignature"] = contract.normalize_timesignature(extra.get("timesignature"))
-            values["keyscale"] = contract.normalize_keyscale(extra.get("keyscale"))
+            values["bpm"] = contract.normalize_bpm(request.bpm)
+            values["timesignature"] = contract.normalize_timesignature(request.timesignature)
+            values["keyscale"] = contract.normalize_keyscale(request.keyscale)
             values["language"] = contract.normalize_language(request.vocal_language or cfg.vocal_language)
             return AceStep15Settings(**values).validate()
         except contract.AceStep15ContractError as e:
             raise AceStep15RequestError(f"Invalid ACE-Step 1.5 setting: {e}") from e
 
     @staticmethod
-    def _caption(prompt: str, extra: Dict[str, Any]) -> Tuple[str, List[str]]:
+    def _caption(prompt: str, styles: Any) -> Tuple[str, List[str]]:
         """The caption the model reads: the prompt, with explicit style words appended.
         Returns (caption, additions)."""
 
+        from ._request_checks import style_words
+
         caption = " ".join(str(prompt).split())
         additions: List[str] = []
-        styles = extra.get("positive_styles")
-        if styles is not None:
-            if isinstance(styles, str):
-                styles = [s for s in re.split(r"[,\n;]+", styles)]
-            if not isinstance(styles, (list, tuple)):
-                raise AceStep15RequestError(f"positive_styles must be a list of style words, got {styles!r}.")
-            lowered = caption.lower()
-            for style in styles:
-                word = str(style).strip()
-                if word and word.lower() not in lowered and word.lower() not in (a.lower() for a in additions):
-                    additions.append(word)
+        try:
+            words = style_words(styles, field="positive_styles", backend="ACE-Step 1.5")
+        except MusicRequestError as error:
+            raise AceStep15RequestError(str(error)) from None
+        lowered = caption.lower()
+        for word in words:
+            if word.lower() not in lowered:
+                additions.append(word)
         if additions:
             caption = ", ".join([caption, *additions]) if caption else ", ".join(additions)
         return caption, additions
@@ -528,10 +530,13 @@ class AceStep15Backend:
                 "Omit sample_rate (or pass 48000) and resample downstream."
             )
         if request.composition_plan is not None:
-            raise AceStep15RequestError(
-                "ACE-Step 1.5 does not use the request field(s) composition_plan: it would be ignored. Put its sections "
-                "into the lyrics ([Verse], [Chorus]) and its styles into the caption."
-            )
+            # The model reads [section] tags and style words: the plan becomes those (and the length).
+            from ..composition import apply_composition_plan
+
+            try:
+                request = apply_composition_plan(request, backend="ACE-Step 1.5", styles_supported=True)
+            except MusicRequestError as error:
+                raise AceStep15RequestError(str(error)) from None
         if request.guidance_scale is not None and float(request.guidance_scale) != 1.0:
             raise AceStep15RequestError(
                 f"ACE-Step 1.5 turbo is guidance-distilled: it has no guidance scale (got guidance_scale={request.guidance_scale!r}). "
@@ -540,10 +545,11 @@ class AceStep15Backend:
         extra = dict(request.extra or {})
         if extra.get("min_duration_s") is not None:
             raise AceStep15RequestError("ACE-Step 1.5 has one duration: duration_s is the exact length of the generated song.")
-        from ._request_checks import refuse_unknown_extra
+        from ._request_checks import refuse_unknown_extra, refuse_unsupported_fields
 
         try:
             refuse_unknown_extra(extra, _ACCEPTED_EXTRAS, backend="ACE-Step 1.5")
+            refuse_unsupported_fields(request, _SUPPORTED_FIELDS, backend="ACE-Step 1.5")
         except MusicRequestError as error:
             raise AceStep15RequestError(str(error)) from None
 
@@ -566,7 +572,7 @@ class AceStep15Backend:
         settings = self._settings(request, extra, duration_s, seed)
 
         lyrics_in = request.lyrics if isinstance(request.lyrics, str) and request.lyrics.strip() else None
-        instrumental_flag = _as_bool("instrumental", extra.get("instrumental"), False)
+        instrumental_flag = _as_bool("instrumental", request.instrumental, False)
         if instrumental_flag and lyrics_in is not None and not is_instrumental_lyrics(lyrics_in):
             raise AceStep15RequestError(
                 "ACE-Step 1.5: instrumental=True and lyrics were both given; the lyrics would not be sung. Remove one of "
@@ -574,7 +580,7 @@ class AceStep15Backend:
             )
         instrumental = instrumental_flag or lyrics_in is None or is_instrumental_lyrics(lyrics_in)
         lyrics = contract.INSTRUMENTAL_LYRICS if instrumental else str(lyrics_in).replace("\r\n", "\n").replace("\r", "\n").strip()
-        caption, caption_additions = self._caption(prompt, extra)
+        caption, caption_additions = self._caption(prompt, request.positive_styles)
         text_lengths = self._check_text_lengths(caption, lyrics, settings)
 
         runtime = self._ensure_runtime()

@@ -59,9 +59,12 @@ _MAX_SECTION_MS = 120000
 _BACKEND_NAME = "ElevenLabs Music (abstractmusic:elevenlabs-music)"
 #: Request `extra` keys this backend uses (anything else set by the caller is refused).
 _ACCEPTED_EXTRA = frozenset({
-    "instrumental", "bpm", "keyscale", "timesignature", "composition_mode", "composition_plan",
+    "composition_mode", "composition_plan",
     "respect_sections_durations", "store_for_inpainting", "sign_with_c2pa",
 })
+#: The typed request fields this backend writes into its request; style words are an input of
+#: the planning step (they become global styles of the plan the planner writes), not a field here.
+_SUPPORTED_FIELDS = frozenset({"instrumental", "bpm", "keyscale", "timesignature"})
 _COMPOSITION_MODES = {"auto": "auto", "prompt": "prompt", "plan": "plan", "composition": "plan", "composition_plan": "plan"}
 #: Model ids whose plan form is the MusicPrompt this backend writes (API reference).
 _MUSICPROMPT_MODELS = frozenset({"music_v1"})
@@ -608,6 +611,7 @@ class ElevenLabsMusicBackend:
     def _request_payload(self, request: AudioGenerationRequest, fmt: str = "mp3") -> Tuple[Dict[str, Any], Dict[str, Any]]:
         name = _BACKEND_NAME
         extra = _checks.refuse_unknown_extra(request.extra, _ACCEPTED_EXTRA, backend=name)
+        _checks.refuse_unsupported_fields(request, _SUPPORTED_FIELDS, backend=name)
         mode_raw = str(extra.get("composition_mode") or self._config.composition_mode or "auto").strip().lower()
         if mode_raw not in _COMPOSITION_MODES:
             raise _checks.MusicRequestError(
@@ -617,7 +621,7 @@ class ElevenLabsMusicBackend:
         if request.composition_plan is not None and extra.get("composition_plan") is not None:
             raise _checks.MusicRequestError(f"{name}: composition_plan was given twice (request and extra).")
         composition_plan = request.composition_plan if request.composition_plan is not None else extra.get("composition_plan")
-        instrumental_flag = _checks.parse_bool(extra.get("instrumental"), field="instrumental", backend=name)
+        instrumental_flag = _checks.parse_bool(request.instrumental, field="instrumental", backend=name)
         lyrics_say_instrumental = _checks.is_instrumental_marker(request.lyrics)
         real_lyrics = bool(str(request.lyrics or "").strip()) and not lyrics_say_instrumental
         if instrumental_flag and real_lyrics:
@@ -626,14 +630,14 @@ class ElevenLabsMusicBackend:
                 "Remove the lyrics or set instrumental=False."
             )
         instrumental = bool(instrumental_flag) or lyrics_say_instrumental
-        bpm = _checks.parse_int(extra.get("bpm"), field="bpm", backend=name, minimum=1)
+        bpm = _checks.parse_int(request.bpm, field="bpm", backend=name, minimum=1)
         tempo_words: List[str] = []
         if bpm is not None:
             tempo_words.append(f"{bpm} BPM")
-        if extra.get("keyscale") is not None:
-            tempo_words.append(str(extra["keyscale"]))
-        if extra.get("timesignature") is not None:
-            tempo_words.append(f"{extra['timesignature']} time signature")
+        if request.keyscale is not None:
+            tempo_words.append(str(request.keyscale))
+        if request.timesignature is not None:
+            tempo_words.append(f"{request.timesignature} time signature")
         seed = _checks.parse_seed(request.seed, backend=name, maximum=_MAX_SEED)
         model_id = str(self._config.model or _DEFAULT_MODEL)
         meta: Dict[str, Any] = {"warnings": ()}

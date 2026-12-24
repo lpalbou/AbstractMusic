@@ -272,7 +272,8 @@ engines. It separates **engine** (backend) from **model** (registry model id). `
 engine and lowers `/duration` to the model maximum when it exceeds it; changing `/engine` clears a
 model of another engine. A `/run` whose request the model cannot honour prints one `ERROR:` line
 and the REPL stays open. Style tags are written into the prompt by the deterministic planner;
-negative style tags go only into a composition plan, so a model that takes no plan refuses them.
+negative style tags go only into a composition plan, so a model with no negative-style channel
+(every model but ElevenLabs) refuses them.
 `/download on|off` toggles downloads; `minimax-music3` downloads only after an explicit `/download
 on`. MiniMax-Music3 commands: `/runtime <auto|mlx|torch>`, `/device`, `/memory-mode
 <auto|resident|staged>`, `/early-end <on|off>` (off: the song is as long as `/duration`),
@@ -356,14 +357,24 @@ Switches take booleans or yes/no, true/false, on/off, 1/0 text; anything else is
 `instrumental=True` is the model's instrumental switch: a model without one refuses it, MusicGen
 accepts it without sending anything, and together with lyrics it is refused; only
 `instrumental=True`, missing lyrics or the exact marker `[Instrumental]` select instrumental
-output. Other keywords travel in `request.extra`; a key the backend does not read is refused. Every
+output. `instrumental`, `positive_styles`, `negative_styles`, `bpm`, `keyscale` and `timesignature`
+are typed request fields (one written under `extra` is moved to the field; a model without the
+channel refuses it by name). Other keywords travel in `request.extra`; a key the backend does not
+read is refused. Every
 result records the steps and guidance used and their source, the seed (`seed_source: random` when
 none was given), the device and precision, `format_source`, `task_source` and `capability_check`.
 
 Request fields: `prompt`, `lyrics`, `vocal_language`, `negative_prompt`, `duration_s`,
 `num_inference_steps`, `guidance_scale`, `seed`, `format`, `sample_rate`, `composition_plan`,
-`extra`. Seeds are whole numbers from 0 (ElevenLabs only with lyrics, a negative prompt or a plan;
-MiniMax-Music3 up to 4294967295). Text over a model's limit is refused, not cut.
+`instrumental`, `positive_styles`, `negative_styles`, `bpm`, `keyscale`, `timesignature`, `extra`.
+Seeds are whole numbers from 0 (ElevenLabs only with lyrics, a negative prompt or a plan;
+MiniMax-Music3 up to 4294967295). Text over a model's limit is refused, not cut. A composition plan
+is sent as written to ElevenLabs (`inputs.composition_plan` native); for ACE-Step 1.5, HeartMuLa,
+MiniMax-Music3 and the ACE-Step XL checkpoints (`prompt`) `MusicManager` renders it: sections as
+`[Name]` lines in the lyrics, styles into `positive_styles` or the prompt, the sections' total as the
+length (metadata `composition_plan_rendered`, `duration_source: composition_plan`; a backend called
+directly renders the same way); a plan beside your own lyrics or with negative styles is refused
+there; other models refuse a plan.
 
 Planners: callables accepting `request_dict`, objects with `plan_music_text(request_dict)` or
 `create_plan(MusicPlanningRequest)`; modes `auto` (the configured planner or the deterministic one,
@@ -519,9 +530,9 @@ CPU). Memory modes: `auto` (MLX resident with at least 48 GiB; torch on CUDA res
 device reports at least 30 GiB; torch on MPS or CPU resident with 48 GiB, 96 GiB with a float32
 language model; staged otherwise), `resident`, `staged`. Precision `auto` (bfloat16 large
 components, float32 condition encoder and vocoder; float32 on CPU); float16 refused; MLX
-`--lm-bits 8`. Refused before generation: a negative prompt, negative styles, a composition plan,
-reference or source audio, a format other than WAV, a sample rate other than 44,100 Hz, unknown
-request keys.
+`--lm-bits 8`. Refused before generation: a negative prompt, negative styles, reference or source
+audio, a format other than WAV, a sample rate other than 44,100 Hz, unknown request keys (a
+composition plan is rendered into the lyrics, the caption hints and the length).
 
 What was run: MLX on Apple silicon up to 360 s; torch on MPS at 20, 30 and 45 s; torch on the CPU
 in one 8 s generation; NVIDIA CUDA, Linux and Windows not run. Measured on Apple M5 Max, 128 GB:
@@ -603,9 +614,10 @@ Measured on an Apple M5 Max (MPS): 8 s song, load 9.6 to 14.4 s, autoregression 
 34.1 s of compute; 15 s song through the CLI on a busy machine, 60.7 + 28.7 = 89.4 s. CUDA and the
 CPU were not run on the real weights. Metadata: `tags`, `tag_additions`, `lyrics_sent`, `frames`,
 `prompt_frames`, `timings`, `runtime_info`, `runtime_details` (prompt as sent, guidance, codec window
-plan, `peak_before_scaling`), `license` Apache-2.0. Refused: negative prompt, composition plan,
-minimum duration, non-WAV, sample rate other than 48000, `bpm`/`keyscale`/`timesignature` (not
-inputs), unknown extras, blank prompt, `lyrics="auto"` sent directly. AbstractCore: priority 15, keys
+plan, `peak_before_scaling`), `license` Apache-2.0. A composition plan is rendered into the lyrics,
+the tags and the length. Refused: negative prompt, minimum duration, non-WAV, sample rate other
+than 48000, `bpm`/`keyscale`/`timesignature`/`negative_styles` (not inputs), unknown extras, blank
+prompt, `lyrics="auto"` sent directly. AbstractCore: priority 15, keys
 `music_runtime`, `music_device`, `music_torch_dtype`, `music_memory_mode`, `music_duration_s`,
 `music_num_inference_steps`, `music_guidance_scale`, `music_revision`, `music_allow_early_end`
 (`music_heartmula_*` wins); the declared download lists the model files and the two required
@@ -653,9 +665,10 @@ run of a fresh install took 8.4 s for 30 s (shader compilation). CUDA was not ru
 `caption`, `caption_additions`, `lyrics_sent`, `vocal_language`, `bpm`/`keyscale`/`timesignature`,
 `text_tokens`, `frames`, `shift`, `dcw`, `timings` (`encode`, `diffusion`, `vae`, `total`),
 `runtime_info`, `runtime_details` (prompt as sent, timesteps, VAE tiles, `peak_before_normalization`,
-`normalization_gain`), `license` MIT. Refused: negative prompt, composition plan, minimum duration,
-guidance scale, non-WAV, sample rate other than 48000, unknown extras, blank prompt, over-long
-text, `lyrics="auto"` sent directly. AbstractCore: priority 25, keys `music_runtime`,
+`normalization_gain`), `license` MIT. A composition plan is rendered into the lyrics, the caption
+and the length. Refused: negative prompt, negative styles, minimum duration, guidance scale,
+non-WAV, sample rate other than 48000, unknown extras, blank prompt, over-long text,
+`lyrics="auto"` sent directly. AbstractCore: priority 25, keys `music_runtime`,
 `music_device`, `music_torch_dtype`, `music_duration_s`, `music_num_inference_steps`,
 `music_revision`, `music_shift`, `music_dcw`, `music_vocal_language` (`music_acestep15_*` wins);
 the declared download lists exactly the nine files.
@@ -730,8 +743,8 @@ model cannot do, 1 a failure while running.
 - ACE-Step 1.5: weights not complete (6.3 GB, nine files; run once with `--download`); `Optional
   dependency missing: torch` (install `abstractmusic[acestep15]`; no MLX runtime); one model only
   (`acestep` refuses `ACE-Step/Ace-Step1.5` naming `acestep15`; `acestep-v15-base`/`-sft` run
-  nowhere); requests refused before generation (`--guidance-scale`, negative prompt, composition
-  plan, minimum duration, non-WAV, sample rate other than 48000, under 10 s or over 600 s, lyrics
+  nowhere); requests refused before generation (`--guidance-scale`, negative prompt, negative
+  styles, minimum duration, non-WAV, sample rate other than 48000, under 10 s or over 600 s, lyrics
   with `--instrumental`, tempo, key, time signature or language outside the accepted forms, 256
   prompt or 2,048 lyric tokens exceeded); out of memory (5.5 GB plus activations; a shorter
   duration); non-finite audio (`--dtype float32`, another device); speed (about 2 s for 30 s on

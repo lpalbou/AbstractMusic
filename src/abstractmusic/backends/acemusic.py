@@ -28,9 +28,11 @@ _BACKEND_NAME = "ACE Music (abstractmusic:acemusic)"
 _FORMATS = ("wav", "mp3", "flac")
 #: Request `extra` keys this backend sends (anything else set by the caller is refused).
 _ACCEPTED_EXTRA = frozenset({
-    "bpm", "keyscale", "timesignature", "instrumental", "sample_mode", "thinking", "use_format",
+    "sample_mode", "thinking", "use_format",
     "use_cot_caption", "use_cot_language", "task_type", "batch_size", "temperature", "top_p",
 })
+#: The typed request fields this backend sends; any other (styles) is refused by name.
+_SUPPORTED_FIELDS = frozenset({"instrumental", "bpm", "keyscale", "timesignature"})
 #: Keys the CLI forwards to every engine with a value meaning "no choice".
 _NEUTRAL_EXTRA = {"composition_mode": ("auto",)}
 _FORMAT_OF_MIME = {
@@ -348,21 +350,22 @@ class AceMusicBackend:
         extra = _checks.refuse_unknown_extra(
             request.extra, _ACCEPTED_EXTRA, backend=name, neutral=_NEUTRAL_EXTRA
         )
+        _checks.refuse_unsupported_fields(request, _SUPPORTED_FIELDS, backend=name)
         audio_config: Dict[str, Any] = {"format": fmt} if fmt else {}
         if request.duration_s is not None:
             audio_config["duration"] = float(request.duration_s)
         if request.vocal_language:
             audio_config["vocal_language"] = str(request.vocal_language)
-        bpm = _checks.parse_int(extra.get("bpm"), field="bpm", backend=name, minimum=1)
+        bpm = _checks.parse_int(request.bpm, field="bpm", backend=name, minimum=1)
         if bpm is not None:
             audio_config["bpm"] = bpm
-        if extra.get("keyscale") is not None:
-            audio_config["key_scale"] = str(extra["keyscale"])
-        if extra.get("timesignature") is not None:
-            audio_config["time_signature"] = str(extra["timesignature"])
+        if request.keyscale is not None:
+            audio_config["key_scale"] = str(request.keyscale)
+        if request.timesignature is not None:
+            audio_config["time_signature"] = str(request.timesignature)
         lyrics_text = str(request.lyrics or "").strip()
         lyrics_say_instrumental = _checks.is_instrumental_marker(lyrics_text)
-        instrumental_flag = _checks.parse_bool(extra.get("instrumental"), field="instrumental", backend=name)
+        instrumental_flag = _checks.parse_bool(request.instrumental, field="instrumental", backend=name)
         if instrumental_flag and lyrics_text and not lyrics_say_instrumental:
             raise _checks.MusicRequestError(
                 f"{name}: instrumental=True and lyrics were both given; the lyrics would not be sung. "
