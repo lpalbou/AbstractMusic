@@ -62,6 +62,7 @@ _BACKEND_ID_TO_KIND = {
     "abstractmusic:stable-audio": "stable-audio",
     "abstractmusic:stable-audio-3": "stable-audio-3",
     "abstractmusic:minimax-music3": "minimax-music3",
+    "abstractmusic:heartmula": "heartmula",
     "abstractmusic:diffusers": "diffusers",
 }
 
@@ -147,6 +148,7 @@ _RUNTIME_IMPORTS_BY_EXTRA = {
     # MiniMax-Music3 runs on either runtime; `_runtime_installed` accepts either set.
     "minimax-music3": ("numpy", "torch", "safetensors", "tokenizers", "huggingface_hub"),
     "minimax-music3-mlx": ("mlx", "numpy", "tokenizers", "huggingface_hub"),
+    "heartmula": ("numpy", "torch", "safetensors", "tokenizers", "huggingface_hub"),
 }
 
 _MINIMAX_MUSIC3_MODEL_ID = "MiniMaxAI/MiniMax-Music3"
@@ -337,6 +339,7 @@ _BACKEND_PREFIX = {
     "stable-audio": "stable_audio",
     "stable-audio-3": "stable_audio_3",
     "minimax-music3": "minimax",
+    "heartmula": "heartmula",
 }
 
 
@@ -454,6 +457,7 @@ _BACKEND_SETTINGS: Dict[str, Tuple[Tuple[str, bool], ...]] = {
         for n in (*_LOCAL_COMMON, "revision", "runtime", "memory_mode", "lm_bits", "allow_early_end", "structure_fill",
                   "silence_after_song_end", "fade_out_s")
     ),
+    "heartmula": tuple((n, True) for n in (*_LOCAL_COMMON, "revision", "runtime", "memory_mode", "allow_early_end")),
 }
 #: Request keywords that set one of those settings for one generation.
 _REQUEST_SETTING = {"model": "model_id", "model_id": "model_id", "seconds": "duration_s"}
@@ -2793,6 +2797,57 @@ class _AbstractMusicMiniMaxMusic3Capability(_AbstractMusicCapabilityBase):
         return MiniMaxMusic3Backend(config=cfg)
 
 
+class _AbstractMusicHeartMuLaCapability(_AbstractMusicCapabilityBase):
+    """AbstractCore MusicCapability using AbstractMusic's own HeartMuLa runtime (Apache-2.0 songs)."""
+
+    backend_id = "abstractmusic:heartmula"
+
+    def _get_backend(self):
+        if self._backend is not None:
+            return self._backend
+
+        try:
+            return super()._get_backend()
+        except NotImplementedError:
+            pass
+
+        self._backend = self._build_backend_for_model(self._configured_model("heartmula") or None)
+        return self._backend
+
+    def _canonical_model(self, model_id: str) -> str:
+        from ..backends.heartmula import _canonical_model_id
+
+        return _canonical_model_id(model_id)
+
+    def _build_backend_for_model(self, model_id: Optional[str]):
+        """A HeartMuLa backend (cheap: no runtime import, weights load on first use)."""
+
+        from ..backends.heartmula import HeartMuLaBackend, HeartMuLaBackendConfig
+
+        owner, kind = self._owner, "heartmula"
+        defaults = HeartMuLaBackendConfig.__dataclass_fields__
+        settings = dict(
+            model_id=str(model_id) if model_id else None,
+            runtime=_choice_setting(owner, kind, "runtime", "auto", ("auto", "torch")),
+            device=_text_setting(owner, kind, "device", "auto"),
+            dtype=_text_setting(owner, kind, "torch_dtype", "auto"),
+            memory_mode=_choice_setting(owner, kind, "memory_mode", "resident", ("resident", "staged")),
+            duration_s=_float_setting(owner, kind, "duration_s", defaults["duration_s"].default),
+            codec_steps=_int_setting(owner, kind, "num_inference_steps", defaults["codec_steps"].default),
+            guidance_scale=_float_setting(owner, kind, "guidance_scale", defaults["guidance_scale"].default, minimum=1.0),
+            revision=_text_setting(owner, kind, "revision", None),
+            allow_early_end=_bool_setting(owner, kind, "allow_early_end", False),
+            # Discovery only offers this model once its weights are cached; a download of
+            # 22 GB never starts from inside a capability call.
+            local_files_only=True,
+        )
+        try:
+            cfg = HeartMuLaBackendConfig(**settings)
+        except ValueError as e:
+            raise MusicConfigError(f"{e}{_settings_hint(owner, kind)}") from e
+        return HeartMuLaBackend(config=cfg)
+
+
 class _AbstractMusicStableAudioCapability(_AbstractMusicCapabilityBase):
     """AbstractCore MusicCapability using Stable Audio Open Small (model code bundled in this package)."""
 
@@ -2901,6 +2956,21 @@ def register(registry: Any) -> None:
     )
 
     registry.register_music_backend(
+        backend_id=_AbstractMusicHeartMuLaCapability.backend_id,
+        factory=lambda owner, _cls=_AbstractMusicHeartMuLaCapability: _cls(owner, registry=registry),
+        priority=15,
+        description="AbstractMusic HeartMuLa path (package-owned PyTorch runtime on CUDA/MPS/CPU): style tags + "
+        "lyrics to songs with vocals or instrumentals, 48 kHz stereo, Apache-2.0 weights.",
+        config_hint="Optional: music_model_id='HeartMuLa/HeartMuLa-oss-3B-happy-new-year' (the only model; local "
+        "paths are rejected), music_device='auto'/'cuda'/'mps'/'cpu', music_torch_dtype='auto'/'bfloat16'/'float32' "
+        "(float16 refused), music_memory_mode='resident' (default)/'staged', music_duration_s (default 30, max 480), "
+        "music_allow_early_end (default false), music_num_inference_steps (codec flow-matching steps, default 10), "
+        "music_guidance_scale (language-model guidance, default 1.5). Needs the heartmula extra and three "
+        "repositories in the Hugging Face cache (HeartMuLa-oss-3B-happy-new-year, HeartCodec-oss-20260123, "
+        "HeartMuLaGen; 22.4 GB). License: Apache-2.0 (commercial use allowed).",
+    )
+
+    registry.register_music_backend(
         backend_id=_AbstractMusicStableAudioCapability.backend_id,
         factory=lambda owner, _cls=_AbstractMusicStableAudioCapability: _cls(owner, registry=registry),
         priority=8,
@@ -2969,6 +3039,11 @@ def _model_download(kind: str, model_id: str) -> Optional[Dict[str, Any]]:
         # (`weights.resolve_snapshot`), never the legacy duplicates. A pre-quantized package
         # holds those folders only: its whole repository.
         return {"allow_patterns": list(SNAPSHOT_ALLOW_PATTERNS) if model_id == MODEL_ID else None}
+    if kind == "heartmula":
+        from ..backends import heartmula as hm
+
+        # The language model's files, plus the codec and the tokenizer repositories it reads at load.
+        return {"allow_patterns": list(hm.DOWNLOAD_ALLOW_PATTERNS), "requires": [dict(r) for r in hm.REQUIRED_REPOSITORIES]}
     if kind == "acestep":
         from ..backends.acestep import DOWNLOAD_ALLOW_PATTERNS as patterns
 

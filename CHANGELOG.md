@@ -4,6 +4,49 @@ All notable changes to AbstractMusic will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- `heartmula` backend (`HeartMuLaBackend`, `HeartMuLaBackendConfig`, backend id
+  `abstractmusic:heartmula`, CLI aliases `heart`, `heart-mula`, `heartmula-oss`): songs with sung
+  vocals or instrumentals up to 480 s from comma-separated style tags and lyrics, WAV at 48 kHz
+  stereo, exactly the requested length (`allow_early_end` lets the model end sooner). It runs
+  `HeartMuLa/HeartMuLa-oss-3B-happy-new-year` with `HeartMuLa/HeartCodec-oss-20260123` and the
+  `HeartMuLa/HeartMuLaGen` tokenizer, all Apache-2.0, on AbstractMusic's own PyTorch runtime
+  (`abstractmusic.runtimes.heartmula`: contract, torch modules, torch runtime, weights resolver; CUDA,
+  MPS, CPU; no `heartlib`, `transformers` or `diffusers`). The 22.4 GB of weights download only with
+  `--download` (`local_files_only=False`). Settings: `guidance_scale` 1.5, `top_k` 50, `temperature`
+  1.0, `codec_steps` 10 (`--steps`, `num_inference_steps`), `codec_guidance_scale` 1.25,
+  `memory_mode` `resident` or `staged`, `dtype` auto (bfloat16 model on a GPU, float32 on the CPU,
+  codec float32; float16 refused). Extra `abstractmusic[heartmula]` (NumPy, Torch, Safetensors,
+  Tokenizers, Hugging Face Hub). Validated on Apple MPS with 8 s and 15 s songs (about 4 s of
+  compute per second of audio on an M5 Max); CUDA and the CPU have not been run on the real weights.
+- `abstractmusic.runtimes.torch_common`: the PyTorch primitives shared by the package-owned runtimes
+  (RMSNorm, rotary embeddings, attention, SwiGLU, weight-norm folding, a KV cache, safetensors
+  readers, parameter assignment and materialisation on a device).
+- AbstractCore: `abstractmusic:heartmula` is registered at priority 15 (below ACE-Step and
+  MiniMax-Music3, above the Stable Audio backends) with host keys `music_runtime`, `music_device`,
+  `music_torch_dtype`, `music_memory_mode`, `music_duration_s`, `music_num_inference_steps`,
+  `music_guidance_scale`, `music_revision`, `music_allow_early_end` (`music_heartmula_*` wins). Its
+  declared download lists the model files and the two required repositories (codec, tokenizer), so
+  `abstractcore models download heartmula HeartMuLa/HeartMuLa-oss-3B-happy-new-year` fetches exactly
+  the 22.4 GB the runtime reads, and discovery reports an incomplete download with the missing
+  files.
+- Registry: the HeartMuLa record is runnable (status `smoke-validated-mps-bf16`, the `heartmula`
+  engine's default) with a full capability block: native lyrics, instrumental switch, style tags,
+  seed, early end; tempo, key and time signature unsupported; 8,192 positions shared by the prompt
+  and the generated frames; resident memory 14.2 GB in bfloat16; compute 4.3 s per second of audio on
+  MPS. `abstractmusic models --needs lyrics` and `--commercial allowed` now list it.
+- CLI: `--runtime`, `--memory-mode` and `--allow-early-end` apply to `heartmula` as well as
+  `minimax-music3`; `--download`, `--revision` and `--dtype` include it; `--print-plan` prints
+  `Tags sent to the model:` and the lyrics as sent; `--duration` defaults to 30 s for it; `--style`
+  words become tags; `--vocal-language` appends the language name as a tag.
+
+### Changed
+
+- `docs/models.md`, the FAQ and the backlog no longer describe HeartMuLa as a planned research
+  entry; `RUNNABLE_BACKEND_KINDS` gains `heartmula` and the catalogue-only kinds are `yue`, `midi`
+  and `omni2sound-external`.
+
 ## [0.3.0] - 2026-12-04
 
 Through AbstractCore, a backend the AbstractMusic plugin builds never downloads, and a model is

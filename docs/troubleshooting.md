@@ -482,6 +482,67 @@ silicon, install `abstractmusic[minimax-music3-mlx]` or pass `--device mps`. On 
 your PyTorch build sees CUDA (`python -c "import torch; print(torch.cuda.is_available())"`); the
 CUDA path has not been run on NVIDIA hardware in this release. `--verbose` prints stage progress.
 
+## HeartMuLa
+
+Usage, limits and measurements are in [HeartMuLa](heartmula.md). The run line
+(`run: backend=abstractmusic:heartmula ... runtime=torch device=... dtype=...`) tells you where a
+generation ran.
+
+### "HeartMuLa weights are not complete on this machine"
+
+The 22.4 GB of weights (the language model, `HeartMuLa/HeartCodec-oss-20260123` and the
+`HeartMuLa/HeartMuLaGen` tokenizer) are downloaded only when you ask. Run once with `--download`
+(REPL: `/download on`; Python: `HeartMuLaBackendConfig(local_files_only=False)`). The error names
+the missing files and the cache directory; an interrupted download resumes with the same command.
+Through AbstractCore, `provider_details(...)` reports `no-local-weights` for `heartmula` until all
+three repositories are complete; fetch them with the CLI or, with AbstractCore 2.43.0 or later,
+`abstractcore models download heartmula HeartMuLa/HeartMuLa-oss-3B-happy-new-year`.
+
+### "Optional dependency missing: torch"
+
+Install the extra: `pip install "abstractmusic[heartmula]"`. `--runtime mlx` is refused: this
+model has a PyTorch runtime only.
+
+### "names a model this backend does not run"
+
+The backend runs `HeartMuLa/HeartMuLa-oss-3B-happy-new-year` only (or a local directory laid out
+like it, in Python). Drop `--model-id`, or use another engine for another model.
+
+### The request is refused before generation
+
+`--bpm`, `--keyscale` and `--timesignature`: the model has no tempo, key or time-signature input
+(write them as tags if you want to try). `--negative-prompt`, a composition plan, `--min-duration`,
+a format other than `wav`, a `--sample-rate` other than 48000, a duration over 480 s, lyrics together
+with `--instrumental`, and a blank prompt are refused by name. A prompt and duration that do not fit
+the model's 8192 positions are refused with the counts: shorten the tags or the lyrics, or the
+duration.
+
+### "ran out of memory"
+
+Resident mode holds about 14.2 GB on a GPU in bfloat16 (the model 7.9 GB, the codec 6.3 GB) plus
+activations. `--memory-mode staged` holds one network at a time at the cost of reloading both for
+every song; `--dtype float32` doubles the model's size and is for the CPU.
+
+### "non-finite audio" or a numerical error
+
+The run is stopped and no audio is written. Try `--dtype float32` or another `--device`; `float16`
+is refused up front because the backbone overflows in it.
+
+### The song is shorter than `--duration`
+
+Only with `--allow-early-end`, which lets the model end the song itself: the metadata has
+`ended_by_end_token: true` and the warning `song_ended_before_duration`. Drop the option for a song
+of exactly the requested length. "HeartMuLa emitted its end token before the first frame" (with
+`--allow-early-end`) means the model ended at once: try another seed or more tags.
+
+### Generation is very slow
+
+On an Apple M5 Max (MPS, bfloat16) the compute is about 4 s per second of audio and grows with the
+duration; a 15 s song took about 90 s while the machine was busy. The CPU in float32 is far slower.
+A sustained GPU load throttles the machine, so long songs run slower per second than short ones.
+`--guidance-scale 1` halves the autoregressive stage (no classifier-free guidance; the tags are
+followed less closely).
+
 ## Which device and precision did a generation use?
 
 Read the run line the CLI prints on stderr after every generation:

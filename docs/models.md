@@ -9,8 +9,8 @@ generated capability matrix; this page describes each model in prose.
 
 The registry never changes the model you name. On the CLI, a model is a Hugging Face repo id
 (`--model-id`); local checkpoint directories are not accepted there. In Python,
-`MiniMaxMusic3BackendConfig` also accepts a `cache_dir` and a local directory laid out like its
-model repository. Remote engines run their own model only.
+`MiniMaxMusic3BackendConfig` and `HeartMuLaBackendConfig` also accept a `cache_dir` and a local
+directory laid out like their model repository. Remote engines run their own model only.
 
 ## Licence fields
 
@@ -55,6 +55,15 @@ keeps `license`, `license_url`, `license_conditions` and `commercial_allowed` (t
   published weights do not need to be on the machine. Same capabilities, limits and licence as the published model; smaller
   download and lower memory. The PyTorch runtime does not read them. See
   [Pre-quantized packages](minimax-music3.md#pre-quantized-packages-apple-silicon).
+- `HeartMuLa/HeartMuLa-oss-3B-happy-new-year` (engine `heartmula`, local, the engine's only model):
+  songs with sung vocals, or instrumentals, from comma-separated style tags and lyrics, up to 480 s,
+  WAV at 48 kHz stereo, exactly the requested length. AbstractMusic-owned PyTorch runtime (CUDA,
+  MPS, CPU) over three repositories: the 3B language model (15.8 GB), the paired codec
+  `HeartMuLa/HeartCodec-oss-20260123` (6.6 GB) and the `HeartMuLa/HeartMuLaGen` tokenizer; 22.4 GB
+  in all, downloaded only on request. Smoke-validated on Apple MPS in bfloat16 (8 s and 15 s songs);
+  CUDA and the CPU have not been run on the real weights. Apache-2.0 for the model, the codec and
+  the tokenizer (`commercial_use: allowed`). Tempo, key and time signature are not inputs; language,
+  lyric recall and tag adherence have not been measured. See [HeartMuLa](heartmula.md).
 - `stabilityai/stable-audio-3-small-music` (engine `stable-audio-3`, local, gated, the engine's
   default): text-to-music up to 120 s, 44.1 kHz stereo, 8 steps by default. Stability AI Community
   License plus text-encoder terms (`commercial_use: conditional`). Weights load strictly: a
@@ -93,8 +102,6 @@ earlier releases.
   `incompatible-native-runtime-layout`): official checkpoints in the native ACE-Step repository
   layout, which `AceStepPipeline` cannot load. Running one fails before any weights load, with an
   error that names the loadable alternatives.
-- `HeartMuLa/HeartMuLa-oss-3B-happy-new-year` (planned research): Apache-2.0, lyrics and tag
-  conditioned music generation with HeartCodec.
 - `m-a-p/YuE-s1-7B-anneal-en-cot` (planned research): Apache-2.0 YuE Stage-1 model; not an
   end-to-end audio checkpoint by itself.
 - `LH-Tech-AI/TinyMozart_v2_85M` (research): small unconditional MIDI piano generator, licence not
@@ -108,7 +115,8 @@ not end-to-end music generators, and are not listed.
 
 Prefer official 8-bit artifacts when available, then official 16-bit artifacts; none of the listed
 models publishes an official 8-bit checkpoint. MiniMax-Music3's MLX runtime can load its language
-model with 8-bit weights (`--lm-bits 8`).
+model with 8-bit weights (`--lm-bits 8`). HeartMuLa is published in float32 and runs its language
+model in bfloat16 on a GPU (float32 on the CPU), its codec always in float32; float16 is refused.
 
 An explicit `--dtype` or `--device` is used as named, or refused when the backend knows it cannot
 run it. With `auto`, each backend chooses and records its choice: ACE-Step picks bfloat16 on

@@ -5,8 +5,9 @@
 AbstractMusic has a thin public manager, a minimal backend protocol, stdlib-only ACE Music and
 ElevenLabs Music remote backends, a generic Diffusers audio backend, a single public ACE-Step
 backend built on `AceStepPipeline`, an internal Stable Audio 3 Small Music spike, a
-MiniMax-Music3 song backend on package-owned MLX and torch runtimes (`abstractmusic.runtimes`), and
-an AbstractCore capability plugin. The ACE-Step path must not call a local ACE-Step source checkout or
+MiniMax-Music3 song backend on package-owned MLX and torch runtimes (`abstractmusic.runtimes`), a
+HeartMuLa song backend (Apache-2.0) on a package-owned torch runtime, and an AbstractCore capability
+plugin. The ACE-Step path must not call a local ACE-Step source checkout or
 external ACE-Step package, and the Stable Audio 3 path must not import or wrap the upstream Stable
 Audio runtime package.
 
@@ -16,9 +17,9 @@ supported provider paths; accepted reference WAVs remain comparison artifacts on
 
 ## Status counts
 
-- Planned: 3
+- Planned: 2
 - Proposed: 9
-- Completed: 14
+- Completed: 15
 - Deprecated: 5
 - Recurrent: 2
 
@@ -32,15 +33,13 @@ supported provider paths; accepted reference WAVs remain comparison artifacts on
 ## Next recommended work
 
 1. Complete `planned/0096_minimax_music3_lower_peak_memory_cpu_and_small_machines.md`.
-2. Complete `planned/055_heartmula_optional_provider.md`.
-3. Complete `planned/060_yue_optional_provider.md`.
+2. Complete `planned/060_yue_optional_provider.md`.
 
 ## Planned work
 
 | Priority | Item | Outcome |
 | --- | --- | --- |
 | P1 | `planned/0096_minimax_music3_lower_peak_memory_cpu_and_small_machines.md` | Measure the lower-memory MiniMax-Music3 configurations and lower the CPU path's 51 GB peak (16-bit language model on CPU, staged on CPU, staged with the 8-bit language model, quantization in the torch runtime if still needed). |
-| P2 | `planned/055_heartmula_optional_provider.md` | Evaluate and implement HeartMuLa as an optional lyrics/tags music provider if dependency and runtime boundaries are acceptable. |
 | P2 | `planned/060_yue_optional_provider.md` | Evaluate YuE as an optional multi-stage lyrics-to-music provider without claiming partial token generation is audio. |
 
 ## Completed work
@@ -60,6 +59,7 @@ supported provider paths; accepted reference WAVs remain comparison artifacts on
 | 2026-05-21 | `completed/0085_truthful_stable_audio_capability_registration_and_music_routing.md` | Registered Stable Audio Open Small as a real capability backend and aligned discovery/catalog routing truth. |
 | 2026-05-21 | `completed/0086_repl_ux_and_default_model_routing_hardening.md` | Made the REPL discoverable and robust (engine/model routing, aligned model listing, downloads toggle, and data-driven defaults). |
 | 2026-08-04 | `completed/0089_checkpoint_aware_caption_enhancement.md` | Added registry-driven caption sensitivity so structure/auto-lyrics render compact captions on guided XL checkpoints; 60s automated gate runs on XL sft (base pending; the full-bundle 60s control later failed listening on rhythm — 0090). |
+| 2026-12-24 | `completed/055_heartmula_optional_provider.md` | Added the `heartmula` song backend (style tags + lyrics to vocals or instrumentals, up to 480 s, Apache-2.0) on a package-owned torch runtime with HeartCodec; smoke-validated on Apple MPS; CUDA and CPU not yet run. |
 | 2026-12-01 | `completed/0093_minimax_music3_local_backend.md` | Added the `minimax-music3` song backend (lyrics + description to vocals or instrumentals, up to 360 s) on package-owned MLX and torch runtimes; validated on Apple silicon (MLX, MPS) and CPU, CUDA not yet validated; shipped in 0.1.18 with the CLI run summary line. |
 
 ## Proposed work
@@ -119,9 +119,9 @@ When a planned item is complete:
   has no declared license in the Hugging Face metadata reviewed on 2026-05-15.
 - Omni2Sound is useful research for multimodal audio/foley, but it is CC BY-NC 4.0, CUDA/script
   oriented, very large, and not suitable for a default commercial-capable music provider.
-- HeartMuLa can generate lyrics/tags conditioned music according to its Apache-2.0 Hugging Face
-  model card and official `heartlib` deployment docs. It should be evaluated as an optional
-  provider because it requires HeartCodec and a heavy runtime stack.
+- HeartMuLa (Apache-2.0) is now the `heartmula` backend on a package-owned torch runtime with
+  HeartCodec (`completed/055_heartmula_optional_provider.md`); its extra installs the same five
+  packages as the MiniMax-Music3 torch runtime.
 - YuE Stage-1 is music-relevant and Apache-2.0, but it is not an end-to-end audio generator by
   itself. A YuE provider needs the Stage-2 and codec/upsampler path before it can satisfy
   AbstractMusic's generation goal.

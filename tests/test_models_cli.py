@@ -29,7 +29,8 @@ def test_needs_takes_a_value_that_the_model_must_accept(capsys):
 @pytest.mark.unit
 def test_the_shown_set_is_runnable_by_default_and_said(capsys):
     code, ids, err = _models([], capsys)
-    assert code == 0 and "acemusic/ace-step-api" not in ids and "HeartMuLa/HeartMuLa-oss-3B-happy-new-year" not in ids
+    assert code == 0 and "acemusic/ace-step-api" not in ids and "m-a-p/YuE-s1-7B-anneal-en-cot" not in ids
+    assert "HeartMuLa/HeartMuLa-oss-3B-happy-new-year" in ids  # runnable since 0.4.0
     assert "showing: models this package can run (--all for the whole catalogue)" in err
     code, runnable_ids, _err = _models(["--runnable"], capsys)
     assert runnable_ids == ids

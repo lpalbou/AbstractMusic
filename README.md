@@ -7,8 +7,8 @@
 `abstractmusic` is a model-agnostic **text-to-music / text-to-audio** library designed to plug into
 **AbstractCore** as an optional capability plugin. One CLI (`abstractmusic`) and one Python facade
 (`MusicManager`) drive remote services (ElevenLabs Music, self-hosted ACE-Step API servers) and
-local Hugging Face models (ACE-Step, MiniMax-Music3, Stable Audio 3, Stable Audio Open Small,
-MusicGen, generic Diffusers checkpoints). The base install is lightweight; local model runtimes live
+local Hugging Face models (ACE-Step, MiniMax-Music3, HeartMuLa, Stable Audio 3, Stable Audio Open
+Small, MusicGen, generic Diffusers checkpoints). The base install is lightweight; local model runtimes live
 behind explicit extras.
 
 **What's new in 0.3.0:** through AbstractCore, a backend this package builds never downloads:
@@ -54,6 +54,7 @@ Install a local runtime when you want in-process generation:
 pip install "abstractmusic[acestep]"             # ACE-Step XL checkpoints
 pip install "abstractmusic[minimax-music3-mlx]"  # MiniMax-Music3 songs on Apple silicon (MLX)
 pip install "abstractmusic[minimax-music3]"      # MiniMax-Music3 on CUDA, Apple MPS or CPU (PyTorch)
+pip install "abstractmusic[heartmula]"           # HeartMuLa songs (Apache-2.0) on CUDA, Apple MPS or CPU (PyTorch)
 pip install "abstractmusic[stable-audio-3]"      # Stable Audio 3 (gated Hugging Face weights)
 pip install "abstractmusic[stable-audio]"        # Stable Audio Open Small (gated)
 pip install "abstractmusic[musicgen]"            # MusicGen small (non-commercial weights)
@@ -193,6 +194,25 @@ abstractmusic --backend minimax-music3 t2m \
 See [MiniMax-Music3](docs/minimax-music3.md) for lyric guidance, measured performance, how closely
 requests are followed, and the licence conditions.
 
+## Songs with vocals, permissive licence: HeartMuLa
+
+`heartmula` runs `HeartMuLa/HeartMuLa-oss-3B-happy-new-year` with its HeartCodec codec, both
+Apache-2.0, on AbstractMusic's own PyTorch runtime (CUDA, Apple MPS or CPU): songs with sung vocals
+or instrumentals up to 8 minutes, 48 kHz stereo, exactly the requested length. The description is a
+comma-separated list of style tags. Its 22.4 GB of weights (three repositories) download only with
+`--download`; a song needs about 14 GB of GPU memory in bfloat16 and took about 4 s of compute per
+second of audio on an Apple M5 Max.
+
+```bash
+pip install "abstractmusic[heartmula]"
+abstractmusic --backend heartmula t2m \
+  "indie folk, acoustic guitar, warm male vocals, mellow" \
+  --lyrics-file lyrics.txt --duration 30 --seed 11 --download --out folk.wav
+```
+
+See [HeartMuLa](docs/heartmula.md) for tags and lyrics, settings, memory modes, measured
+performance and the metadata.
+
 ## AbstractCore integration
 
 ```python
@@ -235,10 +255,11 @@ local backend ranks above the remote ones), so it never leaves the machine. See 
   ACE-Step server with this version. The behaviour of the older local backends (exact lengths,
   strict loading, refusals) is covered by tests with stand-in pipelines and real checkpoint headers,
   not by new real generations. MiniMax-Music3 was run on Apple silicon (see its page); NVIDIA CUDA,
-  Linux and Windows runs of it have not been made.
+  Linux and Windows runs of it have not been made. HeartMuLa was run on Apple MPS (8 s and 15 s
+  songs); CUDA and the CPU have not been run on its real weights.
 - Weights come from the default Hugging Face cache. Local backends download missing weights;
-  `acestep` does not when you pass `--no-download`, and `minimax-music3` downloads only with
-  `--download` (the other engines refuse these two options). On the CLI,
+  `acestep` does not when you pass `--no-download`, and `minimax-music3` and `heartmula` download
+  only with `--download` (the other engines refuse these two options). On the CLI,
   `--model-id` must be a Hugging Face repo id.
 - On Apple silicon, `--device auto` uses MPS where the backend supports it; a failure on MPS is an
   error. `--allow-cpu-retry` (ACE-Step, Stable Audio, Diffusers) opts into one CPU retry, recorded in
@@ -257,6 +278,8 @@ local backend ranks above the remote ones), so it never leaves the machine. See 
   a separate authorization from MiniMax is required; hosted services that let others generate must
   implement safeguards; an acceptable-use policy and notice retention apply. The
   [LICENSE file](https://huggingface.co/MiniMaxAI/MiniMax-Music3/blob/main/LICENSE) is the authority.
+- `HeartMuLa/HeartMuLa-oss-3B-happy-new-year`, `HeartMuLa/HeartCodec-oss-20260123` and the
+  `HeartMuLa/HeartMuLaGen` tokenizer: Apache-2.0.
 - `facebook/musicgen-small`: CC BY-NC 4.0 (non-commercial).
 - `stabilityai/stable-audio-open-small` and the Stable Audio 3 checkpoints: Stability AI Community
   License (Stable Audio 3 adds text-encoder terms); gated on Hugging Face.

@@ -32,11 +32,13 @@ opt-in because checkpoints are large (see [Release process](release.md#real-mode
 
 ## Which backend sings lyrics locally?
 
-`minimax-music3`. It generates songs with sung vocals in several languages, or instrumentals, up to
-6 minutes, from lyrics and a music description, on Apple silicon (MLX or PyTorch MPS) or the CPU;
-its NVIDIA CUDA path is implemented and has not been run yet. ACE-Step (`acestep`) also sings
-lyrics. `abstractmusic models --needs lyrics` lists every model that does. See
-[MiniMax-Music3](minimax-music3.md).
+`minimax-music3` and `heartmula`. MiniMax-Music3 generates songs with sung vocals in several
+languages, or instrumentals, up to 6 minutes, from lyrics and a music description, on Apple silicon
+(MLX or PyTorch MPS) or the CPU; its NVIDIA CUDA path is implemented and has not been run yet.
+HeartMuLa sings lyrics from a list of style tags, up to 8 minutes, under the Apache-2.0 licence,
+with a PyTorch runtime (run on Apple MPS so far). ACE-Step (`acestep`) also sings lyrics.
+`abstractmusic models --needs lyrics` lists every model that does. See
+[MiniMax-Music3](minimax-music3.md) and [HeartMuLa](heartmula.md).
 
 ## Why does MiniMax-Music3 take minutes per song?
 
@@ -89,8 +91,9 @@ starts with the same music) and render the one that fits at full length. See
 The one whose capabilities match your request: `abstractmusic models --needs ...` answers it. As a
 starting point, ElevenLabs Music (`--backend elevenlabs`, paid API) needs no local runtime;
 ACE-Step XL Turbo (`--backend acestep`) is the recommended local model for music with or without
-lyrics; MiniMax-Music3 (`--backend minimax-music3`) sings full songs up to 6 minutes; Stable Audio 3
-Small SFX (`--model-id stabilityai/stable-audio-3-small-sfx`) makes sound effects.
+lyrics; MiniMax-Music3 (`--backend minimax-music3`) sings full songs up to 6 minutes; HeartMuLa
+(`--backend heartmula`) sings songs up to 8 minutes from style tags under a permissive licence;
+Stable Audio 3 Small SFX (`--model-id stabilityai/stable-audio-3-small-sfx`) makes sound effects.
 
 ## Can I still use the hosted ACE Music API?
 
@@ -129,9 +132,12 @@ This nudges the model, but it is not a guaranteed identity selector (no voice cl
 
 ## Can HeartMuLa generate music?
 
-Yes. The HeartMuLa model card describes it as a text-to-audio/music model, and the official
-HeartMuLa repo documents lyrics and tag conditioned generation with HeartCodec. It is Apache-2.0
-licensed, but it is a heavy optional provider candidate rather than a base dependency.
+Yes, with `--backend heartmula`: songs with sung vocals or instrumentals up to 8 minutes from a
+comma-separated tag list and lyrics, 48 kHz stereo, on AbstractMusic's own PyTorch runtime (no
+`heartlib`, `transformers` or `diffusers`). The model, its HeartCodec codec and its tokenizer are
+Apache-2.0, so the output carries no licence conditions. The extra `abstractmusic[heartmula]` and a
+22.4 GB download (three repositories, fetched only with `--download`) are needed; a song takes about
+4 s of compute per second of audio on an Apple M5 Max. See [HeartMuLa](heartmula.md).
 
 ## Why not make Omni2Sound a default provider?
 
@@ -184,4 +190,5 @@ When official 8-bit model artifacts exist, they are preferred; otherwise the sma
 16-bit path. The registry records whether a reviewed model has an
 official 8-bit source. MiniMax-Music3 has none; its MLX runtime can optionally load the language
 model with 8-bit weights (`lm_bits=8`), which lowered peak memory from 29.0 GB to 22.5 GB and time
-from 111 s to 92 s for a 20 s song on an Apple M5 Max.
+from 111 s to 92 s for a 20 s song on an Apple M5 Max. HeartMuLa has none either: it is published in
+float32 and runs in bfloat16 on a GPU.

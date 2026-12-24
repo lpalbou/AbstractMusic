@@ -362,6 +362,7 @@ def test_the_plugin_declares_which_backend_runs_which_model(monkeypatch):
             False,
         ),
         "abstractmusic:stable-audio": ({"stabilityai/stable-audio-open-small"}, False),
+        "abstractmusic:heartmula": ({"HeartMuLa/HeartMuLa-oss-3B-happy-new-year"}, False),
         "abstractmusic:diffusers": (set(), False),  # declared, and empty: it runs any checkpoint
     }
     # Every model is declared by exactly one backend, so a model alone selects a backend.
@@ -402,7 +403,16 @@ def test_the_plugin_states_what_an_explicit_download_of_each_local_model_fetches
         for bid, models in registry.declared.items()
     }
     assert {b for b, d in downloads.items() if d} == {
-        "abstractmusic:minimax-music3", "abstractmusic:acestep", "abstractmusic:stable-audio-3", "abstractmusic:stable-audio"
+        "abstractmusic:minimax-music3", "abstractmusic:acestep", "abstractmusic:stable-audio-3", "abstractmusic:stable-audio",
+        "abstractmusic:heartmula",
+    }
+    from abstractmusic.backends import heartmula as hm
+
+    # The language model's files, and the codec and tokenizer repositories it reads at load.
+    assert downloads["abstractmusic:heartmula"]["HeartMuLa/HeartMuLa-oss-3B-happy-new-year"] == {
+        "allow_patterns": list(hm.DOWNLOAD_ALLOW_PATTERNS),
+        "size_bytes": 22_400_000_000,
+        "requires": [dict(r) for r in hm.REQUIRED_REPOSITORIES],
     }
     assert registry.declared["abstractmusic:elevenlabs-music"] == {"elevenlabs/music_v1": None}  # remote: no download
     minimax = downloads["abstractmusic:minimax-music3"]

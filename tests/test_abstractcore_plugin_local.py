@@ -222,7 +222,7 @@ def test_plugin_registers_backend_factory():
 
     reg = _Registry()
     register(reg)
-    assert len(reg.registrations) == 7
+    assert len(reg.registrations) == 8
     backend_ids = {r["backend_id"] for r in reg.registrations}
     assert backend_ids == {
         "abstractmusic:acemusic",
@@ -231,6 +231,7 @@ def test_plugin_registers_backend_factory():
         "abstractmusic:stable-audio",
         "abstractmusic:stable-audio-3",
         "abstractmusic:minimax-music3",
+        "abstractmusic:heartmula",
         "abstractmusic:diffusers",
     }
     priorities = {r["backend_id"]: r["priority"] for r in reg.registrations}
@@ -239,6 +240,7 @@ def test_plugin_registers_backend_factory():
     assert sorted(priorities, key=priorities.get, reverse=True) == [
         "abstractmusic:acestep",
         "abstractmusic:minimax-music3",
+        "abstractmusic:heartmula",
         "abstractmusic:stable-audio-3",
         "abstractmusic:stable-audio",
         "abstractmusic:diffusers",
@@ -689,7 +691,7 @@ def test_capability_exposes_truthful_backend_and_model_discovery_without_vendor_
     all_models = cap.list_models(task="text_to_music")
     all_provider_ids = {item["provider_id"] for item in all_models}
     assert "musicgen" not in all_provider_ids
-    assert "heartmula" not in all_provider_ids
+    assert "heartmula" in all_provider_ids  # a shipped backend since 0.4.0
     assert "yue" not in all_provider_ids
 
     operations = cap.list_operations(task="text2music")

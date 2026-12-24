@@ -230,6 +230,7 @@ def test_query_filters():
         "MiniMaxAI/MiniMax-Music3",
         "AbstractFramework/minimax-music3-8bit",
         "AbstractFramework/minimax-music3-4bit",
+        "HeartMuLa/HeartMuLa-oss-3B-happy-new-year",
         "ACE-Step/acestep-v15-xl-turbo-diffusers",
         "ACE-Step/acestep-v15-xl-sft-diffusers",
         "ACE-Step/acestep-v15-xl-base-diffusers",
@@ -238,12 +239,12 @@ def test_query_filters():
         "stabilityai/stable-audio-3-medium",
     }
     default = ids(needs="lyrics")
-    assert "HeartMuLa/HeartMuLa-oss-3B-happy-new-year" not in default and "ACE-Step/Ace-Step1.5" not in default
+    assert "HeartMuLa/HeartMuLa-oss-3B-happy-new-year" in default and "ACE-Step/Ace-Step1.5" not in default
     assert default == ids(needs="lyrics", runnable=True)
-    assert "HeartMuLa/HeartMuLa-oss-3B-happy-new-year" in ids(needs="lyrics", include_unrunnable=True)
+    assert "m-a-p/YuE-s1-7B-anneal-en-cot" in ids(needs="lyrics", include_unrunnable=True)
     assert set(ids(needs="lyrics", runnable=False)) == {
         "acemusic/ace-step-api", "ACE-Step/Ace-Step1.5", "ACE-Step/acestep-v15-base", "ACE-Step/acestep-v15-sft",
-        "HeartMuLa/HeartMuLa-oss-3B-happy-new-year", "m-a-p/YuE-s1-7B-anneal-en-cot",
+        "m-a-p/YuE-s1-7B-anneal-en-cot",
     }
     assert ids(backend="acemusic") == [] and ids(backend="acemusic", include_unrunnable=True) == ["acemusic/ace-step-api"]
     assert set(ids(task="text_to_audio")) == {
@@ -663,11 +664,15 @@ def test_cli_models_json_is_the_typed_block(capsys):
     code, out, _err = _cli(["--json", "--needs", "lyrics", "--needs", "instrumental"], capsys)
     assert code == 0
     payload = json.loads(out)
-    assert {item["model_id"] for item in payload} == {"elevenlabs/music_v1", "MiniMaxAI/MiniMax-Music3", "AbstractFramework/minimax-music3-8bit", "AbstractFramework/minimax-music3-4bit"}
+    assert {item["model_id"] for item in payload} == {
+        "elevenlabs/music_v1", "MiniMaxAI/MiniMax-Music3", "AbstractFramework/minimax-music3-8bit", "AbstractFramework/minimax-music3-4bit",
+        "HeartMuLa/HeartMuLa-oss-3B-happy-new-year",
+    }
     code, out, _err = _cli(["--json", "--needs", "lyrics", "--runnable"], capsys)
     runnable = {item["model_id"] for item in json.loads(out)}
     assert "MiniMaxAI/MiniMax-Music3" in runnable
-    assert not runnable & {"HeartMuLa/HeartMuLa-oss-3B-happy-new-year", "m-a-p/YuE-s1-7B-anneal-en-cot", "ACE-Step/Ace-Step1.5"}
+    assert "HeartMuLa/HeartMuLa-oss-3B-happy-new-year" in runnable
+    assert not runnable & {"m-a-p/YuE-s1-7B-anneal-en-cot", "ACE-Step/Ace-Step1.5"}
     for item in payload:
         assert item["capabilities"] == default_registry().capabilities(item["model_id"]).to_dict()
 

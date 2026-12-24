@@ -78,10 +78,11 @@ RUNNABLE_BACKEND_KINDS: Tuple[str, ...] = (
     "stable-audio",
     "stable-audio-3",
     "minimax-music3",
+    "heartmula",
     "diffusers",
 )
 #: Backend kinds named by catalogue entries that have no backend in this package.
-CATALOGUE_BACKEND_KINDS: Tuple[str, ...] = ("heartmula", "yue", "midi", "omni2sound-external")
+CATALOGUE_BACKEND_KINDS: Tuple[str, ...] = ("yue", "midi", "omni2sound-external")
 KNOWN_BACKEND_KINDS: Tuple[str, ...] = RUNNABLE_BACKEND_KINDS + CATALOGUE_BACKEND_KINDS
 #: Backends that run arbitrary checkpoints and therefore carry a generic block.
 GENERIC_BACKEND_KINDS: Tuple[str, ...] = ("diffusers",)

@@ -16,6 +16,7 @@ nav:
   - Architecture: architecture.md
   - Models: models.md
   - MiniMax-Music3: minimax-music3.md
+  - HeartMuLa: heartmula.md
   - FAQ: faq.md
   - Troubleshooting: troubleshooting.md
   - Release Process: release.md

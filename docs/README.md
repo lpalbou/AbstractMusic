@@ -25,7 +25,7 @@ Core docs:
 - [Models](models.md): each model in prose, licences, and precision policy.
 - [FAQ](faq.md): recurring questions and limits.
 - [Troubleshooting](troubleshooting.md): the refusals and errors you can meet, each with its fix,
-  including the MiniMax-Music3 ones.
+  including the MiniMax-Music3 and HeartMuLa ones.
 - [Release process](release.md): version source, preflight, real-model checks, the documentation
   files to update, and publishing.
 
@@ -37,6 +37,11 @@ Topic deep dives:
   how closely requests are followed (what was measured and what was not), limits, and licence
   conditions. Read it after Getting started
   when you want local songs with vocals.
+- [HeartMuLa](heartmula.md): Apache-2.0 songs with sung vocals or instrumentals up to 8 minutes
+  from style tags and lyrics, on AbstractMusic's own PyTorch runtime: install, the 22.4 GB weights
+  download (model, codec, tokenizer), first song, tags and lyrics, instrumental pieces, duration and
+  early end, seeds, settings, devices and precision, memory modes, measured performance, metadata,
+  limits, AbstractCore keys and licence.
 
 For AI agents:
 

@@ -40,12 +40,14 @@ flowchart TB
         REMOTE["Remote<br/>elevenlabs, acemusic (self-hosted ACE-Step API)"]
         LOCAL["Local<br/>acestep, stable-audio,<br/>stable-audio-3, diffusers, musicgen"]
         MINIMAX["Local<br/>minimax-music3"]
+        HEART["Local<br/>heartmula"]
     end
 
     subgraph runtimes ["AbstractMusic-owned runtimes"]
         CONTRACT["abstractmusic.runtimes.minimax_music3<br/>contract: prompt format,<br/>sampling recipe, window plan"]
         TORCH["torch runtime<br/>CUDA, MPS, CPU"]
         MLX["MLX runtime<br/>Apple silicon"]
+        HCONTRACT["abstractmusic.runtimes.heartmula<br/>contract + torch runtime<br/>CUDA, MPS, CPU"]
     end
 
     WEIGHTS[("Published weights<br/>Hugging Face cache")]
@@ -67,15 +69,19 @@ flowchart TB
     REQUEST --> REMOTE
     REQUEST --> LOCAL
     REQUEST --> MINIMAX
+    REQUEST --> HEART
     MINIMAX --> CONTRACT
     CONTRACT --> TORCH
     CONTRACT --> MLX
+    HEART --> HCONTRACT
     TORCH --> WEIGHTS
     MLX --> WEIGHTS
+    HCONTRACT --> WEIGHTS
     LOCAL --> WEIGHTS
     REMOTE --> ASSET
     LOCAL --> ASSET
     MINIMAX --> ASSET
+    HEART --> ASSET
     ASSET --> STORE
 ```
 
@@ -135,6 +141,17 @@ Importing `abstractmusic.runtimes` or the contract imports no runtime. The backe
 `select_runtime` picks MLX on Apple silicon when it is installed and torch otherwise, without
 importing either. Neither runtime depends on `diffusers` or `transformers`.
 
+The second family is `abstractmusic.runtimes.heartmula`, which runs
+`HeartMuLa/HeartMuLa-oss-3B-happy-new-year` with `HeartMuLa/HeartCodec-oss-20260123` on the same
+rule: `contract` (the 9-slot frame layout, the prompt encoding, the sampling recipe, the codec
+window plan), `torch_modules` (the Llama-shaped backbone and depth decoder, the codec's residual
+quantizer, flow estimator and convolutional decoder, built from the checkpoints' `config.json`),
+`torch_runtime` (PyTorch on CUDA, MPS or CPU) and `weights` (the three repositories in the cache).
+Primitives both families share (RMSNorm, rotary embeddings, attention, weight-norm folding, a KV
+cache, safetensors readers and parameter assignment) live in `abstractmusic.runtimes.torch_common`.
+Each module's parameter plan is checked against the checkpoint headers in the tests, so a tensor the
+runtime expects but the checkpoint lacks, or a shape change, fails before any weights load.
+
 ```mermaid
 flowchart LR
     REQ["AudioGenerationRequest<br/>description + lyrics"] --> BACKEND["MiniMaxMusic3Backend<br/>validation, lyrics tags,<br/>caption hints, metadata"]
@@ -148,6 +165,14 @@ flowchart LR
     VOC --> WAV["WAV bytes + metadata"]
 ```
 
+```mermaid
+flowchart LR
+    HREQ["AudioGenerationRequest<br/>tags + lyrics"] --> HBACKEND["HeartMuLaBackend<br/>validation, tags, metadata"]
+    HBACKEND --> HAR["3B language model<br/>+ depth decoder<br/>12.5 frames per second, CFG"]
+    HAR --> HCODEC["HeartCodec: RVQ sum,<br/>flow estimator (372-code windows),<br/>convolutional decoder"]
+    HCODEC --> HWAV["WAV 48 kHz stereo<br/>+ metadata"]
+```
+
 In `staged` memory mode, the runtime releases the stage-1 components before it loads the stage-2
 components; in `resident` mode it keeps all of them loaded; `auto` (the default) picks one of the two
 from the machine's memory and reports the choice and its reason in the metadata (thresholds in
@@ -155,7 +180,9 @@ from the machine's memory and reports the choice and its reason in the metadata 
 concurrent call with an error. The backend serializes loads, unloads and
 generations with one lock per process, across backend instances, so two callers never hold two
 copies of the weights. See
-[MiniMax-Music3](minimax-music3.md) for usage and measurements.
+[MiniMax-Music3](minimax-music3.md) for usage and measurements. HeartMuLa has the same two memory
+modes without `auto` (`resident` is the default) and the same per-process lock; see
+[HeartMuLa](heartmula.md).
 
 ## Discovery Flow
 
@@ -245,7 +272,8 @@ which is standard-library only:
 provider with a `usable` flag and the reason it is not, so an empty list is always explainable.
 When the host names no backend, the plugin's provider priorities decide, and every local backend
 ranks above every remote one, so such a request never leaves the machine: ACE-Step 30,
-MiniMax-Music3 20, Stable Audio 3 10, Stable Audio 8, Diffusers 0, ElevenLabs -5, ACE Music -10.
+MiniMax-Music3 20, HeartMuLa 15, Stable Audio 3 10, Stable Audio 8, Diffusers 0, ElevenLabs -5,
+ACE Music -10.
 
 The CLI's `abstractmusic models --usable` and the no-engine message use the same local rule but
 never probe a remote endpoint: a remote engine counts as usable when its key is set.
@@ -256,10 +284,10 @@ Heavy runtime stacks are imported lazily. The base package holds contracts, mana
 helpers, the CLI and plugin shells, the registry, and standard-library remote clients (ElevenLabs
 Music, and the ACE-Step chat-completions protocol of self-hosted ACE-Step API servers). Local
 engines live behind explicit extras such as `acestep`, `stable-audio`, `stable-audio-3`,
-`musicgen`, `minimax-music3`, `minimax-music3-mlx`, `diffusers`, `apple`, `gpu`, `all-apple`, and
-`all-gpu`. The `minimax-music3` extra installs only NumPy, Torch, Safetensors, Tokenizers, and
-Hugging Face Hub for the torch runtime; `minimax-music3-mlx` installs MLX (macOS arm64 only),
-NumPy, Tokenizers, and Hugging Face Hub. Stable Audio Open Small and Stable Audio 3 run on inference
+`musicgen`, `minimax-music3`, `minimax-music3-mlx`, `heartmula`, `diffusers`, `apple`, `gpu`,
+`all-apple`, and `all-gpu`. The `minimax-music3` and `heartmula` extras install only NumPy, Torch,
+Safetensors, Tokenizers, and Hugging Face Hub for the torch runtimes; `minimax-music3-mlx` installs
+MLX (macOS arm64 only), NumPy, Tokenizers, and Hugging Face Hub. Stable Audio Open Small and Stable Audio 3 run on inference
 code bundled under `abstractmusic.vendor` (modified copies of Stability AI's MIT-licensed code), so
 their extras exclude the upstream runtime packages, UI, training, LoRA and Flash-Attn.
 
@@ -282,6 +310,10 @@ non-finite audio: a non-finite value at any stage raises an error instead. On Ap
 prefers MLX when installed; the MLX runtime can optionally load the language model with 8-bit
 weights (`lm_bits=8`).
 
+`heartmula` has no official 8-bit artifact either: the model is published in float32 and runs its
+language model in bfloat16 on CUDA or MPS and in float32 on the CPU, the codec always in float32;
+float16 is refused and non-finite values at any stage are an error.
+
 ## Discovery Of Partially Downloaded Repositories
 
 Some model repositories are downloaded partially by design. For `MiniMaxAI/MiniMax-Music3`,
@@ -289,6 +321,7 @@ AbstractMusic fetches only the component folders its runtimes read, so discovery
 folders rather than "any weights present": a half-finished download is reported by
 `provider_details(...)` as not runnable, with the missing components in the reason. Every other
 local model is checked the same way against its own declared download (its files, the whole
-Diffusers pipeline, the repositories it requires). The provider
-counts as installed when either of its runtimes is: the torch extra on any platform, or the MLX
-extra on Apple silicon.
+Diffusers pipeline, the repositories it requires). HeartMuLa declares its model files and the two
+repositories it requires (codec and tokenizer), so a missing codec is reported the same way. The
+MiniMax-Music3 provider counts as installed when either of its runtimes is: the torch extra on any
+platform, or the MLX extra on Apple silicon.

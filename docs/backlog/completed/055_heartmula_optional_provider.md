@@ -1,9 +1,9 @@
-# Planned: HeartMuLa Optional Provider
+# Completed: HeartMuLa optional provider on a package-owned PyTorch runtime
 
 ## Metadata
 - Created: 2026-05-15
-- Status: Planned
-- Completed: N/A
+- Status: Completed
+- Completed: 2026-12-24
 - Priority: P2
 
 ## Context
@@ -102,11 +102,57 @@ If official APIs are unstable, keep the provider experimental.
 
 ## Progress checklist
 
-- [ ] Inspect official `heartlib` runtime API and dependency footprint.
-- [ ] Decide wrapper vs minimal internal implementation.
-- [ ] Add optional extra and backend config if feasible.
-- [ ] Add tests and docs.
-- [ ] Run real smoke validation when hardware/checkpoints permit.
+- [x] Inspect official `heartlib` runtime API and dependency footprint (read-only clone under
+  `untracked/upstream-ref/heartlib`; it pulls `transformers`, `torchaudio` and a vendored codec stack).
+- [x] Decide wrapper vs minimal internal implementation: internal implementation on torch, numpy,
+  safetensors and tokenizers only (same rule as MiniMax-Music3); no `heartlib` at runtime.
+- [x] Add optional extra and backend config (`heartmula` extra, `HeartMuLaBackendConfig`).
+- [x] Add tests and docs.
+- [x] Run real smoke validation (Apple MPS, 8 s and 15 s songs).
+
+## Completion report (2026-12-24)
+
+What was done:
+
+- `abstractmusic.runtimes.heartmula`: `contract` (frame layout, prompt encoding, sampling recipe,
+  codec window plan, settings, runtime protocol), `weights` (three repositories resolved and
+  verified in the Hugging Face cache, shard index check, download only when allowed),
+  `torch_modules` (Llama-shaped backbone and depth decoder, HeartCodec residual quantizer, flow
+  estimator and scalar decoder, built from the checkpoints' `config.json`; parameter plans validated
+  against the real headers: 289 + 5 + 326 + 167 tensors, no mismatch), `torch_runtime` (CUDA, MPS,
+  CPU; bfloat16 model on a GPU, float32 codec; `resident` and `staged` memory modes; CPU-seeded
+  sampling; exact trimming; finite checks). Shared primitives moved to
+  `abstractmusic.runtimes.torch_common`.
+- `abstractmusic.backends.heartmula`: `HeartMuLaBackend`, `HeartMuLaBackendConfig`; refusals before
+  any load (negative prompt, composition plan, minimum duration, non-WAV, sample rate, unknown
+  extras, blank prompt, `lyrics="auto"`, lyrics with `instrumental`, the 8192-position budget); tags
+  from the prompt plus `positive_styles` and `vocal_language`; exact duration or `allow_early_end`;
+  metadata with tags, timings, runtime details, licence; `ModelWeightsMissingError` with the
+  download size and commands.
+- Integration: registry record runnable (`default_for_backend`, full capability block, status
+  `smoke-validated-mps-bf16`), `RUNNABLE_BACKEND_KINDS`, CLI (`--backend heartmula`, aliases, song
+  flags shared with `minimax-music3`, `--print-plan` tags), AbstractCore plugin (priority 15,
+  `music_heartmula_*` keys, declared download with the two required repositories), `heartmula`
+  extra, capability matrix, docs (`docs/heartmula.md` and every page that enumerates engines),
+  skill, llms files, changelog.
+- Tests: `tests/test_heartmula_backend.py` (24) and `tests/test_heartmula_torch_runtime.py` (40, on a
+  miniature model through the real code: parameter plans, rotary, KV cache, weight-norm folding,
+  decoder lengths, sampling masks and guidance, exact and seeded generation, staged order, guards),
+  plus the enumerating suites updated; full suite 2579 passed.
+
+Validation on the real weights (Apple M5 Max, PyTorch 2.12, MPS, bfloat16 model, float32 codec):
+an 8 s clip in 34.1 s of compute (load 9.6 to 14.4 s, autoregression 24.9 s, codec 9.2 s; spectral
+flatness median 0.0003, stereo correlation 0.87: tonal, structured audio), and a 15 s CLI
+end-to-end song (exit 0, 188 frames, 89.4 s of compute on a busy machine). 14.17 GB allocated on
+MPS after load.
+
+Deviations from the plan: no wrapper around `heartlib` (the dependency rule forbids it); tags are
+derived from the prompt rather than a new typed request field; WAV only (the codec produces PCM,
+no MP3 path needed).
+
+Follow-ups (not blockers): an MLX runtime for Apple silicon; CUDA and CPU runs on the real weights;
+measurements of lyric recall, language and tag adherence; a wider listening validation before the
+record's status moves beyond `smoke-validated`.
 
 ## Guidance for the implementing agent
 

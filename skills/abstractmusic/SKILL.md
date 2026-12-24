@@ -1,8 +1,8 @@
 ---
 name: abstractmusic
-description: Generate music, songs with sung vocals, instrumentals and sound effects with AbstractMusic, through the `abstractmusic` CLI (`abstractmusic t2m`, `abstractmusic repl`) or the Python API (`MusicManager` with a backend from `abstractmusic.backends`). Covers remote backends (ElevenLabs Music, self-hosted ACE-Step API servers) and local Hugging Face backends (ACE-Step, Stable Audio 3, Stable Audio Open Small, MusicGen, MiniMax-Music3 with lyrics), choosing a model from its capability record (`abstractmusic models`), install extras, weight downloads, lyrics and instrumental requests, run metadata, provider discovery through AbstractCore, and licence checks. Use when a task asks to create music or audio from text or lyrics with abstractmusic.
+description: Generate music, songs with sung vocals, instrumentals and sound effects with AbstractMusic, through the `abstractmusic` CLI (`abstractmusic t2m`, `abstractmusic repl`) or the Python API (`MusicManager` with a backend from `abstractmusic.backends`). Covers remote backends (ElevenLabs Music, self-hosted ACE-Step API servers) and local Hugging Face backends (ACE-Step, Stable Audio 3, Stable Audio Open Small, MusicGen, MiniMax-Music3 and HeartMuLa with lyrics), choosing a model from its capability record (`abstractmusic models`), install extras, weight downloads, lyrics and instrumental requests, run metadata, provider discovery through AbstractCore, and licence checks. Use when a task asks to create music or audio from text or lyrics with abstractmusic.
 license: MIT
-compatibility: Python 3.10+. Remote backends need an API key and network access. Local backends need their extra and Hugging Face weights; MiniMax-Music3 needs 12.6 GB of disk and 10 to 21 GB of memory with its default 8-bit package on Apple silicon, or 28.6 GB of disk and 17 to 34 GB of memory with the published weights (PyTorch, or `--model-id MiniMaxAI/MiniMax-Music3`).
+compatibility: Python 3.10+. Remote backends need an API key and network access. Local backends need their extra and Hugging Face weights; MiniMax-Music3 needs 12.6 GB of disk and 10 to 21 GB of memory with its default 8-bit package on Apple silicon, or 28.6 GB of disk and 17 to 34 GB of memory with the published weights (PyTorch, or `--model-id MiniMaxAI/MiniMax-Music3`); HeartMuLa needs 22.4 GB of disk and about 14 GB of GPU memory (PyTorch, bfloat16).
 metadata:
   package-version: "0.3.0"
 ---
@@ -18,8 +18,9 @@ vocals, instrumentals or short sound effects, locally or through a remote music 
 Limits to respect:
 
 - Local generation is slow and heavy: MiniMax-Music3 takes minutes per song (151 to 188 s for 30 s
-  of audio with MLX on an Apple M5 Max; about 32 minutes on a CPU, extrapolated). Never start one
-  casually; confirm with the user first.
+  of audio with MLX on an Apple M5 Max; about 32 minutes on a CPU, extrapolated); HeartMuLa about
+  4 s of compute per second of audio on the same machine (PyTorch MPS). Never start one casually;
+  confirm with the user first.
 - Nothing is substituted. There is no default engine, and a value the model cannot honour is an
   error (exit status 2, `MusicRequestError`), never dropped: fix the command, do not retry it.
 - Results vary with the seed. Measured for MiniMax-Music3 (shipped CLI, MLX, Apple silicon, 30 s
@@ -32,8 +33,9 @@ Limits to respect:
 - Automated quality gates (`evaluate_music_quality_gates`) catch broken or collapsed audio, not
   whether lyrics were sung or the tempo is right. A human should listen before you call a take good.
 - No voice cloning or text-to-speech: that is AbstractVoice. No reference-audio conditioning.
-- Model licences differ (MIT, Stability AI Community License, CC BY-NC, MiniMax-Music3 Community
-  License): check the licence before commercial use.
+- Model licences differ (MIT, Apache-2.0, Stability AI Community License, CC BY-NC, MiniMax-Music3
+  Community License): check the licence before commercial use. HeartMuLa (Apache-2.0) is the song
+  model without licence conditions.
 
 ## Install and verify
 
@@ -43,6 +45,7 @@ pip install "abstractmusic[acestep]"                   # local ACE-Step
 pip install "abstractmusic[stable-audio-3]"            # local Stable Audio 3 (gated weights)
 pip install "abstractmusic[minimax-music3-mlx]"        # songs with vocals, Apple silicon (MLX)
 pip install "abstractmusic[minimax-music3]"            # songs with vocals, CUDA / MPS / CPU (torch)
+pip install "abstractmusic[heartmula]"                 # songs with vocals, Apache-2.0, CUDA / MPS / CPU (torch)
 ```
 
 This skill describes 0.3.0. When PyPI has an older version, install from the repository:
@@ -71,8 +74,8 @@ failure.
 
 - **Backend** = engine (`--backend`, alias `--engine`): `elevenlabs` (remote), `acemusic` (remote:
   a self-hosted ACE-Step API server, needs `--acemusic-base-url`; the hosted ACE Music API is
-  retired and refused before any request), `acestep`, `minimax-music3`, `stable-audio-3`,
-  `stable-audio`, `musicgen`, `diffusers` (local). **There is no default engine**: every `t2m` and
+  retired and refused before any request), `acestep`, `minimax-music3`, `heartmula`,
+  `stable-audio-3`, `stable-audio`, `musicgen`, `diffusers` (local). **There is no default engine**: every `t2m` and
   `repl` command names one, or a registry model with `--model-id` (its engine is then used and
   named on stderr). Without either the command exits 2 and lists the engines usable here.
   **Model** = Hugging Face repo id within a backend (`--model-id`); each backend has a default.
@@ -101,7 +104,8 @@ failure.
   `MiniMaxAI/MiniMax-Music3` (28.6 GB) with `--runtime torch`, a torch device, `--lm-bits` or
   `--dtype float32`. `--model-id` names a model explicitly, for example
   `AbstractFramework/minimax-music3-4bit` (9.6 GB; follows dense lyrics less closely). A named
-  package refuses `--runtime torch`, `--lm-bits` and `--dtype float32`.
+  package refuses `--runtime torch`, `--lm-bits` and `--dtype float32`. HeartMuLa downloads its
+  22.4 GB (model, codec, tokenizer) only with `--download` too; it has one model.
 - **Text planner**: the CLI's deterministic planner may add a section map for durations of 45 s
   or more (`--no-structure-prompt` turns it off) and expands prompts only with `--enhance-prompt`.
   `--print-plan` shows what reaches the model. MiniMax-Music3 gets the prompt as written, plus
@@ -144,6 +148,7 @@ failure.
 | Remote music (API key) | `--backend elevenlabs`; `--backend acemusic --acemusic-base-url URL` (your ACE-Step API server); `ElevenLabsMusicBackend`, `AceMusicBackend` | 2 |
 | Local instrumental or vocal music | `--backend acestep`; `AceStepBackend` | 2 |
 | Songs with sung lyrics, up to 360 s | `--backend minimax-music3`; `MiniMaxMusic3Backend` | 1, 3, 4 |
+| Songs with sung lyrics under Apache-2.0, up to 480 s, from style tags | `--backend heartmula`; `HeartMuLaBackend` | 8 |
 | Sound effects | `--model-id stabilityai/stable-audio-3-small-sfx` (its engine follows) | 5 |
 | Interactive iteration | `abstractmusic repl` (`/engine`, `/model`, `/run`) | — |
 | Discovery (what can run now) | AbstractCore plugin `available_providers`, `provider_details` | 6 |
@@ -201,6 +206,33 @@ runs resident with 48 GiB of memory or more (96 GiB for torch with a float32 lan
 CUDA device reporting 30 GiB or more) and staged otherwise; the run line shows which ran. A longer
 request with the same seed and prompt starts with the same music, so audition seeds on short clips
 first.
+
+### 8. A song with vocals under a permissive licence (HeartMuLa)
+
+Goal: a WAV of a song singing the user's lyrics whose model licence carries no conditions.
+
+1. Install `abstractmusic[heartmula]`. Confirm with the user before the first run: it downloads
+   22.4 GB once and takes about 4 s of compute per second of audio on an Apple M5 Max (MPS).
+2. Write the prompt as a comma-separated list of style tags (genre, mood, instruments, voice), not a
+   sentence: `indie folk, acoustic guitar, warm male vocals, mellow`. Tempo, key and time signature
+   are not inputs (`--bpm`, `--keyscale`, `--timesignature` exit 2): put them in the tags if asked.
+3. Lyrics as for MiniMax-Music3 (section tags on their own lines); they are sent lower-cased. For an
+   instrumental pass `--instrumental` and no lyrics.
+
+```bash
+abstractmusic --backend heartmula t2m \
+  "<GENRE, MOOD, INSTRUMENTS, VOICE>" \
+  --lyrics-file lyrics.txt \
+  --duration 30 --seed 11 --download --out song.wav
+```
+
+Success: stderr prints `Generating 30 s with heartmula (--duration).`, stdout `song.wav`, and
+stderr `run: backend=abstractmusic:heartmula ... runtime=torch device=... audio=30.00s@48000Hz/2ch ... seed=11 timings[ar=..., codec=..., total=...]`.
+`audio=` equals `--duration` unless `--allow-early-end` let the model stop sooner (metadata
+`ended_by_end_token`, warning `song_ended_before_duration`). `--print-plan` prints
+`Tags sent to the model:` and the lyrics as sent. Memory: about 14 GB on a GPU resident;
+`--memory-mode staged` holds one network at a time. Lyric recall, language and tag adherence have
+not been measured for this model: audition seeds on short clips and let a human listen.
 
 ### 2. Generate with another backend
 
@@ -372,8 +404,8 @@ them to the user; never summarize MiniMax-Music3 as "non-commercial" or "free fo
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
-| `MiniMax-Music3 weights ... are not complete on this machine` | Weights not downloaded | Rerun with `--download` (resumes interrupted downloads) |
-| `needs a model runtime` / `Optional dependency missing: mlx` | No runtime extra | Install `abstractmusic[minimax-music3-mlx]` or `[minimax-music3]` |
+| `MiniMax-Music3 weights ... are not complete on this machine` / `HeartMuLa weights are not complete on this machine` | Weights not downloaded | Rerun with `--download` (resumes interrupted downloads) |
+| `needs a model runtime` / `Optional dependency missing: mlx` / `Optional dependency missing: torch` | No runtime extra | Install `abstractmusic[minimax-music3-mlx]`, `[minimax-music3]` or `[heartmula]` |
 | `ended the song before producing any audio` | Early end token with `--allow-early-end` | Another seed, or drop `--allow-early-end` |
 | `non-finite audio` / numerical error | Precision or device problem | `--dtype float32`, or another `--runtime`/`--device` |
 | `ran out of memory`, heavy swapping | Too little free memory | `--memory-mode staged`; MLX `--lm-bits 8`; close other GPU jobs |
@@ -396,6 +428,7 @@ More: the troubleshooting page below.
 - Capabilities: https://raw.githubusercontent.com/lpalbou/AbstractMusic/main/docs/capabilities.md (the capability record, `abstractmusic models`, `find_models`, the capability matrix)
 - Changelog: https://raw.githubusercontent.com/lpalbou/AbstractMusic/main/CHANGELOG.md (0.3.0 and 0.2.0: every call that now raises or differs, with what to do instead)
 - MiniMax-Music3 guide: https://raw.githubusercontent.com/lpalbou/AbstractMusic/main/docs/minimax-music3.md (lyrics, instrumentals, settings, measured performance, licence)
+- HeartMuLa guide: https://raw.githubusercontent.com/lpalbou/AbstractMusic/main/docs/heartmula.md (tags and lyrics, settings, memory modes, measured performance, Apache-2.0)
 - API: https://raw.githubusercontent.com/lpalbou/AbstractMusic/main/docs/api.md (request fields, backend config tables, discovery, errors)
 - Troubleshooting: https://raw.githubusercontent.com/lpalbou/AbstractMusic/main/docs/troubleshooting.md (symptoms and fixes per backend)
 - Models: https://raw.githubusercontent.com/lpalbou/AbstractMusic/main/docs/models.md (catalog, licences)

@@ -186,7 +186,7 @@ CASES = [
     (MG, "evidence.runtime", ["measured"], "memory_measured_on, speed_measured_on or validated_devices"),
     (MG, "evidence.limits", ["measured"], "lyrics_words_per_second"),
     (MM, "evidence.controls", ["not_established"], "not_established but the group has values"),
-    (HEART, "evidence.runtime", ["code"], "every value of the group is null"),
+    (HEART, "runtime:all-null", None, "every value of the group is null"),  # evidence says code, the group says nothing
     (MM, "evidence.tasks", ["guessed"], "must name one or more of"),
     (MM, "evidence.tasks", [], "must name one or more of"),
     (MM, "evidence.tasks", "code", "list of strings"),
@@ -206,6 +206,13 @@ def test_a_contradictory_block_is_refused(model_id, path, value, needle):
     block = _block(model_id)
     if path == "inputs.support_x":
         block["inputs"]["support_x"] = {}
+    elif path == "runtime:all-null":
+        # Since 0.4.0 no shipped record has an all-null runtime group: make one.
+        for key, cell in block["runtime"].items():
+            if key == "location":
+                continue  # always stated; every other value is nulled
+            block["runtime"][key] = {k: None for k in cell} if key == "seed_reproducibility" else None
+        block["evidence"]["runtime"] = ["code"]
     else:
         _set(block, path, value)
     _refused(block, needle)
@@ -249,7 +256,7 @@ def test_a_record_in_the_old_flat_shape_is_an_error_naming_it():
         ({"status": ""}, "starts with none of"),
         ({"backend_kinds": ["musicgen2"]}, "unknown backend kind musicgen2"),
         ({"backend_kinds": []}, "names no backend kind"),
-        ({"backend_kinds": ["heartmula"]}, "no backend of this package runs it"),
+        ({"backend_kinds": ["yue"]}, "no backend of this package runs it"),
         ({"recommended": "yes"}, "recommended must be true or false"),
         ({"deprecation": {"date": "31/01/2027", "replacement": None, "url": "https://x"}}, "YYYY-MM-DD"),
         ({"deprecation": {"date": "2027-01-31", "url": "https://x"}}, "deprecation must be null or"),

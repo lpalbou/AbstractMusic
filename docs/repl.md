@@ -147,6 +147,29 @@ explicit `/download on` (or `--download` at startup); `/download` and `/status` 
 After each generation the REPL prints the output path and a run summary line (backend, model,
 runtime, device, dtype, audio length, wall time, seed, stage timings).
 
+## HeartMuLa in the REPL
+
+```text
+/engine heartmula
+/download on
+/duration 30
+/seed 11
+/memory-mode resident
+/early-end off
+/prompt indie folk, acoustic guitar, warm male vocals, mellow
+/lyrics [verse]\nMorning light on the kitchen floor\n[chorus]\nStay a while, stay a while
+/run
+```
+
+- The prompt is a comma-separated list of style tags; `/style` words are appended as tags.
+- `/runtime` accepts `auto` or `torch` (no MLX runtime); `/device <auto|mps|cuda|cpu>` selects the
+  torch device; `/memory-mode <resident|staged>` (`auto` means resident).
+- `/early-end <on|off>` lets the model end the song before the duration; off (the default) makes
+  the song exactly as long as `/duration` says.
+- `/instrumental on` sends the `[instrumental]` marker; it is refused together with lyrics.
+- `/bpm`, `/keyscale` and `/timesignature` are refused: the model has no such inputs. See
+  [HeartMuLa](heartmula.md).
+
 ## Duration limits
 
 - `stable-audio` (Stable Audio Open Small) supports **up to 11 seconds**.

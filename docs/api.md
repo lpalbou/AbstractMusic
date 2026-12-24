@@ -88,11 +88,13 @@ maps to:
 | `format`, `sample_rate`, `duration_s`, `task` | `output`, `tasks` |
 
 Seeds are integers from 0 to 2^64 - 1 (ElevenLabs: 0 to 2147483647, and only in plan mode, that is
-with lyrics, a negative prompt or a composition plan; MiniMax-Music3: 0 to 4294967295). Text over a
+with lyrics, a negative prompt or a composition plan; MiniMax-Music3 and HeartMuLa: 0 to
+4294967295). Text over a
 model's limit is refused, not cut: ACE-Step 256 prompt tokens and 2,048 lyric tokens after the
 pipeline's own formatting, Stable Audio Open Small 64 tokens, Stable Audio 3 256 tokens, MusicGen
 512 tokens, generic Diffusers per the checkpoint's tokenizer, ElevenLabs 4,100 characters,
-MiniMax-Music3 5,000 tokens for the caption and the lyrics together.
+MiniMax-Music3 5,000 tokens for the caption and the lyrics together, HeartMuLa 8,192 positions for
+the tags, the lyrics and the generated frames together (12.5 frames per second of audio).
 
 ## Model Registry
 
@@ -175,8 +177,9 @@ check it when exact control matters. See
 
 ## AbstractCore Plugin
 
-AbstractMusic registers itself through the `abstractcore.capabilities_plugins` entry point: seven
-backends (`abstractmusic:acestep`, `abstractmusic:minimax-music3`, `abstractmusic:stable-audio-3`,
+AbstractMusic registers itself through the `abstractcore.capabilities_plugins` entry point: eight
+backends (`abstractmusic:acestep`, `abstractmusic:minimax-music3`, `abstractmusic:heartmula`,
+`abstractmusic:stable-audio-3`,
 `abstractmusic:stable-audio`, `abstractmusic:diffusers`, `abstractmusic:elevenlabs-music`,
 `abstractmusic:acemusic`), and for each the models it runs (`declared_models()` in
 `abstractmusic.integrations.abstractcore_plugin`), stated at registration so that a host can route a
@@ -192,6 +195,7 @@ repositories the model loads):
 | --- | --- | --- |
 | `minimax-music3` | `MiniMaxAI/MiniMax-Music3` | the component folders the runtimes read (`language_model/`, `rvq_depth_decoder/`, `condition_encoder/`, `transformer/`, `vocoder/`, `tokenizer/`, `config.json`, `LICENSE`), 28.6 GB |
 | `minimax-music3` | `AbstractFramework/minimax-music3-8bit`, `-4bit` | the whole repository, 12.6 GB / 9.6 GB |
+| `heartmula` | `HeartMuLa/HeartMuLa-oss-3B-happy-new-year` | `config.json`, `generation_config.json`, the safetensors shards and index (15.8 GB), plus the required repositories `HeartMuLa/HeartCodec-oss-20260123` (`config.json`, `model.safetensors`, 6.6 GB) and `HeartMuLa/HeartMuLaGen` (`tokenizer.json`); 22.4 GB in all |
 | `acestep` | the three ACE-Step 1.5 XL Diffusers checkpoints | the whole repository (Diffusers chooses the files it loads when it downloads), about 11 GB |
 | `stable-audio-3` | small-music, small-sfx, medium | `model_config.json`, `model.safetensors`, `t5gemma-b-b-ul2/` |
 | `stable-audio` | `stabilityai/stable-audio-open-small` | `model_config.json`, `model.safetensors`, and the `t5-base` text encoder it requires (`config.json`, `model.safetensors`, `spiece.model`, `tokenizer.json`, 0.89 GB) |
@@ -241,8 +245,8 @@ Which backend serves a request is AbstractCore's decision:
   AbstractCore's capabilities documentation for the order of precedence.
 
 When nothing is named, the plugin's priorities decide, and every local backend ranks above every
-remote one, so such a request never leaves the machine: ACE-Step 30, MiniMax-Music3 20, Stable
-Audio 3 10, Stable Audio 8, Diffusers 0, ElevenLabs -5, ACE Music -10. A backend refuses a model
+remote one, so such a request never leaves the machine: ACE-Step 30, MiniMax-Music3 20, HeartMuLa
+15, Stable Audio 3 10, Stable Audio 8, Diffusers 0, ElevenLabs -5, ACE Music -10. A backend refuses a model
 it does not run when the request or its own key (`music_<backend>_model_id`) names it. The shared
 key `music_model_id` configures the backend that runs that model: with AbstractCore 2.41.0 a
 mismatch is refused; with later versions, which route by model, another backend selected by the
@@ -261,11 +265,12 @@ Host settings are config keys, never environment variables:
 
 - Shared keys: `music_model_id`, `music_device`, `music_torch_dtype`, `music_duration_s`,
   `music_num_inference_steps`, `music_guidance_scale`, `music_revision`, `music_allow_cpu_retry`,
-  `music_torch_compile`, `music_pipeline_class`, `music_shift`, and the MiniMax-Music3 keys
-  (`music_runtime`, `music_memory_mode`, `music_lm_bits`, `music_allow_early_end`,
-  `music_structure_fill`, `music_silence_after_song_end`, `music_fade_out_s`).
+  `music_torch_compile`, `music_pipeline_class`, `music_shift`, and the song-backend keys
+  (`music_runtime`, `music_memory_mode`, `music_allow_early_end` for MiniMax-Music3 and HeartMuLa;
+  `music_lm_bits`, `music_structure_fill`, `music_silence_after_song_end`, `music_fade_out_s` for
+  MiniMax-Music3).
 - Per-backend keys `music_<backend>_<name>` (prefixes `acemusic`, `elevenlabs`, `acestep`,
-  `diffusers`, `stable_audio`, `stable_audio_3`, `minimax`) apply to one backend and win over the
+  `diffusers`, `stable_audio`, `stable_audio_3`, `minimax`, `heartmula`) apply to one backend and win over the
   shared key; for example `music_acestep_shift`.
 - Remote services: `music_acemusic_base_url`, `music_acemusic_api_key`, `music_acemusic_model`,
   `music_acemusic_timeout_s`; `music_elevenlabs_api_key`, `music_elevenlabs_base_url`,
@@ -299,8 +304,8 @@ Discovery methods on the capability object: `available_providers(task=...)`,
 only surface providers and models that can run now; every model record carries `capabilities` and
 `metadata.capabilities` (the typed block as plain data), and every provider record carries
 `metadata.capabilities` as a map of model id to block. Provider filters are backend-oriented ids
-such as `elevenlabs`, `acestep`, `stable-audio`, `stable-audio-3`, `minimax-music3`, `diffusers` and
-`acemusic`.
+such as `elevenlabs`, `acestep`, `stable-audio`, `stable-audio-3`, `minimax-music3`, `heartmula`,
+`diffusers` and `acemusic`.
 
 Discovery never imports a model runtime and never loads weights:
 
@@ -500,6 +505,79 @@ backend only and win. The plugin never downloads weights; discovery offers the m
 component folders are in the cache. A host text planner follows the same rule as above: without
 prompt enhancement it changes nothing but requested lyrics.
 
+## HeartMuLa Backend
+
+```python
+from abstractmusic import MusicManager
+from abstractmusic.backends import HeartMuLaBackend, HeartMuLaBackendConfig
+
+backend = HeartMuLaBackend(config=HeartMuLaBackendConfig(local_files_only=False))
+music = MusicManager(backend=backend)
+asset = music.generate_audio(
+    "indie folk, acoustic guitar, warm male vocals, mellow",
+    lyrics="[verse]\nMorning light on the kitchen floor\nCoffee steam and an open door\n"
+    "[chorus]\nStay a while, stay a while",
+    duration_s=30,
+    seed=11,
+)
+```
+
+`HeartMuLaBackendConfig` fields (all optional):
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `model_id` | `None` | `HeartMuLa/HeartMuLa-oss-3B-happy-new-year` (the only model) or a local directory laid out like it; any other value is refused |
+| `codec_dir`, `tokenizer_dir` | `None` | Local directories for `HeartMuLa/HeartCodec-oss-20260123` and the `HeartMuLa/HeartMuLaGen` tokenizer instead of the cache |
+| `runtime` | `auto` | `auto` or `torch` (there is no MLX runtime for this model) |
+| `device` | `auto` | torch device: `auto` (CUDA, then MPS, then CPU), `cuda`, `cuda:N`, `mps`, `cpu` |
+| `dtype` | `auto` | `auto` (language model bfloat16 on a GPU, float32 on the CPU), `bfloat16`, `float32`; the codec always runs in float32; `float16` is refused |
+| `duration_s` | 30.0 | Default length of a song in seconds, from 0.08 to 480 |
+| `allow_early_end` | `False` | `True` lets the model end the song itself, so the result can be shorter than `duration_s` |
+| `local_files_only` | `True` | Set `False` to allow the one-time download (22.4 GB over three repositories) |
+| `cache_dir`, `revision`, `codec_revision` | `None` | Hugging Face cache directory, model revision and codec revision |
+| `memory_mode` | `resident` | `resident` keeps the language model and the codec loaded (14.2 GB on MPS in bfloat16); `staged` holds one of them at a time |
+| `guidance_scale` | 1.5 | Classifier-free guidance over the text; `1.0` runs without guidance |
+| `top_k`, `temperature` | 50, 1.0 | Sampling of the acoustic codes |
+| `codec_steps` | 10 | Euler steps of the codec's flow estimator |
+| `codec_guidance_scale` | 1.25 | Guidance of the codec's flow estimator |
+| `progress` | `None` | `progress(stage, done, total)` callback for the `ar` and `codec` stages |
+| `before_generate` | `None` | `before_generate({"tags": ..., "lyrics": ...})` hook called with the exact text sent, right before generation |
+
+Request mapping: `prompt` is the comma-separated tag list (required; commas, semicolons and line
+breaks separate tags, the text is lower-cased); `lyrics` are the sung words with section tags
+(lower-cased as sent); `duration_s` (or `seconds`) is the exact length of the result; `seed` makes a
+run repeatable (a random seed is drawn and reported when omitted); `num_inference_steps` (codec
+steps) and `guidance_scale` override the config per request. Extra keywords: `allow_early_end`,
+`instrumental` (sends the `[instrumental]` marker; refused together with lyrics), `positive_styles`
+(appended as tags), `top_k`, `temperature`, `codec_steps` and `codec_guidance_scale`;
+`vocal_language` appends the English name of the language as a tag. A `negative_prompt`, a
+composition plan, a minimum duration, a format other than `wav`, a `sample_rate` other than 48000,
+an unknown extra key, a blank prompt and `lyrics="auto"` sent directly to the backend are refused.
+Tempo, key and time signature are not inputs of the model: the capability block refuses `bpm`,
+`keyscale` and `timesignature`.
+
+Errors: `HeartMuLaRequestError` (a subclass of `abstractmusic.errors.MusicRequestError`) for a
+request the model cannot run as asked; `HeartMuLaRuntimeError` (an `AbstractMusicError`) for a
+generation that ran and failed (non-finite values, no audio, out of memory, a runtime that cannot
+start on the requested device, unreadable weight files); `OptionalDependencyMissingError` when torch
+is not installed; `ModelWeightsMissingError` when any of the three repositories is not complete on
+the machine and downloads are not allowed. Requests are validated, and the prompt's position budget
+checked, before any weights load.
+
+Metadata carries `tags` and `tag_additions` (the tag list as sent and what was appended),
+`lyrics_sent`, `frames`, `prompt_frames`, `timings` (`ar`, `codec`, `total`), `runtime_info` (dtypes,
+load seconds, parameter sizes, device memory) and `runtime_details` (the prompt as sent, the
+guidance settings, the codec window plan, `peak_before_scaling`); the warning codes are
+`song_ended_before_duration` and `shorter_than_requested`. `preload()` loads the weights;
+`unload()` releases them. One load, unload or generation of this backend runs at a time per
+process, across backend instances. See [HeartMuLa](heartmula.md).
+
+Through AbstractCore, the plugin builds this backend from host config keys: `music_runtime`,
+`music_device`, `music_torch_dtype`, `music_memory_mode`, `music_duration_s`,
+`music_num_inference_steps`, `music_guidance_scale`, `music_revision` and `music_allow_early_end`;
+the same names with the `music_heartmula_` prefix apply to this backend only and win. The plugin
+never downloads weights; discovery offers the model once all three repositories are in the cache.
+
 ## CLI Output
 
 `abstractmusic t2m` writes the audio to `--out` (default `out.<format>` in the working directory,
@@ -516,26 +594,29 @@ run: backend=<backend id> model=<model id> runtime=<runtime> device=<device> dty
 does not. The REPL prints the same line after each generation.
 
 `--metadata-out PATH` also writes the run's metadata as strict JSON (NaN and infinity as `null`;
-backend, model, device, dtype, seed, settings, timings, notes, warnings, and for `minimax-music3`
-the caption sent and the end-of-song signal), for every backend; `--metadata-out auto` uses the
+backend, model, device, dtype, seed, settings, timings, notes, warnings, for `minimax-music3`
+the caption sent and the end-of-song signal, and for `heartmula` the tags sent and the codec window
+plan), for every backend; `--metadata-out auto` uses the
 `--out` path with a `.json` suffix. The CLI then prints `metadata: <path>` on stderr. `--out` and
 `--metadata-out` are checked before generating: missing directories are created, and a directory
 path or an unwritable location is an error (exit 2). If the metadata cannot be written after the
 audio was saved, the CLI warns and exits 0.
 
 `--print-plan` prints the plan and, for `minimax-music3`, `Caption sent to the model:` and
-`Lyrics sent to the model:` with the exact text, just before generation.
+`Lyrics sent to the model:` (for `heartmula`, `Tags sent to the model:` and
+`Lyrics sent to the model:`) with the exact text, just before generation.
 
 Lyrics: `--lyrics` reads the two characters `\n` as a line break; `--lyrics-file PATH` reads a
 UTF-8 file, one sung line per line; a byte-order mark is ignored (pass one or the other:
 `Pass either --lyrics or --lyrics-file, not both.`; an unreadable file stops with
 `Could not read the lyrics file <path>: ...`, an empty one with
 `The lyrics file <path> is empty: ...`).
-`--duration`, when not given, is 30 s for `minimax-music3` and 10 s for every other engine.
+`--duration`, when not given, is 30 s for `minimax-music3` and `heartmula` and 10 s for every other
+engine.
 
-For `minimax-music3`, before generating, the CLI prints on stderr the length it is about to render
-and where it came from (`Generating 30 s with minimax-music3 (default; --duration to change).` or
-`(--duration)`), then each request note once as `NOTE: ...`. A
+For `minimax-music3` and `heartmula`, before generating, the CLI prints on stderr the length it is
+about to render and where it came from (`Generating 30 s with minimax-music3 (default; --duration to change).`
+or `(--duration)`), then each request note once as `NOTE: ...`. A
 note about the finished audio (the model ended the song early and the rest was silenced) is printed
 after the run line. The REPL prints the same notes.
 
@@ -578,6 +659,7 @@ class above is importable from `abstractmusic.errors`.
 | `acemusic` | `AceMusicBackend` | `acemusic/ace-step-api` | Remote protocol of self-hosted ACE-Step API servers (`/v1/chat/completions`, `/v1/models`); `ACEMUSIC_API_KEY` and a `base_url`. WAV, MP3 or FLAC; a WAV shorter than requested, an unreadable or wrong container, or a served model other than a configured one is an error; no inference steps; `batch_size` 1. Against `api.acemusic.ai` it raises `AceMusicEndpointRetiredError`. |
 | `acestep` | `AceStepBackend` | `ACE-Step/acestep-v15-xl-turbo-diffusers` (default), XL sft and base | Package-owned orchestration around Diffusers `AceStepPipeline`; 10 to 600 s; tempo 30 to 300; turbo checkpoints refuse a guidance value; `instrumental=True` sends the `[Instrumental]` lyrics marker; pipeline arguments in `extra` (including `reference_audio`) are refused. |
 | `minimax-music3` | `MiniMaxMusic3Backend` | `MiniMaxAI/MiniMax-Music3` | AbstractMusic-owned MLX and PyTorch runtimes; up to 360 s; see [MiniMax-Music3](minimax-music3.md). |
+| `heartmula` | `HeartMuLaBackend` | `HeartMuLa/HeartMuLa-oss-3B-happy-new-year` | AbstractMusic-owned PyTorch runtime with `HeartMuLa/HeartCodec-oss-20260123`; tags and lyrics to 48 kHz songs up to 480 s; Apache-2.0; see [HeartMuLa](heartmula.md). |
 | `stable-audio-3` | `StableAudio3Backend` | `stabilityai/stable-audio-3-small-music` (default), `-small-sfx`, `-medium` | Bundled inference code; strict weight loading (a checkpoint mismatch is an error); 8 steps by default. Without a requested length, Small SFX makes 5 s and the music checkpoints 30 s. |
 | `stable-audio` | `StableAudioBackend` | `stabilityai/stable-audio-open-small` | Bundled inference code; sound effects and loops up to 11 s, returned at the requested length. |
 | `musicgen` | `MusicGenBackend` | `facebook/musicgen-small` | Transformers; instrumental only, up to 30 s, exactly the requested length; no inference steps; a checkpoint that states no codebook count is refused. |

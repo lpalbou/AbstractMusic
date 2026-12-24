@@ -39,6 +39,7 @@ SUPPORTED_BACKENDS = (
     "stable-audio",
     "stable-audio-3",
     "minimax-music3",
+    "heartmula",
 )
 #: No implicit engine: the hosted ACE Music API, the former default, is retired (HTTP 410).
 #: The engine comes from --backend or from a registry --model-id (no environment variable).
@@ -113,6 +114,10 @@ BACKEND_ALIASES = {
     "music3": "minimax-music3",
     "minimax-music-3": "minimax-music3",
     "minimax_music3": "minimax-music3",
+    "heart": "heartmula",
+    "heart-mula": "heartmula",
+    "heartmula-oss": "heartmula",
+    "heartmula_oss": "heartmula",
     "hf": "diffusers",
     "generic": "diffusers",
 }
@@ -136,23 +141,25 @@ class EngineName(str):
     checkpoint_alias: Optional[str] = None
 
 
-_LOCAL_ENGINES = frozenset({"acestep", "diffusers", "musicgen", "stable-audio", "stable-audio-3", "minimax-music3"})
+_LOCAL_ENGINES = frozenset({"acestep", "diffusers", "musicgen", "stable-audio", "stable-audio-3", "minimax-music3", "heartmula"})
 _MINIMAX = frozenset({"minimax-music3"})
+#: The two engines with a package-owned autoregressive runtime: they share the runtime switches.
+_SONG_ENGINES = frozenset({"minimax-music3", "heartmula"})
 
 #: Which engines honour each option (F14). An option given for another engine is an error.
 ENGINE_FLAGS: dict[str, frozenset] = {
-    "runtime": _MINIMAX,
+    "runtime": _SONG_ENGINES,
     "lm_bits": _MINIMAX,
     "torch_compile": frozenset({"stable-audio", "stable-audio-3"}),
-    "memory_mode": _MINIMAX,
-    "allow_early_end": _MINIMAX,
+    "memory_mode": _SONG_ENGINES,
+    "allow_early_end": _SONG_ENGINES,
     "structure_fill": _MINIMAX,
     "silence_after_song_end": _MINIMAX,
     "fade_out_s": _MINIMAX,
-    "download": frozenset({"acestep", "minimax-music3"}),
-    "revision": frozenset({"acestep", "minimax-music3"}),
+    "download": frozenset({"acestep", "minimax-music3", "heartmula"}),
+    "revision": frozenset({"acestep", "minimax-music3", "heartmula"}),
     "device": _LOCAL_ENGINES,
-    "dtype": frozenset({"acestep", "diffusers", "musicgen", "stable-audio-3", "minimax-music3"}),
+    "dtype": frozenset({"acestep", "diffusers", "musicgen", "stable-audio-3", "minimax-music3", "heartmula"}),
     "pipeline_class": frozenset({"diffusers"}),
     "allow_cpu_retry": frozenset({"acestep", "stable-audio", "stable-audio-3", "diffusers"}),
     "shift": frozenset({"acestep"}),
@@ -567,8 +574,8 @@ def build_parser() -> argparse.ArgumentParser:
             default=None if use_defaults else default_suppress,
             help=(
                 "Generation engine/backend (acemusic|acestep|elevenlabs|diffusers|musicgen|"
-                "stable-audio|stable-audio-3|minimax-music3; aliases: remote, ace-music, eleven, 11labs, "
-                "ace, xl, sa3, minimax, music3, hf). "
+                "stable-audio|stable-audio-3|minimax-music3|heartmula; aliases: remote, ace-music, eleven, 11labs, "
+                "ace, xl, sa3, minimax, music3, heart, hf). "
                 "No default: name an engine, or give the --model-id of a registry model (its engine is used). "
                 "acemusic needs a self-hosted ACE-Step API server (--acemusic-base-url): the hosted API is retired."
             ),
@@ -589,7 +596,9 @@ def build_parser() -> argparse.ArgumentParser:
             "AbstractFramework/minimax-music3-4bit is the smaller MLX package; "
             "the CLI reads the weights from the Hugging Face cache "
             "(a local snapshot directory works only through the Python API: "
-            "MiniMaxMusic3BackendConfig(model_id='/path/to/snapshot')).",
+            "MiniMaxMusic3BackendConfig(model_id='/path/to/snapshot')). "
+            "HeartMuLa: HeartMuLa/HeartMuLa-oss-3B-happy-new-year (the only model; it needs HeartMuLa/HeartCodec-oss-20260123 "
+            "and HeartMuLa/HeartMuLaGen in the cache too).",
         )
         parser.add_argument(
             "--acemusic-base-url",
@@ -652,15 +661,16 @@ def build_parser() -> argparse.ArgumentParser:
             # None = not said: each engine applies its own default (`_downloads_allowed`).
             default=None if use_defaults else default_suppress,
             help="Allow downloading Hugging Face model files when missing. "
-            "MiniMax-Music3 (12.6 GB for the default 8-bit package, 28.6 GB for the published weights) downloads only with an explicit --download. "
+            "MiniMax-Music3 (12.6 GB for the default 8-bit package, 28.6 GB for the published weights) and HeartMuLa "
+            "(22.4 GB: language model, codec and tokenizer) download only with an explicit --download. "
             "Default: enabled for the other engines; --no-download requires the Hugging Face cache only.",
         )
         parser.add_argument(
             "--runtime",
             choices=("auto", "mlx", "torch"),
             default="auto" if use_defaults else default_suppress,
-            help="MiniMax-Music3 runtime: auto (MLX on Apple silicon when installed, else torch), mlx, or torch "
-            "Default: auto.",
+            help="MiniMax-Music3 runtime: auto (MLX on Apple silicon when installed, else torch), mlx, or torch; "
+            "HeartMuLa: auto or torch. Default: auto.",
         )
         parser.add_argument(
             "--device",
@@ -670,7 +680,7 @@ def build_parser() -> argparse.ArgumentParser:
         parser.add_argument(
             "--dtype",
             default="auto" if use_defaults else default_suppress,
-            help="auto|float16|bfloat16|float32 (MiniMax-Music3: auto|bfloat16|float32; float16 is refused).",
+            help="auto|float16|bfloat16|float32 (MiniMax-Music3 and HeartMuLa: auto|bfloat16|float32; float16 is refused).",
         )
         parser.add_argument(
             "--torch-compile",
@@ -696,6 +706,7 @@ def build_parser() -> argparse.ArgumentParser:
             help="MiniMax-Music3 memory mode: auto picks resident when the device has room and staged otherwise "
             "(the run line says which); resident keeps every component loaded (measured peak 22 to 29 GB); "
             "staged loads each stage's components only while it runs (same audio, about 17 GB peak). "
+            "HeartMuLa: auto means resident (about 14 GB); staged releases the language model before the codec loads. "
             "Default: auto.",
         )
         parser.add_argument(
@@ -733,7 +744,7 @@ def build_parser() -> argparse.ArgumentParser:
             dest="allow_early_end",
             action="store_true",
             default=False if use_defaults else default_suppress,
-            help="MiniMax-Music3: let the model end the song where it decides the song is over, so the result "
+            help="MiniMax-Music3, HeartMuLa: let the model end the song where it decides the song is over, so the result "
             "can be shorter than --duration. Without this flag the result is --duration seconds long.",
         )
         parser.add_argument(
@@ -1180,6 +1191,36 @@ def _make_manager_from_args(args: argparse.Namespace):
         backend = MiniMaxMusic3Backend(config=cfg)
         return MusicManager(backend=backend)
 
+    if backend_kind == "heartmula":
+        from .backends.heartmula import HeartMuLaBackend, HeartMuLaBackendConfig
+
+        # 22.4 GB over three repositories: only an explicit --download fetches them.
+        allow_download = _download_explicitly_allowed(args)
+        overrides: dict[str, Any] = {}
+        if getattr(args, "steps", None) is not None:
+            overrides["codec_steps"] = int(getattr(args, "steps"))
+        if getattr(args, "guidance_scale", None) is not None:
+            overrides["guidance_scale"] = float(getattr(args, "guidance_scale"))
+        memory_mode = str(getattr(args, "memory_mode", "auto") or "auto")
+        try:
+            cfg = HeartMuLaBackendConfig(
+                model_id=model_id or None,
+                runtime=str(getattr(args, "runtime", "auto") or "auto"),
+                device=str(getattr(args, "device", "auto") or "auto"),
+                dtype=str(getattr(args, "dtype", "auto") or "auto"),
+                memory_mode="resident" if memory_mode == "auto" else memory_mode,
+                duration_s=_duration(args),
+                before_generate=_print_sent_tags(args),
+                revision=str(getattr(args, "revision", "") or "").strip() or None,
+                local_files_only=not allow_download,
+                progress=_stderr_progress("heartmula") if bool(getattr(args, "verbose", False)) else None,
+                **overrides,
+            )
+        except ValueError as e:
+            raise MusicRequestError(str(e)) from e
+        backend = HeartMuLaBackend(config=cfg)
+        return MusicManager(backend=backend)
+
     raise MusicRequestError(f"Unknown --backend: {backend_kind!r}")
 
 
@@ -1330,6 +1371,21 @@ def _print_sent_caption(args: argparse.Namespace):
     return _hook
 
 
+def _print_sent_tags(args: argparse.Namespace):
+    """With --print-plan: the exact tags and lyrics HeartMuLa receives, right before it generates."""
+
+    def _hook(sent: dict[str, Any]) -> None:
+        if not bool(getattr(args, "print_plan", False)):
+            return
+        print(f"Tags sent to the model: {sent.get('tags') or ''}", file=sys.stderr)
+        print("Lyrics sent to the model:", file=sys.stderr)
+        for line in str(sent.get("lyrics") or "").split("\n"):
+            print(f"  {line}", file=sys.stderr)
+        sys.stderr.flush()
+
+    return _hook
+
+
 def _tail_overrides(args: argparse.Namespace) -> dict[str, Any]:
     """MiniMax-Music3 tail-handling switches the user set (unset ones keep the defaults)."""
 
@@ -1416,11 +1472,18 @@ def _backend_extra_kwargs(args: argparse.Namespace) -> dict[str, Any]:
             extra["positive_styles"] = list(styles)
         # Per-request settings: the REPL changes them without reloading the model.
         extra.update(_tail_overrides(args))
+    if backend_kind == "heartmula":
+        if getattr(args, "allow_early_end", False):
+            extra["allow_early_end"] = True
+        # Explicit --style words become tags next to the prompt's.
+        styles = _split_style_values(getattr(args, "positive_styles", None))
+        if styles:
+            extra["positive_styles"] = list(styles)
     return extra
 
 
 def _native_lyrics_supported(backend_kind: str) -> bool:
-    return str(backend_kind or "").strip().lower() in {"acemusic", "elevenlabs", "acestep", "minimax-music3"}
+    return str(backend_kind or "").strip().lower() in {"acemusic", "elevenlabs", "acestep", "minimax-music3", "heartmula"}
 
 
 def _load_composition_plan(path_value: Optional[str]) -> Optional[dict[str, Any]]:

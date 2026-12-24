@@ -189,7 +189,7 @@ def test_acestep_runtime_requires_the_acestep_pipeline(monkeypatch):
 
 @pytest.mark.unit
 def test_unknown_extras_report_unknown_rather_than_installed():
-    assert plugin._runtime_installed("heartmula") is None
+    assert plugin._runtime_installed("yue") is None
     assert plugin._runtime_installed(None) is None
 
 

@@ -216,7 +216,8 @@ def test_find_models_examples():
     assert ids(needs=("negative_styles",)) == {"elevenlabs/music_v1"}
     packages = {"AbstractFramework/minimax-music3-8bit", "AbstractFramework/minimax-music3-4bit"}  # staged: 10.2, 9.7 GB
     assert ids(fits_memory_gb=16) == packages | {"elevenlabs/music_v1", "stabilityai/stable-audio-3-small-music",
-                                                 "stabilityai/stable-audio-3-small-sfx", "stabilityai/stable-audio-3-medium"}
+                                                 "stabilityai/stable-audio-3-small-sfx", "stabilityai/stable-audio-3-medium",
+                                                 "HeartMuLa/HeartMuLa-oss-3B-happy-new-year"}  # 14.2 GB resident
     assert ids(fits_memory_gb=9.8) & packages == {"AbstractFramework/minimax-music3-4bit"}
     assert "MiniMaxAI/MiniMax-Music3" in ids(fits_memory_gb=17.5) and "MiniMaxAI/MiniMax-Music3" not in ids(fits_memory_gb=17.4)
     assert ids(exact_duration=True, format="mp3", include_unrunnable=True) == set()  # ACE Music mp3 length: the server's
@@ -322,6 +323,7 @@ def test_lyrics_to_music_is_derived_the_same_way_in_find_models_and_decide_reque
     found = {s.id for s in reg.find_models(task="lyrics_to_music")}
     assert found == {
         "elevenlabs/music_v1", "MiniMaxAI/MiniMax-Music3", "AbstractFramework/minimax-music3-8bit", "AbstractFramework/minimax-music3-4bit",
+        "HeartMuLa/HeartMuLa-oss-3B-happy-new-year",
         "ACE-Step/acestep-v15-xl-turbo-diffusers",
         "ACE-Step/acestep-v15-xl-sft-diffusers", "ACE-Step/acestep-v15-xl-base-diffusers",
     }

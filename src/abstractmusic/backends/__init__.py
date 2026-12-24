@@ -24,6 +24,8 @@ __all__ = [
     "StableAudio3BackendConfig",
     "MiniMaxMusic3Backend",
     "MiniMaxMusic3BackendConfig",
+    "HeartMuLaBackend",
+    "HeartMuLaBackendConfig",
 ]
 
 
@@ -60,4 +62,8 @@ def __getattr__(name: str):
         from .minimax_music3 import MiniMaxMusic3Backend, MiniMaxMusic3BackendConfig
 
         return MiniMaxMusic3Backend if name == "MiniMaxMusic3Backend" else MiniMaxMusic3BackendConfig
+    if name in {"HeartMuLaBackend", "HeartMuLaBackendConfig"}:
+        from .heartmula import HeartMuLaBackend, HeartMuLaBackendConfig
+
+        return HeartMuLaBackend if name == "HeartMuLaBackend" else HeartMuLaBackendConfig
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

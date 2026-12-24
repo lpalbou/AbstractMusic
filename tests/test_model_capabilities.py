@@ -208,6 +208,7 @@ def test_registry_tracks_default_models_for_cli_engines():
     assert defaults.get("stable-audio") == ["stabilityai/stable-audio-open-small"]
     assert defaults.get("stable-audio-3") == ["stabilityai/stable-audio-3-small-music"]
     assert defaults.get("minimax-music3") == ["AbstractFramework/minimax-music3-8bit"]
+    assert defaults.get("heartmula") == ["HeartMuLa/HeartMuLa-oss-3B-happy-new-year"]
 
 
 @pytest.mark.unit

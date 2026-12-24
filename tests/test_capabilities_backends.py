@@ -266,6 +266,65 @@ def _minimax(monkeypatch, model_id, tmp_path):
     )
 
 
+def _heartmula(monkeypatch, model_id, tmp_path):
+    import json
+
+    import abstractmusic.backends.heartmula as hm
+
+    monkeypatch.setattr(hm.HeartMuLaBackend, "_check_runtime_installed", lambda self: None)
+
+    class _Encoding:
+        def __init__(self, ids):
+            self.ids = ids
+
+    class _Tokenizer:
+        """One token per word plus BOS and EOS, like the real tokenizer's encode(); the
+        backend's position-budget check runs on it."""
+
+        def encode(self, text):
+            return _Encoding([128000] + [1] * max(1, len(str(text).split())) + [128001])
+
+    monkeypatch.setattr(hm, "_load_tokenizer", lambda snapshots: _Tokenizer())
+    root = tmp_path / "heartmula"
+    for name in ("model", "codec"):
+        folder = root / name
+        folder.mkdir(parents=True)
+        (folder / "config.json").write_text("{}")
+        (folder / "model.safetensors.index.json").write_text(json.dumps({"weight_map": {"w": "model-00001-of-00001.safetensors"}}))
+        (folder / "model-00001-of-00001.safetensors").write_bytes(b"\0")
+    (root / "tokenizer").mkdir()
+    (root / "tokenizer" / "tokenizer.json").write_text("{}")
+    (root / "tokenizer" / "gen_config.json").write_text("{}")
+
+    class _Runtime:
+        runtime_name = "stub"
+        is_loaded = True
+
+        def __init__(self, snapshots, **options):
+            pass
+
+        def load(self):
+            pass
+
+        def unload(self):
+            pass
+
+        def describe(self):
+            return {"runtime": "stub", "device": "cpu", "dtype": "float32"}
+
+        def generate(self, tags, lyrics, settings, progress=None):
+            raise _Reached({"tags": tags, "lyrics": lyrics, "settings": repr(settings)})
+
+    return hm.HeartMuLaBackend(
+        config=hm.HeartMuLaBackendConfig(
+            model_id=str(root / "model"),
+            codec_dir=str(root / "codec"),
+            tokenizer_dir=str(root / "tokenizer"),
+            runtime_factory=lambda s, **kw: _Runtime(s, **kw),
+        )
+    )
+
+
 def _diffusers(monkeypatch, model_id):
     from abstractmusic.backends import diffusers_audio
     from abstractmusic.backends.diffusers_audio import DiffusersAudioBackend, DiffusersAudioBackendConfig
@@ -308,6 +367,7 @@ SHIPPED: Dict[str, Tuple[Callable[..., Any], str]] = {
     "stabilityai/stable-audio-3-small-sfx": (_stable_audio_3, "small-sfx"),
     "stabilityai/stable-audio-3-medium": (_stable_audio_3, "medium"),
     "MiniMaxAI/MiniMax-Music3": (_minimax, "MiniMaxAI/MiniMax-Music3"),
+    "HeartMuLa/HeartMuLa-oss-3B-happy-new-year": (_heartmula, "HeartMuLa/HeartMuLa-oss-3B-happy-new-year"),
     "generic:diffusers": (_diffusers, "someone/audio-model"),
 }
 
@@ -319,7 +379,7 @@ def _block(key: str) -> MusicModelCapabilities:
 
 def _make(key, monkeypatch, tmp_path):
     harness, model_id = SHIPPED[key]
-    if harness is _minimax:
+    if harness in (_minimax, _heartmula):
         return harness(monkeypatch, model_id, tmp_path)
     return harness(monkeypatch, model_id)
 
@@ -637,7 +697,8 @@ def test_a_text_over_the_limit_is_refused_or_cut_as_the_block_says(key, field, m
     under = text(max(1, top // 2))
     outcome, detail = _run(backend, **({"prompt": under} if field == "prompt" else {"lyrics": "[verse]\n" + under}))
     assert outcome == "accepted", f"{key}: a {field} of {top // 2} {limit.unit or 'units'} (under {top}) refused: {detail}"
-    if limit.unit == "tokens" and limit.max is not None and not key.startswith(("ACE-Step/", "MiniMaxAI/")):
+    if limit.unit == "tokens" and limit.max is not None and not key.startswith(("ACE-Step/", "MiniMaxAI/", "HeartMuLa/")):
+        # (HeartMuLa: the budget is shared with the lyrics and the audio frames, so "exactly max" never fits.)
         # No template is added: max - 2 words is exactly `max` tokens with the two special
         # tokens, so a block limit above the model's real one turns this red.
         at = text(limit.max - 2)
