@@ -11,14 +11,14 @@ local Hugging Face models (ACE-Step 1.5, ACE-Step XL, MiniMax-Music3, HeartMuLa,
 Stable Audio Open Small, MusicGen, generic Diffusers checkpoints). The base install is lightweight; local model runtimes live
 behind explicit extras.
 
-**What's new in 0.3.0:** through AbstractCore, a backend this package builds never downloads:
-missing or incomplete weights raise `ModelWeightsMissingError`, a refusal that names the size and
-the explicit ways to download them (`abstractcore models download <backend> <model>` with
-AbstractCore 2.43.0, or the CLI's `--download`). A model counts as usable only when everything its
-declared download states is on the machine, and `list_models` lists every declared model with
-`usable` and `cached`. See the [changelog and migration list](CHANGELOG.md#030---2026-12-04); 0.2.0
-introduced the typed capability object and the "no default engine" rule
-([0.2.0](CHANGELOG.md#020---2026-12-02)).
+**What's new in 0.4.0:** two song backends under permissive licences, each on AbstractMusic's own
+PyTorch runtime (CUDA, Apple MPS or CPU; no Diffusers, Transformers or upstream code):
+`acestep15` runs the native ACE-Step 1.5 turbo repository (MIT) and sings lyrics with tempo, key and
+time signature as inputs, 10 s to 10 minutes, in about two seconds of compute for a 30 s song on an
+Apple M5 Max; `heartmula` runs HeartMuLa with HeartCodec (Apache-2.0), up to 8 minutes from style
+tags and lyrics. See the [changelog](CHANGELOG.md#040---2026-12-24). 0.3.0 made backends built
+through AbstractCore never download ([0.3.0](CHANGELOG.md#030---2026-12-04)); 0.2.0 introduced the
+typed capability object and the "no default engine" rule ([0.2.0](CHANGELOG.md#020---2026-12-02)).
 
 ## How AbstractMusic behaves
 
@@ -41,7 +41,7 @@ The base package is import-light: contracts, manager, CLI, plugin wiring, model 
 standard-library clients for ElevenLabs Music and for self-hosted ACE-Step API servers. It does not
 install Torch, Diffusers, Transformers or NumPy.
 
-The behaviour described here is that of AbstractMusic 0.3.0. If PyPI has an older version, install
+The behaviour described here is that of AbstractMusic 0.4.0. If PyPI has an older version, install
 from the repository:
 
 ```bash
@@ -219,8 +219,8 @@ and the metadata.
 Apache-2.0, on AbstractMusic's own PyTorch runtime (CUDA, Apple MPS or CPU): songs with sung vocals
 or instrumentals up to 8 minutes, 48 kHz stereo, exactly the requested length. The description is a
 comma-separated list of style tags. Its 22.4 GB of weights (three repositories) download only with
-`--download`; a song needs about 14 GB of GPU memory in bfloat16 and took about 4 s of compute per
-second of audio on an Apple M5 Max.
+`--download`; a song needs about 14 GB of GPU memory in bfloat16 and took 1.7 to 2.2 s of compute per
+second of audio on an Apple M5 Max (30 s and 120 s songs).
 
 ```bash
 pip install "abstractmusic[heartmula]"

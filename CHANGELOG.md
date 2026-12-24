@@ -2,7 +2,11 @@
 
 All notable changes to AbstractMusic will be documented in this file.
 
-## [Unreleased]
+## [0.4.0] - 2026-12-24
+
+Two song backends under permissive licences on AbstractMusic's own PyTorch runtimes: ACE-Step 1.5
+(`acestep15`, MIT) and HeartMuLa (`heartmula`, Apache-2.0). No existing call changes meaning; the
+`acestep` backend now names `acestep15` when given the native ACE-Step 1.5 repository.
 
 ### Added
 

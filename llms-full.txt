@@ -4,7 +4,7 @@
 
 This file is an AI-readable companion to the repository docs. It summarizes each indexed document
 in turn, in the order of the index below. The linked docs and package metadata are canonical. It
-describes AbstractMusic 0.3.0.
+describes AbstractMusic 0.4.0.
 
 ## Document Index
 
@@ -41,7 +41,7 @@ contains contracts, the manager, CLI/plugin wiring, model metadata, and standard
 for ElevenLabs Music (`elevenlabs`, needs `ELEVENLABS_API_KEY`; music only, voice belongs in
 AbstractVoice) and for self-hosted ACE-Step API servers (`acemusic`, needs `--acemusic-base-url`
 and `ACEMUSIC_API_KEY`). It installs no Torch, Diffusers, Transformers or NumPy. The behaviour
-described is that of 0.3.0; if PyPI has an older version, install from the repository
+described is that of 0.4.0; if PyPI has an older version, install from the repository
 (`pip install "abstractmusic @ git+https://github.com/lpalbou/AbstractMusic"`).
 
 How it behaves:
@@ -158,7 +158,7 @@ A "For AI agents" section points to the `abstractmusic` agent skill and how to i
 Index of the docs tree: getting started, capabilities, REPL guide, architecture, API, models, FAQ,
 troubleshooting and release process; the MiniMax-Music3 and HeartMuLa deep dives; the agent skill; and the
 backlog and ADR engineering docs. It states the three rules of the package and points to the
-changelog for the 0.3.0 and 0.2.0 migration lists.
+changelog for 0.4.0 (two new song backends) and the 0.3.0 and 0.2.0 migration lists.
 
 ---
 
@@ -671,7 +671,7 @@ change. Environment variables carry credentials only. The fast tests use stand-i
 checkpoint headers and small random checkpoints; real-model checks are opt-in. `minimax-music3`,
 `heartmula`, `acestep15` and `acestep` sing lyrics locally (`abstractmusic models --needs lyrics`);
 ACE-Step 1.5 is the fast MIT one (a 30 s song in about 2 s of compute on an Apple M5 Max, with tempo,
-key and time signature as inputs); HeartMuLa is the Apache-2.0 one (tags and lyrics, up to 8 minutes, PyTorch, about 4 s of compute per second of
+key and time signature as inputs); HeartMuLa is the Apache-2.0 one (tags and lyrics, up to 8 minutes, PyTorch, about 2 s of compute per second of
 audio on an Apple M5 Max). MiniMax-Music3 takes
 minutes per song (151 to 188 s for 30 s with MLX, 247 to 287 s with MPS on an Apple M5 Max; no
 NVIDIA timings published). Its licence permits commercial use under conditions
@@ -742,7 +742,7 @@ model cannot do, 1 a failure while running.
   negative prompt, composition plan, minimum duration, non-WAV, sample rate other than 48000, over
   480 s, lyrics with `--instrumental`, the 8192-position budget); out of memory (`--memory-mode
   staged`); non-finite audio (`--dtype float32`, another device); a song shorter than `--duration`
-  only with `--allow-early-end`; slow runs (about 4 s of compute per second of audio on MPS,
+  only with `--allow-early-end`; slow runs (about 2 s of compute per second of audio on MPS,
   `--guidance-scale 1` halves the autoregressive stage).
 - Which device ran: read the stderr run line. Release refusals: version, changelog and
   confirmation must match; never republish a version.
@@ -767,7 +767,7 @@ environment) and GitHub Pages (`github-pages` environment).
 
 ## CHANGELOG.md
 
-User-visible changes only. Unreleased: the `acestep15` backend (the native-layout ACE-Step 1.5
+User-visible changes only. 0.4.0: the `acestep15` backend (the native-layout ACE-Step 1.5
 turbo checkpoint, MIT, on a package-owned PyTorch runtime; tempo, key, time signature and vocal
 language as inputs; 6.33 GB download of nine files; priority 25 through AbstractCore) and the
 `heartmula` backend (HeartMuLa with HeartCodec, Apache-2.0, on a package-owned PyTorch runtime;

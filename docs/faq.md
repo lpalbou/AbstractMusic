@@ -153,7 +153,7 @@ comma-separated tag list and lyrics, 48 kHz stereo, on AbstractMusic's own PyTor
 `heartlib`, `transformers` or `diffusers`). The model, its HeartCodec codec and its tokenizer are
 Apache-2.0, so the output carries no licence conditions. The extra `abstractmusic[heartmula]` and a
 22.4 GB download (three repositories, fetched only with `--download`) are needed; a song takes about
-4 s of compute per second of audio on an Apple M5 Max. See [HeartMuLa](heartmula.md).
+2 s of compute per second of audio on an Apple M5 Max. See [HeartMuLa](heartmula.md).
 
 ## Why not make Omni2Sound a default provider?
 

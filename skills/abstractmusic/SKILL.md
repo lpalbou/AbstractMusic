@@ -4,7 +4,7 @@ description: Generate music, songs with sung vocals, instrumentals and sound eff
 license: MIT
 compatibility: Python 3.10+. Remote backends need an API key and network access. Local backends need their extra and Hugging Face weights; MiniMax-Music3 needs 12.6 GB of disk and 10 to 21 GB of memory with its default 8-bit package on Apple silicon, or 28.6 GB of disk and 17 to 34 GB of memory with the published weights (PyTorch, or `--model-id MiniMaxAI/MiniMax-Music3`); HeartMuLa needs 22.4 GB of disk and about 14 GB of GPU memory (PyTorch, bfloat16); ACE-Step 1.5 needs 6.3 GB of disk and about 5.5 GB of GPU memory (PyTorch, bfloat16).
 metadata:
-  package-version: "0.3.0"
+  package-version: "0.4.0"
 ---
 
 # Use AbstractMusic
@@ -19,7 +19,7 @@ Limits to respect:
 
 - Local generation is slow and heavy: MiniMax-Music3 takes minutes per song (151 to 188 s for 30 s
   of audio with MLX on an Apple M5 Max; about 32 minutes on a CPU, extrapolated); HeartMuLa about
-  4 s of compute per second of audio on the same machine (PyTorch MPS). ACE-Step 1.5 is the
+  2 s of compute per second of audio on the same machine (PyTorch MPS; a 120 s song in 268 s). ACE-Step 1.5 is the
   exception: 0.07 to 0.12 s of compute per second of audio on the same machine (a 30 s song in
   about 2 s once the GPU shaders are warm). Never start a slow one casually; confirm with the user
   first.
@@ -51,7 +51,7 @@ pip install "abstractmusic[heartmula]"                 # songs with vocals, Apac
 pip install "abstractmusic[acestep15]"                 # songs with vocals, MIT, fast, CUDA / MPS / CPU (torch)
 ```
 
-This skill describes 0.3.0. When PyPI has an older version, install from the repository:
+This skill describes 0.4.0. When PyPI has an older version, install from the repository:
 `pip install "abstractmusic[minimax-music3-mlx] @ git+https://github.com/lpalbou/AbstractMusic"`.
 
 Verify (no model loads):
@@ -247,7 +247,8 @@ different song, so audition at the intended length) and let a human listen.
 Goal: a WAV of a song singing the user's lyrics whose model licence carries no conditions.
 
 1. Install `abstractmusic[heartmula]`. Confirm with the user before the first run: it downloads
-   22.4 GB once and takes about 4 s of compute per second of audio on an Apple M5 Max (MPS).
+   22.4 GB once and takes about 2 s of compute per second of audio on an Apple M5 Max (MPS; a 30 s
+   song in 50 s, 120 s in 268 s).
 2. Write the prompt as a comma-separated list of style tags (genre, mood, instruments, voice), not a
    sentence: `indie folk, acoustic guitar, warm male vocals, mellow`. Tempo, key and time signature
    are not inputs (`--bpm`, `--keyscale`, `--timesignature` exit 2): put them in the tags if asked.
@@ -431,8 +432,8 @@ them to the user; never summarize MiniMax-Music3 as "non-commercial" or "free fo
   platform profiles require them).
 - A 360 s song took about 29 minutes with MLX on an Apple M5 Max (flat memory, 34 GB peak).
 - MiniMax-Music3 has been run on Apple silicon only (MLX up to 360 s; torch/MPS at 20 and 30 s;
-  torch/CPU in one 8 s run). NVIDIA CUDA, Linux and Windows have not been run as of 0.3.0: say so if
-  the user runs there. No real call was made to ElevenLabs or to an ACE-Step API server as of 0.3.0.
+  torch/CPU in one 8 s run). NVIDIA CUDA, Linux and Windows have not been run as of 0.4.0: say so if
+  the user runs there. No real call was made to ElevenLabs or to an ACE-Step API server as of 0.4.0.
 - `--model-id` takes a Hugging Face repo id only; local checkpoint paths are refused on the CLI.
 
 ## When things fail

@@ -11,7 +11,7 @@ pip install abstractmusic
 ```
 
 The base package has no local ML runtime. It includes standard-library clients for ElevenLabs
-Music and for self-hosted ACE-Step API servers. This page describes AbstractMusic 0.3.0; if PyPI has
+Music and for self-hosted ACE-Step API servers. This page describes AbstractMusic 0.4.0; if PyPI has
 an older version, install from the repository:
 
 ```bash
@@ -201,7 +201,7 @@ abstractmusic --backend heartmula t2m \
 ```
 
 The song is exactly as long as `--duration` (the model is kept from ending it early unless you pass
-`--allow-early-end`). On an Apple M5 Max (PyTorch MPS) an 8 s song took 34 s of compute. See
+`--allow-early-end`). On an Apple M5 Max (PyTorch MPS) a 30 s song took 50 s of compute and a 120 s song 268 s. See
 [HeartMuLa](heartmula.md).
 
 `acestep15` is the fast one: ACE-Step 1.5 (MIT) renders a 30 s song in about two seconds of compute

@@ -206,7 +206,7 @@ this model, there is no MLX runtime yet). `--device` is `auto`, `cuda`, `cuda:N`
 
 | Device | Status |
 | --- | --- |
-| Apple MPS (M5 Max, 128 GB) | 8 s and 15 s songs generated and listened to; the CLI end-to-end run is the measurement below |
+| Apple MPS (M5 Max, 128 GB) | 8 s, 15 s, 30 s and 120 s songs generated (the 8 s and 15 s ones listened to); the measurements below |
 | NVIDIA CUDA | not run; the code path is the same as MPS with bfloat16 |
 | CPU | not run on the real weights (float32, about 22 GB of memory expected) |
 
@@ -230,19 +230,22 @@ cost of reloading both for every song (about 10 s each from a warm disk cache).
 ## Measured performance
 
 Apple M5 Max (128 GB), PyTorch 2.12 on MPS, bfloat16 model, float32 codec, guidance 1.5, 10 codec
-steps, resident:
+steps, resident, each song in a fresh process on an otherwise idle machine:
 
-| Request | Load | Autoregression | Codec | Total compute |
+| Request | Autoregression | Codec | Total compute | Compute per second of audio |
 | --- | --- | --- | --- | --- |
-| 8 s (100 frames) | 9.6 to 14.4 s | 24.9 s (about 4 frames per second) | 9.2 s | 34.1 s |
-| 15 s (188 frames), CLI | 10.4 + 8.0 s | 60.7 s | 28.7 s | 89.4 s |
+| 8 s (100 frames) | 24.9 s | 9.2 s | 34.1 s | 4.3 s |
+| 30 s (375 frames) | 31.9 s | 18.1 s | 50.1 s | 1.7 s |
+| 120 s (1500 frames) | 221.5 s | 46.9 s | 268.4 s | 2.2 s |
 
-The 15 s run shared the machine with a test suite, so take it as an upper bound; the 8 s run is
-representative of an idle machine (about 4.3 s of compute per second of audio). The autoregressive
-stage is proportional to the duration (one forward pass of the 3B model and eight of the depth
-decoder per frame, twice with guidance); the codec is proportional to the number of 372-code
-windows. This Mac throttles under sustained GPU load, so long songs run slower per second than
-short ones.
+Loading both networks takes 10 to 14 s from a warm disk cache. The 8 s run was the first on a fresh
+install and includes GPU shader compilation; a 15 s song run through the CLI while a test suite
+shared the machine took 89 s. The autoregressive stage is proportional to the duration (one
+forward pass of the 3B model and eight of the depth decoder per frame, twice with guidance); the
+codec is proportional to the number of 372-code windows. This Mac throttles under sustained GPU
+load, so the 120 s song costs more per second than the 30 s one. Memory stayed at 14.2 GB on MPS
+for every length. The 30 s and 120 s clips' signal metrics read as tonal, structured music
+(harmonic ratio 0.60 to 0.68, voiced frames 99.9%, no clipping); they were not listened to.
 
 ## Output and metadata
 
