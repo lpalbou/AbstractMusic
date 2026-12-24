@@ -403,7 +403,7 @@ modules' parameters and buffers (the other backends), read from the arrays held.
 ## Audio quality analysis
 
 `abstractmusic.audio_analysis` provides dependency-light quality inspection for generated audio.
-The canonical validation gate set is:
+The quality gates are evaluated with:
 
 ```python
 from abstractmusic.audio_analysis import evaluate_music_quality_gates
@@ -414,17 +414,17 @@ accepted = all(gates.values())
 
 It returns per-gate booleans for validity, noise texture, single-note collapse, pitch variety,
 the reference floor, and repetition artifacts. The gate set does not measure tempo stability —
-rhythm defects such as a double-time opening can pass every gate — so pair automated gates with
-listening review for release decisions. `inspect_tempo_trajectory_file/bytes(...)` provides a
+rhythm defects such as a double-time opening can pass every gate — so listen to a take before
+accepting it. `inspect_tempo_trajectory_file/bytes(...)` provides a
 diagnostic windowed beat-period trajectory for inspecting suspected rhythm problems; read its
 values as dominant onset rate rather than exact tempo. `is_probably_noise_texture(...)` screens
 for wind/whoosh-like generative failures that pass basic validity checks; treat it as a warning
 to review rather than proof on its own. The `acestep` backend reports the same screen on every
 generation as `metadata["audio_stats"]["probably_noise_texture"]`.
 
-Prompt captions are checkpoint-sensitive: template caption expansion (`--enhance-prompt`) can
-improve the guidance-distilled turbo checkpoint but degraded the guided XL checkpoints in
-30-second validation runs, so expansion is strictly opt-in. Registry entries marked
+Prompt captions are checkpoint-sensitive: template caption expansion (`--enhance-prompt`) is
+opt-in because it can help the guidance-distilled turbo checkpoint and lowers the output quality of
+the guided XL checkpoints. Registry entries marked
 `caption_sensitive` get compact feature captions (the prompt plus the long-form section map)
 from the deterministic planner instead of template prose.
 
@@ -563,7 +563,7 @@ asset = music.generate_audio(
 | `shift` | 3.0 | Timestep shift, 1, 2 or 3 |
 | `dcw` | `True` | Wavelet-domain differential correction after each step |
 | `vocal_language` | `None` | Default language code of the lyrics header when a request names none (`en`) |
-| `runtime_options`, `runtime_factory` | `None` | Further runtime constructor options; a factory for tests |
+| `runtime_options`, `runtime_factory` | `None` | Further runtime constructor options; a callable that builds the runtime in place of the default |
 | `progress` | `None` | `progress(stage, done, total)` callback for the `encode`, `diffusion` and `vae` stages |
 | `before_generate` | `None` | `before_generate({"caption": ..., "lyrics": ..., "settings": ...})` hook called with the exact text sent, right before generation |
 

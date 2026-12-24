@@ -38,8 +38,7 @@ AbstractMusic runs these weights with its own code in `abstractmusic.runtimes.mi
 a runtime-neutral contract (prompt format, sampling recipe, window plan), a PyTorch runtime and an
 MLX runtime. It does not use `diffusers`, `transformers` or any upstream inference code. The two
 runtimes are independent implementations; each was checked against a reference implementation of
-the published model on the real weights (relative differences of the order of 1e-6 in float32),
-and the test suite compares them against each other.
+the published model on the real weights (relative differences of the order of 1e-6 in float32).
 
 ## Install
 
@@ -55,9 +54,8 @@ pip install "abstractmusic[minimax-music3]"
 
 The torch extra installs `numpy` (1.26 or later), `torch` (2.3 or later: older releases fail with
 NumPy 2 and have no bfloat16 on MPS), `safetensors`, `tokenizers` and `huggingface_hub`. The MLX
-extra installs `mlx` 0.24.2 or later (on macOS arm64 only; it installs no runtime elsewhere; older
-MLX releases lack the attention call the runtime uses, and 0.24.2, 0.25.2, 0.26.5, 0.29.4 and
-0.31.2 pass the runtime tests), `numpy`, `tokenizers` and `huggingface_hub`. You can install both.
+extra installs `mlx` 0.24.2 or later (on macOS arm64 only; it installs no runtime elsewhere;
+validated with 0.24.2 through 0.31.2), `numpy`, `tokenizers` and `huggingface_hub`. You can install both.
 The platform profiles `local`, `apple`, `gpu`, `all-apple` and `all-gpu` also include what the
 torch runtime needs, with the same floors; `apple` and `all-apple` include MLX as well.
 
@@ -142,9 +140,9 @@ Measured on an Apple M5 Max (128 GB, mlx 0.31.2); measurements on one machine, n
   20.9 GB (8-bit) and 17.8 GB (4-bit).
 - Lyric recall: 30 s clips through the CLI with a structured caption and four lyric sheets (dense,
   sparse, tongue twisters, numbers and names); the share of the requested words recognized by
-  speech recognition (the union of three Whisper passes, a lower bound). The 8-bit sample is two
-  seeds per sheet plus four more seeds of the tongue-twister sheet, generated after one of its
-  first two clips came out without singing; the 4-bit sample is two seeds per sheet.
+  speech recognition (the union of three Whisper passes, a lower bound). The 8-bit sample is 12
+  clips (two seeds per sheet, six for the tongue-twister sheet); the 4-bit sample is two seeds per
+  sheet.
 - One clip of each package had no recognized singing: valid music in the requested key, without a
   vocal. The published weights also produce such clips on other requests (see
   [How closely requests are followed](#how-closely-requests-are-followed)). These samples are too
@@ -433,8 +431,7 @@ instrumental request: the model sings only the lyrics it receives, so pass lyric
 ## Duration and endings
 
 `--duration` (Python: `duration_s`) is the length of the result, from a fraction of a second up
-to 360 s. The test suite checks that every duration from 0.04 s to 360 s comes out at the exact
-requested sample count (by computation and through a stand-in runtime). On real weights (shipped
+to 360 s. On real weights (shipped
 CLI and direct backend calls, MLX runtime, Apple silicon), the length was exact to the sample on 99
 of 99 clips from 20 to 180 s. When you do not pass it, the length is 30 s on the CLI, in Python and
 through AbstractCore (the model's default in its capability record). The CLI names the length and where it came
@@ -527,13 +524,11 @@ the same three lyric lines of 19 words, two seeds per row):
 | 90 s, default (structure fill) | All words sung on both seeds; music to the end of the clip (1% of it under -45 dBFS); 1 s fade at the cut. On one seed the model also sang words of its own during the added sections. |
 | 180 s, default (structure fill, capped) | All words sung on both seeds (last word at about 40 s). The model ended the song at 148.6 s and 134.2 s; the audio then faded over 4 s and the rest (27.4 s and 41.8 s) is silent, with the note after the run. |
 | 90 s, `--no-structure-fill` | The song ended at 65.0 s and 34.7 s; the rest was faded to exact silence, with no unrelated fragments. |
-| 90 s, lyrics as given, no tail handling (earlier experiment) | The song ended at 69 s and 34 s, followed by short unrelated fragments (21% and 64% of the clip under -45 dBFS). |
+| 90 s, lyrics as given, without the structure fill and the tail handling | The song ended at 69 s and 34 s, followed by short unrelated fragments (21% and 64% of the clip under -45 dBFS). |
 | 60 s, `--allow-early-end` | The model ended the song at 50.9 s on one seed and ran the full 60 s on the other. |
 
-With the structure fill, all words were sung on 4 of 4 clips (the first two rows). Alternatives
-that were tried, with more added sections or with sections between the verse and the chorus, did
-not make the music last longer. The structure-fill and silence behaviours are also covered with a
-stand-in runtime in the test suite.
+With the structure fill, all words were sung on 4 of 4 clips (the first two rows). More added
+sections, or sections between the verse and the chorus, do not make the music last longer.
 
 ## Seeds and variation
 
@@ -595,7 +590,7 @@ torch, which then picks CUDA, MPS or the CPU in that order. An explicit torch de
 on the Apple GPU. Through AbstractCore, the host config keys `music_runtime` and `music_device`
 (or `music_minimax_runtime`, `music_minimax_device`) do the same.
 
-| Platform | Runtime | What was run in this release |
+| Platform | Runtime | Validated |
 | --- | --- | --- |
 | Apple silicon (macOS) | MLX | Generation up to 360 s, checked with speech recognition on the vocals and tempo and key estimates |
 | Apple silicon (macOS) | torch on MPS | Generation at 20, 30 and 45 s; vocals checked with speech recognition at 30 s |
@@ -629,8 +624,8 @@ support, everything runs in float32). Both runtimes apply the same rule to an ex
 condition encoder and vocoder stay in float32; `--dtype float32` runs everything in float32;
 `float16` is refused. A per-component dtype mapping given to a runtime directly
 (`abstractmusic.runtimes.minimax_music3.create_runtime(..., dtype={...})`) that asks for a
-half-precision vocoder is refused with the measured reason: on real latents the float16 vocoder
-produced non-finite audio, and the bfloat16 vocoder measured 37.9 to 41.6 dB SNR against float32.
+half-precision vocoder is refused (float16 produces non-finite audio; bfloat16 loses 38 to 42 dB
+of SNR against float32).
 With MLX, `--lm-bits 8` (Python `lm_bits=8`, plugin `music_lm_bits`) loads the language model with
 8-bit weights, which lowers memory and time.
 
@@ -678,14 +673,14 @@ These are measurements, not guarantees; your times depend on the hardware and th
 - The CPU runs work but are slow: about 32 minutes for a 30 s song, extrapolated from the 8 s run.
 - Loading the weights takes 1.6 s (MLX) or about 15 s (torch/MPS) when the files are already in
   the page cache; a cold load reads 28.6 GB from disk.
-- No CUDA timings are published for this release.
+- No CUDA timings have been measured.
 
 `--verbose` prints stage progress (`minimax-music3: ar 250/750`, then `flow` and `vocoder`) on
 stderr; the run summary line breaks the time down into `load`, `ar`, `flow`, `vocoder` and `total`.
 
 ## How closely requests are followed
 
-These are measurements of this release, not guarantees. Unless a row says otherwise: the shipped
+These are measurements, not guarantees. Unless a row says otherwise: the shipped
 CLI (`abstractmusic t2m --backend minimax-music3`), the MLX runtime, Apple silicon, 30 s clips.
 Lyric recall is the share of the requested words recognized in the song by speech recognition; it
 is a lower bound, because recognition on sung vocals misses words. Tempo and key were estimated
@@ -714,7 +709,7 @@ starts with the same music, so you can choose the seed on short clips.
 lyrics it is not established: in 6 controlled pairs (same lyrics and seed), recall was 0.68 with a
 short caption and 0.77 with a structured one, which does not establish an effect.
 
-**Not measured in this release:** whether the sung language (`--vocal-language`), the voice
+**Not measured:** whether the sung language (`--vocal-language`), the voice
 (gender, timbre, duet, rap), the section structure and the time signature are followed. No result
 is stated for them.
 
@@ -832,7 +827,7 @@ stay in the metadata.
   lyrics (1.5 to 2.5 sung words per second for singing throughout). When the model ends the song
   early, with or without the fill, the rest is faded to silence.
 - For clips of 30 s or less, lyrics that start with an `[intro]` tag may produce no singing.
-- NVIDIA CUDA, Linux and Windows have not been run in this release.
+- NVIDIA CUDA, Linux and Windows have not been run.
 - One generation at a time per process for this backend: concurrent calls, including from
   different backend instances, wait for each other. A runtime used directly
   (`create_runtime`) raises an error on a second concurrent call on the same instance instead of

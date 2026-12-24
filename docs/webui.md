@@ -112,7 +112,7 @@ Three small modules under `abstractmusic.webui`, in the order a reader should ta
 
 From Python, `from abstractmusic.webui import serve; serve("127.0.0.1", 8765)` runs the same page;
 `create_server(host, port, state=WebUIState(manager_factory=...))` runs it over another backend
-factory (the tests do, with a fake backend).
+factory.
 
 See [Getting started](getting-started.md) for the CLI and Python paths, [Capabilities](capabilities.md)
 for the records the page reads, and [API](api.md) for `MusicManager`.

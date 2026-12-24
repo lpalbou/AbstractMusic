@@ -106,3 +106,10 @@ The GitHub repository must have:
   `.github/workflows/release.yml`, and environment `pypi`
 - GitHub Pages source set to GitHub Actions
 - Optional environment protection rules for `pypi` and `github-pages`
+
+## When The Workflow Refuses To Publish
+
+The release workflow validates the package version, the changelog entry, the tag and PyPI
+availability. Manual publishing requires `version` matching `src/abstractmusic/_version.py`,
+`publish=true` and `publish_confirmation=publish-abstractmusic-<version>`. If PyPI already has the
+version, bump the package version and the changelog instead of republishing the same artifact.

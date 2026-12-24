@@ -35,8 +35,9 @@ ERROR: --runtime ('mlx') does not apply to engine acestep: only minimax-music3 r
 ```
 
 An option you gave is read only by other engines. Remove it, or choose an engine that reads it. For
-example `--runtime`, `--memory-mode`, `--lm-bits` and the MiniMax-Music3 tail options are read only
-by `minimax-music3`; `--device` and `--dtype` only by local engines; `--shift` only by `acestep`;
+example `--lm-bits` and the MiniMax-Music3 tail options are read only by `minimax-music3`;
+`--runtime` by `minimax-music3`, `heartmula` and `acestep15`; `--memory-mode` by `minimax-music3`
+and `heartmula`; `--device` and `--dtype` only by local engines; `--shift` by `acestep` and `acestep15`;
 `--composition-mode` and the `--elevenlabs-*` options only by `elevenlabs`; `--acemusic-*` only by
 `acemusic`.
 
@@ -252,16 +253,14 @@ The guided ACE-Step XL checkpoints (`acestep-v15-xl-sft-diffusers`,
 `acestep-v15-xl-base-diffusers`) can collapse into wind/whoosh-like sweeps when conditioned on
 long template captions. Short raw prompts work reliably. Check and fix:
 
-- Do not pass `--enhance-prompt` with XL sft/base checkpoints; template caption expansion is the
-  known trigger, and the planner warns (`caption_expansion_on_caption_sensitive_model`) when you
-  override it. (With the turbo checkpoint, `--enhance-prompt` is safe and can help.)
-- Long-form structure maps and `--auto-lyrics` avoid the known trigger on these checkpoints: the
-  registry marks them caption-sensitive, so the deterministic planner renders those captions
-  compactly (your prompt plus the section map, no template prose) and records
-  `compact_caption_for_caption_sensitive_model`. This removes the caption shape that failed at
-  30 seconds; it is not a separate quality guarantee. An injected LLM text planner owns its own
-  caption content — a long planner caption on a sensitive checkpoint is recorded as
-  `long_planner_caption_on_caption_sensitive_model` in provenance rather than rewritten.
+- Do not pass `--enhance-prompt` with XL sft/base checkpoints: template caption expansion causes
+  it, and the planner warns (`caption_expansion_on_caption_sensitive_model`) when you force it.
+  (With the turbo checkpoint, `--enhance-prompt` is safe and can help.)
+- With `--auto-lyrics` or the long-form section map, the planner keeps the caption compact on
+  these checkpoints (your prompt plus the section map, no template prose) and records
+  `compact_caption_for_caption_sensitive_model`. A custom text planner's caption is sent as
+  written; a long one on these checkpoints is recorded as
+  `long_planner_caption_on_caption_sensitive_model`.
 - Confirm what actually reached the model with `--print-plan`.
 - Generation metadata reports the screen verdict: `audio_stats.probably_noise_texture` is `true`
   when the output matches the wind/whoosh signature. Retry with a different seed or a shorter
@@ -483,7 +482,7 @@ auto` found no GPU it can use (about 32
 minutes for a 30 s song, extrapolated from a measured 8 s run on an Apple M5 Max). On Apple
 silicon, install `abstractmusic[minimax-music3-mlx]` or pass `--device mps`. On NVIDIA, check that
 your PyTorch build sees CUDA (`python -c "import torch; print(torch.cuda.is_available())"`); the
-CUDA path has not been run on NVIDIA hardware in this release. `--verbose` prints stage progress.
+CUDA path has not been run on NVIDIA hardware. `--verbose` prints stage progress.
 
 ## HeartMuLa
 
@@ -541,7 +540,7 @@ of exactly the requested length. "HeartMuLa emitted its end token before the fir
 ### Generation is very slow
 
 On an Apple M5 Max (MPS, bfloat16) the compute is about 4 s per second of audio and grows with the
-duration; a 15 s song took about 90 s while the machine was busy. The CPU in float32 is far slower.
+duration. The CPU in float32 is far slower.
 A sustained GPU load throttles the machine, so long songs run slower per second than short ones.
 `--guidance-scale 1` halves the autoregressive stage (no classifier-free guidance; the tags are
 followed less closely).
@@ -619,18 +618,6 @@ run: backend=<backend id> model=<model id> device=<device> dtype=<dtype> audio=<
 `device=cpu` means the run used the processor; `fallbacks=...` lists fallback events such as an
 MPS-to-CPU retry; `unreported` means the backend does not report that value. In Python, the same
 facts are in the returned asset's `metadata`.
-
-## Release workflow refuses to publish
-
-The release workflow validates the package version, changelog entry, tag, and PyPI availability.
-Manual publishing requires:
-
-- `version` matching `src/abstractmusic/_version.py`
-- `publish=true`
-- `publish_confirmation=publish-abstractmusic-<version>`
-
-If PyPI already has the target version, bump the package version and changelog instead of trying to
-republish the same artifact.
 
 ## "cannot serve on 127.0.0.1:8765"
 

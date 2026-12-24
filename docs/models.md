@@ -97,10 +97,7 @@ keeps `license`, `license_url`, `license_conditions` and `commercial_allowed` (t
 The `diffusers` engine runs any Diffusers audio checkpoint you name with `--model-id`; its block is
 `registry.generic_capabilities("diffusers")`, and the checkpoint's licence is yours to check.
 
-Validation status is in each record's `status`. The older local backends (ACE-Step, Stable Audio,
-MusicGen, Diffusers) follow the capability rules in this release through code covered by tests with
-stand-in pipelines and real checkpoint headers; their recorded real-generation results are those of
-earlier releases.
+Each record's `status` names its validation level (see [Evidence](capabilities.md#evidence)).
 
 ## Catalogue entries this package cannot run
 

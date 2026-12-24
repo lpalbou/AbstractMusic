@@ -166,8 +166,7 @@ open("synthwave.wav", "wb").write(wav_bytes)
 ```
 
 A request the model cannot honour raises `MusicRequestError` (from
-`abstractmusic.prompt_planner`) before anything loads or is sent. Generated audio files are
-artifacts, not source files.
+`abstractmusic.prompt_planner`) before anything loads or is sent.
 
 ## Generate a song with vocals
 

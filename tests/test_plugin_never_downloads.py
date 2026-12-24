@@ -247,11 +247,12 @@ def test_a_declared_folder_holding_only_its_config_is_not_complete(online_hub, h
 
 @pytest.mark.unit
 def test_the_fixture_makes_the_hub_library_reach_for_the_network(online_hub):
-    """The check above cannot pass by accident: here, building the Hub library's request headers
-    (what its every download and cache-reading call does first) is a recorded connection."""
-    from huggingface_hub.utils import build_hf_headers
+    """The check above cannot pass by accident: here, the Hub library's own HTTP session (what its
+    every download and listing call goes through) is a recorded connection. Its agent detection
+    fetches the agent-harness registry over that session; the fixture clears every cached copy."""
+    from huggingface_hub.utils import _detect_agent
 
     if not _hub_fetches_an_agent_registry():
-        pytest.skip("this Hub library fetches no agent registry: header building opens no connection")
-    build_hf_headers()
+        pytest.skip("this Hub library fetches no agent registry: nothing opens a connection without a repo")
+    _detect_agent.detect_agent()
     assert [call for call in online_hub if call[0] == "socket"], online_hub

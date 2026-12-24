@@ -86,7 +86,7 @@ failure.
   `MusicModelCapabilitiesRegistry().capabilities(model_id)`): tasks, inputs, controls, formats,
   durations, limits, runtime, licence, and measured adherence. The CLI, `MusicManager` and the
   AbstractCore plugin check a request against it before anything loads or is sent. Query it before
-  generating (recipe 7).
+  generating (recipe 9).
 - **Request**: `prompt` (description), `lyrics` (section tags such as `[verse]`), `duration_s`,
   `seed`, `num_inference_steps`, `guidance_scale`, `format`, and the typed fields `instrumental`,
   `positive_styles`, `negative_styles`, `bpm`, `keyscale`, `timesignature`; a `composition_plan`
@@ -155,16 +155,18 @@ failure.
 
 | Capability | Entry point | Recipe |
 | --- | --- | --- |
-| Remote music (API key) | `--backend elevenlabs`; `--backend acemusic --acemusic-base-url URL` (your ACE-Step API server); `ElevenLabsMusicBackend`, `AceMusicBackend` | 2 |
-| Local instrumental or vocal music | `--backend acestep`; `AceStepBackend` | 2 |
-| Songs with sung lyrics, up to 360 s | `--backend minimax-music3`; `MiniMaxMusic3Backend` | 1, 3, 4 |
-| Songs with sung lyrics under Apache-2.0, up to 480 s, from style tags | `--backend heartmula`; `HeartMuLaBackend` | 8 |
-| Songs with sung lyrics under MIT, 10 to 600 s, in seconds of compute, with tempo, key and time signature | `--backend acestep15`; `AceStep15Backend` | 9 |
-| Sound effects | `--model-id stabilityai/stable-audio-3-small-sfx` (its engine follows) | 5 |
+
+| Remote music (API key) | `--backend elevenlabs`; `--backend acemusic --acemusic-base-url URL` (your ACE-Step API server); `ElevenLabsMusicBackend`, `AceMusicBackend` | 4 |
+| Local instrumental or vocal music | `--backend acestep`; `AceStepBackend` | 4 |
+| Songs with sung lyrics, up to 360 s | `--backend minimax-music3`; `MiniMaxMusic3Backend` | 1, 5, 6 |
+| Songs with sung lyrics under Apache-2.0, up to 480 s, from style tags | `--backend heartmula`; `HeartMuLaBackend` | 3 |
+| Songs with sung lyrics under MIT, 10 to 600 s, in seconds of compute, with tempo, key and time signature | `--backend acestep15`; `AceStep15Backend` | 2 |
+| Sound effects | `--model-id stabilityai/stable-audio-3-small-sfx` (its engine follows) | 7 |
 | Interactive iteration | `abstractmusic repl` (`/engine`, `/model`, `/run`) | — |
+
 | A local web page: models with their state, a form per model, downloads on request, generation | `abstractmusic webui` (`--port`, `--no-open`) | 10 |
-| Discovery (what can run now) | AbstractCore plugin `available_providers`, `provider_details` | 6 |
-| Which model does what; licences | `abstractmusic models`; `MusicModelCapabilitiesRegistry().find_models(...)`, `.capabilities(model_id)` | 7 |
+| Discovery (what can run now) | AbstractCore plugin `available_providers`, `provider_details` | 8 |
+| Which model does what; licences | `abstractmusic models`; `MusicModelCapabilitiesRegistry().find_models(...)`, `.capabilities(model_id)` | 9 |
 
 Not available: voice cloning/TTS, reference audio, streaming output, negative prompts outside
 ElevenLabs, MP3/FLAC from local backends (WAV only), WAV from ElevenLabs (MP3 only), the hosted
@@ -219,7 +221,7 @@ CUDA device reporting 30 GiB or more) and staged otherwise; the run line shows w
 request with the same seed and prompt starts with the same music, so audition seeds on short clips
 first.
 
-### 9. A fast song with vocals under MIT (ACE-Step 1.5)
+### 2. A fast song with vocals under MIT (ACE-Step 1.5)
 
 Goal: a WAV of a song singing the user's lyrics in seconds of compute, with a tempo, key or time
 signature when asked, under a licence without conditions.
@@ -248,7 +250,7 @@ model:` and the lyrics as sent. Memory: about 5.5 GB on a GPU. Lyric recall, lan
 key adherence have not been measured for this model: audition seeds (a different duration is a
 different song, so audition at the intended length) and let a human listen.
 
-### 8. A song with vocals under a permissive licence (HeartMuLa)
+### 3. A song with vocals under a permissive licence (HeartMuLa)
 
 Goal: a WAV of a song singing the user's lyrics whose model licence carries no conditions.
 
@@ -276,7 +278,7 @@ stderr `run: backend=abstractmusic:heartmula ... runtime=torch device=... audio=
 `--memory-mode staged` holds one network at a time. Lyric recall, language and tag adherence have
 not been measured for this model: audition seeds on short clips and let a human listen.
 
-### 2. Generate with another backend
+### 4. Generate with another backend
 
 ```bash
 abstractmusic --backend acestep t2m "ambient lo-fi study music" --duration 10 --out out.wav
@@ -302,7 +304,7 @@ ElevenLabs writes MP3 only (`--format wav` is refused); the local engines write 
 `limited_access` means the account tier lacks Music API access. A request the model cannot honour
 raises `MusicRequestError` in Python before anything loads.
 
-### 3. Songs from Python
+### 5. Songs from Python
 
 ```python
 from abstractmusic import MusicManager
@@ -333,7 +335,7 @@ seed is refused. Request fields `bpm`, `keyscale`, `timesignature` and `positive
 written into the description; the extra keyword `allow_early_end` lets the model end sooner.
 `lm_bits=8` in the config (MLX only) lowers memory.
 
-### 4. Instrumental pieces (MiniMax-Music3)
+### 6. Instrumental pieces (MiniMax-Music3)
 
 Pass no lyrics (or `instrumental=True` in Python, `--instrumental` on the CLI) and write
 "instrumental, no vocals" in the description. The model can still sing: of 14 measured
@@ -341,7 +343,7 @@ instrumental clips, 7 had no recognizable singing and 3 had 4 s or more. Try ano
 take has vocals. Lyrics you pass are sung even if the description says "instrumental";
 `instrumental=True` (or `--instrumental`) together with lyrics is refused: pass one of the two.
 
-### 5. Sound effects
+### 7. Sound effects
 
 ```bash
 abstractmusic t2m --model-id stabilityai/stable-audio-3-small-sfx \
@@ -352,7 +354,7 @@ Naming the registry model selects its engine (`stable-audio-3`) and its task (`t
 Without `--duration` the model's own default is used (5 s). Gated: the user must accept the model
 terms on Hugging Face and set `HF_TOKEN`.
 
-### 6. What can run on this machine (AbstractCore host)
+### 8. What can run on this machine (AbstractCore host)
 
 ```python
 for item in capability.provider_details(task="text_to_music"):
@@ -373,7 +375,7 @@ declared model with `metadata.usable` and `metadata.cached`. Select a backend by
 run is refused. On the command line, `abstractmusic models --usable` answers "what can run here"
 without any network request.
 
-### 7. Choose a model from its capabilities; check its licence
+### 9. Choose a model from its capabilities; check its licence
 
 ```bash
 abstractmusic models                                  # every model this package can run
@@ -453,8 +455,10 @@ has no authentication. A script can use its routes (`GET /api/models`, `POST /ap
   platform profiles require them).
 - A 360 s song took about 29 minutes with MLX on an Apple M5 Max (flat memory, 34 GB peak).
 - MiniMax-Music3 has been run on Apple silicon only (MLX up to 360 s; torch/MPS at 20 and 30 s;
-  torch/CPU in one 8 s run). NVIDIA CUDA, Linux and Windows have not been run as of 0.5.0: say so if
-  the user runs there. No real call was made to ElevenLabs or to an ACE-Step API server as of 0.5.0.
+  torch/CPU in one 8 s run). NVIDIA CUDA, Linux and Windows runs have not been made: say so if
+  the user runs there. The ElevenLabs and ACE-Step API server clients are checked against a
+  stand-in HTTP layer, not live services: expect the first real call to need a look at the
+  response.
 - `--model-id` takes a Hugging Face repo id only; local checkpoint paths are refused on the CLI.
 
 ## When things fail
@@ -484,7 +488,7 @@ More: the troubleshooting page below.
 
 - Getting started: https://raw.githubusercontent.com/lpalbou/AbstractMusic/main/docs/getting-started.md (install profiles, first runs)
 - Capabilities: https://raw.githubusercontent.com/lpalbou/AbstractMusic/main/docs/capabilities.md (the capability record, `abstractmusic models`, `find_models`, the capability matrix)
-- Changelog: https://raw.githubusercontent.com/lpalbou/AbstractMusic/main/CHANGELOG.md (0.3.0 and 0.2.0: every call that now raises or differs, with what to do instead)
+- Changelog: https://raw.githubusercontent.com/lpalbou/AbstractMusic/main/CHANGELOG.md (every changed call, with what to do instead)
 - MiniMax-Music3 guide: https://raw.githubusercontent.com/lpalbou/AbstractMusic/main/docs/minimax-music3.md (lyrics, instrumentals, settings, measured performance, licence)
 - HeartMuLa guide: https://raw.githubusercontent.com/lpalbou/AbstractMusic/main/docs/heartmula.md (tags and lyrics, settings, memory modes, measured performance, Apache-2.0)
 - ACE-Step 1.5 guide: https://raw.githubusercontent.com/lpalbou/AbstractMusic/main/docs/acestep15.md (caption and lyrics, tempo, key and time signature, settings, measured performance, MIT)

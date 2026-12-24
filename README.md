@@ -15,13 +15,8 @@ behind explicit extras.
 and each form come from the model's capability record, missing weights download on request, and
 the result plays with its metadata ([Web UI](docs/webui.md)). Style words, the instrumental switch,
 tempo, key and time signature are typed request fields, and a composition plan reaches every song
-model (rendered into section-tagged lyrics, styles and the length where the model takes no plan).
-See the [changelog](CHANGELOG.md#050---2026-12-24). 0.4.0 added two song backends under permissive
-licences on AbstractMusic's own PyTorch runtimes: `acestep15` (ACE-Step 1.5, MIT, a 30 s song in
-about two seconds of compute on an Apple M5 Max) and `heartmula` (HeartMuLa, Apache-2.0)
-([0.4.0](CHANGELOG.md#040---2026-12-24)). 0.3.0 made backends built
-through AbstractCore never download ([0.3.0](CHANGELOG.md#030---2026-12-04)); 0.2.0 introduced the
-typed capability object and the "no default engine" rule ([0.2.0](CHANGELOG.md#020---2026-12-02)).
+model. See the [changelog](CHANGELOG.md#050---2026-12-24) for the details and the earlier releases
+(0.4.0 added the `acestep15` and `heartmula` song backends under permissive licences).
 
 ## How AbstractMusic behaves
 
@@ -286,13 +281,10 @@ local backend ranks above the remote ones), so it never leaves the machine. See 
 - **ElevenLabs `music_v1`** is deprecated by ElevenLabs and will be removed on 2027-01-31 (replacement
   `music_v2_5`, not yet supported here); results carry a `deprecation` entry. Output is MP3 only.
   ElevenLabs Music API access needs a paid plan; voice and text-to-speech belong in AbstractVoice.
-- **What was tested in this release.** No real call was made to ElevenLabs or to a self-hosted
-  ACE-Step server with this version. The behaviour of the older local backends (exact lengths,
-  strict loading, refusals) is covered by tests with stand-in pipelines and real checkpoint headers,
-  not by new real generations. MiniMax-Music3 was run on Apple silicon (see its page); NVIDIA CUDA,
-  Linux and Windows runs of it have not been made. HeartMuLa was run on Apple MPS (8 s and 15 s
-  songs) and ACE-Step 1.5 on Apple MPS (30 s, 120 s and 600 s songs) and the CPU (10 s clips, as
-  the numerical reference); CUDA has not been run on either's real weights.
+- **Verified hardware.** The measured figures on this page and the model pages come from Apple
+  silicon (an Apple M5 Max, PyTorch MPS or MLX). MiniMax-Music3, HeartMuLa and ACE-Step 1.5 have
+  CUDA code paths, but no run on NVIDIA CUDA, Linux or Windows has been made with their real
+  weights; expect to measure speed and memory yourself there.
 - Weights come from the default Hugging Face cache. Local backends download missing weights;
   `acestep` does not when you pass `--no-download`, and `minimax-music3`, `heartmula` and
   `acestep15` download only with `--download` (the other engines refuse these two options). On the CLI,

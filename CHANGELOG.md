@@ -19,8 +19,8 @@ length on ACE-Step 1.5, HeartMuLa, MiniMax-Music3 and the ACE-Step XL checkpoint
   note), downloads missing weights on request through the backend's own rules, generates through
   `MusicManager`, plays the result and shows the metadata. One model resident and one job at a
   time; clips of the session kept in memory. `abstractmusic.webui` exposes `serve`,
-  `create_server` and `WebUIState` (a `manager_factory` can replace the backends, as the tests
-  do); its routes are documented in `docs/webui.md`.
+  `create_server` and `WebUIState` (a `manager_factory` can serve the page over other backends);
+  its routes are documented in `docs/webui.md`.
 
 - `AudioGenerationRequest.instrumental`, `positive_styles`, `negative_styles`, `bpm`, `keyscale`,
   `timesignature` (`abstractmusic.types.PROMOTED_REQUEST_FIELDS`). A misspelt field is a `TypeError`;
@@ -153,9 +153,8 @@ Two song backends under permissive licences on AbstractMusic's own PyTorch runti
   error about 0.5). HeartMuLa's language model, which used the fused kernel on MPS, is affected:
   its outputs on MPS now match the CPU. `fold_weight_norm` returns float32 so a bfloat16 checkpoint
   is not rounded twice.
-- `docs/models.md`, the FAQ and the backlog no longer describe HeartMuLa as a planned research
-  entry; `RUNNABLE_BACKEND_KINDS` gains `heartmula` and `acestep15` and the catalogue-only kinds are
-  `yue`, `midi` and `omni2sound-external`.
+- `RUNNABLE_BACKEND_KINDS` gains `heartmula` and `acestep15`; the catalogue-only kinds are `yue`,
+  `midi` and `omni2sound-external`.
 
 ## [0.3.0] - 2026-12-04
 

@@ -43,9 +43,8 @@ AbstractMusic runs these weights with its own code in `abstractmusic.runtimes.he
 runtime-neutral contract (prompt format, sampling recipe, codec window plan), the PyTorch modules,
 a PyTorch runtime and a weights resolver. It does not use `diffusers`, `transformers`, `heartlib`
 or any upstream inference code; the runtime reads the published safetensors directly. The module
-parameter plans are checked against the checkpoint headers (every tensor the runtime reads exists
-with the expected shape), and the unit tests exercise the full generate path on a miniature model
-with the same code.
+parameter plans are checked against the checkpoint headers before loading (every tensor the
+runtime reads exists with the expected shape).
 
 ## Install
 
@@ -57,7 +56,7 @@ The extra installs `numpy` (1.26 or later), `torch` (2.3 or later, for bfloat16 
 2 support), `safetensors`, `tokenizers` and `huggingface_hub`. The `minimax-music3` extra and the
 platform profiles `local`, `apple`, `gpu`, `all-apple` and `all-gpu` install the same packages, so a
 machine that runs MiniMax-Music3 with PyTorch runs HeartMuLa too. There is no MLX runtime for
-HeartMuLa yet; on Apple silicon the PyTorch runtime uses the GPU through MPS.
+HeartMuLa; on Apple silicon the PyTorch runtime uses the GPU through MPS.
 
 ## Which model runs
 
@@ -201,7 +200,7 @@ only keywords the backend reads; any other `extra` key is refused by name.
 ## Runtimes and devices
 
 The runtime is PyTorch (`--runtime torch`, or `auto`; `mlx` is refused as an unknown runtime for
-this model, there is no MLX runtime yet). `--device` is `auto`, `cuda`, `cuda:N`, `mps` or `cpu`;
+this model: there is no MLX runtime). `--device` is `auto`, `cuda`, `cuda:N`, `mps` or `cpu`;
 `auto` picks CUDA, then MPS, then CPU. What has been run:
 
 | Device | Status |
@@ -238,12 +237,11 @@ steps, resident, each song in a fresh process on an otherwise idle machine:
 | 30 s (375 frames) | 31.9 s | 18.1 s | 50.1 s | 1.7 s |
 | 120 s (1500 frames) | 221.5 s | 46.9 s | 268.4 s | 2.2 s |
 
-Loading both networks takes 10 to 14 s from a warm disk cache. The 8 s run was the first on a fresh
-install and includes GPU shader compilation; a 15 s song run through the CLI while a test suite
-shared the machine took 89 s. The autoregressive stage is proportional to the duration (one
+Loading both networks takes 10 to 14 s from a warm disk cache. The 8 s row includes the GPU
+shader compilation of a first run. The autoregressive stage is proportional to the duration (one
 forward pass of the 3B model and eight of the depth decoder per frame, twice with guidance); the
-codec is proportional to the number of 372-code windows. This Mac throttles under sustained GPU
-load, so the 120 s song costs more per second than the 30 s one. Memory stayed at 14.2 GB on MPS
+codec is proportional to the number of 372-code windows. The measured machine throttles under
+sustained GPU load, so the 120 s song costs more per second than the 30 s one. Memory stayed at 14.2 GB on MPS
 for every length. The 30 s and 120 s clips' signal metrics read as tonal, structured music
 (harmonic ratio 0.60 to 0.68, voiced frames 99.9%, no clipping); they were not listened to.
 

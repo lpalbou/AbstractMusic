@@ -24,21 +24,15 @@ Every setting is a CLI flag, a Python argument or an AbstractCore host config ke
 variable from an earlier version changes nothing and never makes a command fail; the CLI names it
 once on stderr with the flag to use.
 
-## Does the fast test suite prove real music generation works?
-
-No. The unit tests validate the request rules, the capability decisions and the tensor plumbing with
-stand-in pipelines, real checkpoint headers or small random checkpoints. Real-model checks are
-opt-in because checkpoints are large (see [Release process](release.md#real-model-checks)).
-
 ## Which backend sings lyrics locally?
 
 `acestep15`, `minimax-music3` and `heartmula`. ACE-Step 1.5 (`acestep15`, MIT) sings lyrics
 from a caption with optional tempo, key and time signature, 10 s to 10 minutes, in about two seconds of
 compute for a 30 s song on an Apple M5 Max. MiniMax-Music3 generates songs with sung vocals in several
 languages, or instrumentals, up to 6 minutes, from lyrics and a music description, on Apple silicon
-(MLX or PyTorch MPS) or the CPU; its NVIDIA CUDA path is implemented and has not been run yet.
+(MLX or PyTorch MPS) or the CPU; its NVIDIA CUDA path is implemented and has not been run.
 HeartMuLa sings lyrics from a list of style tags, up to 8 minutes, under the Apache-2.0 licence,
-with a PyTorch runtime (run on Apple MPS so far). ACE-Step (`acestep`) also sings lyrics.
+with a PyTorch runtime (validated on Apple MPS). ACE-Step (`acestep`) also sings lyrics.
 `abstractmusic models --needs lyrics` lists every model that does. See
 [ACE-Step 1.5](acestep15.md), [MiniMax-Music3](minimax-music3.md) and [HeartMuLa](heartmula.md).
 
@@ -47,8 +41,8 @@ with a PyTorch runtime (run on Apple MPS so far). ACE-Step (`acestep`) also sing
 It is a large two-stage model: an 8.6B language model writes the song frame by frame (25 frames per
 second of audio), then a flow-matching transformer renders the audio. On an Apple M5 Max a 30 s
 song takes 151 to 188 s with MLX and 247 to 287 s with PyTorch MPS; the CPU path is much slower
-(about 32 minutes for 30 s, extrapolated from a measured 8 s run). Timings for NVIDIA GPUs are not
-published for this release. See [measured performance](minimax-music3.md#measured-performance).
+(about 32 minutes for 30 s, extrapolated from a measured 8 s run). No NVIDIA GPU timings have been
+measured. See [measured performance](minimax-music3.md#measured-performance).
 
 ## Can I use MiniMax-Music3 commercially?
 
@@ -114,9 +108,8 @@ yet supported by this package.
 ## Does AbstractMusic use Suno, OpenAI, or Anthropic by default?
 
 No. OpenAI exposes speech/audio APIs but not a text-to-music endpoint suited to this backend.
-Anthropic does not expose music generation. Suno has a consumer music product, but the public API
-surface found during review is third-party or unofficial, so it is not a default backend. A Suno
-adapter can be added later if there is an official, stable, documented API contract.
+Anthropic does not expose music generation. Suno publishes no official, documented music API, so
+there is no Suno backend.
 
 ## Does the ElevenLabs backend include voice?
 
@@ -155,11 +148,10 @@ Apache-2.0, so the output carries no licence conditions. The extra `abstractmusi
 22.4 GB download (three repositories, fetched only with `--download`) are needed; a song takes about
 2 s of compute per second of audio on an Apple M5 Max. See [HeartMuLa](heartmula.md).
 
-## Why not make Omni2Sound a default provider?
+## Is Omni2Sound supported?
 
-Omni2Sound is CC BY-NC 4.0, very large, CUDA/script-oriented, and focused on video/text-to-audio
-and foley-style generation. It should not be selected silently for commercial-capable music
-generation.
+No. Omni2Sound is CC BY-NC 4.0, very large, CUDA/script-oriented, and focused on video/text-to-audio
+and foley-style generation. It appears in the catalogue as a research entry only.
 
 ## How does AbstractMusic decide which providers are available?
 
@@ -183,7 +175,7 @@ Only when you opt in. Your prompt passes through unchanged unless you request en
 (durations of 45 seconds or more, on by default) or `--auto-lyrics`. For checkpoints the
 registry marks `caption_sensitive` (the ACE-Step XL sft/base variants), feature captions stay
 compact — your prompt plus the section map, no template prose — because long template captions
-degraded those checkpoints in validation. The planner records what it did in provenance
+lower those checkpoints' output quality. The planner records what it did in provenance
 warnings, printed to stderr and stored in generation metadata; `--print-plan` shows the exact
 text sent to the model.
 

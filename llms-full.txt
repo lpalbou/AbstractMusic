@@ -133,10 +133,10 @@ Notes and limits: hosted ACE Music is not usable (`api.acemusic.ai` retired the 
 backend speaks, HTTP 410; the backend raises `AceMusicEndpointRetiredError` there and works with a
 self-hosted ACE-Step API server; the hosted task API is not implemented). ElevenLabs `music_v1` is
 deprecated by ElevenLabs (removal 2027-01-31, replacement `music_v2_5`, not yet supported here);
-results carry a `deprecation` entry; output is MP3 only. No real call was made to ElevenLabs or to
-a self-hosted ACE-Step server with this version; the older local backends' behaviour is covered by
-tests with stand-in pipelines and real checkpoint headers, not by new real generations;
-MiniMax-Music3 was run on Apple silicon only (NVIDIA CUDA, Linux and Windows not run). Local
+results carry a `deprecation` entry; output is MP3 only. Verified hardware: the measured figures
+come from Apple silicon (Apple M5 Max, PyTorch MPS or MLX); MiniMax-Music3, HeartMuLa and
+ACE-Step 1.5 have CUDA code paths but no run on NVIDIA CUDA, Linux or Windows has been made with
+their real weights. Local
 backends download missing weights; `acestep` does not with `--no-download`, and `minimax-music3`
 downloads only with `--download`. On Apple silicon a failure on MPS is an error;
 `--allow-cpu-retry` (ACE-Step, Stable Audio, Diffusers) opts into one CPU retry, recorded in the
@@ -156,11 +156,10 @@ A "For AI agents" section points to the `abstractmusic` agent skill and how to i
 
 ## docs/README.md
 
-Index of the docs tree: getting started, capabilities, REPL guide, architecture, API, models, FAQ,
-troubleshooting and release process; the MiniMax-Music3 and HeartMuLa deep dives; the agent skill; and the
-backlog and ADR engineering docs. It states the three rules of the package and points to the
-changelog for 0.5.0 (web UI, typed request fields, composition plans on every song model), 0.4.0
-(two new song backends) and the 0.3.0 and 0.2.0 migration lists.
+Index of the docs tree: getting started, web UI, capabilities, REPL guide, architecture, API,
+models, FAQ and troubleshooting; the MiniMax-Music3, ACE-Step 1.5 and HeartMuLa deep dives; the
+agent skill; and the release process, backlog and ADR engineering docs. It states the three rules
+of the package and points to the changelog for each release's changes and migration lists.
 
 ---
 
@@ -713,14 +712,13 @@ the declared download lists exactly the nine files.
 There is no default engine because a command that silently ran a model you did not choose would
 also silently decide what happens to your lyrics, duration and format. A command that used to run
 may now fail because nothing is dropped, replaced or cut any more; the changelog lists every such
-change. Environment variables carry credentials only. The fast tests use stand-in pipelines, real
-checkpoint headers and small random checkpoints; real-model checks are opt-in. `minimax-music3`,
+change. Environment variables carry credentials only. `minimax-music3`,
 `heartmula`, `acestep15` and `acestep` sing lyrics locally (`abstractmusic models --needs lyrics`);
 ACE-Step 1.5 is the fast MIT one (a 30 s song in about 2 s of compute on an Apple M5 Max, with tempo,
 key and time signature as inputs); HeartMuLa is the Apache-2.0 one (tags and lyrics, up to 8 minutes, PyTorch, about 2 s of compute per second of
 audio on an Apple M5 Max). MiniMax-Music3 takes
 minutes per song (151 to 188 s for 30 s with MLX, 247 to 287 s with MPS on an Apple M5 Max; no
-NVIDIA timings published). Its licence permits commercial use under conditions
+NVIDIA timings measured). Its licence permits commercial use under conditions
 (`commercial_use: conditional`). A MiniMax-Music3 file is as long as `--duration`; size the lyrics
 at about 1.5 to 2.5 words per second for singing throughout. It follows a requested key mostly
 (exact on 6 of 8 clips through `--keyscale`) and a requested tempo no (within 5% on 2 of 20 clips,

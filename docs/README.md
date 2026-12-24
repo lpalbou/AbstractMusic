@@ -4,11 +4,11 @@ AbstractMusic provides model-agnostic remote and local music and audio generatio
 AbstractFramework ecosystem. Every model is described by one typed capability object that decides
 what happens to a request; there is no default engine, and environment variables carry credentials
 only. The base install stays lightweight; extras add local model runtimes for Apple or GPU machines.
-Version 0.5.0 adds a local web page to try every model (`abstractmusic webui`), typed request
-fields for styles, the instrumental switch, tempo, key and time signature, and composition plans on
-every song model; 0.4.0 added two song backends under permissive licences, ACE-Step 1.5 (MIT) and
-HeartMuLa (Apache-2.0), on the package's own PyTorch runtimes. The [changelog](https://github.com/lpalbou/AbstractMusic/blob/main/CHANGELOG.md)
-lists each changed call with what to do instead.
+A local web page (`abstractmusic webui`) lets you try every model; style words, the instrumental
+switch, tempo, key and time signature are typed request fields; composition plans work on every
+song model; ACE-Step 1.5 (MIT) and HeartMuLa (Apache-2.0) sing lyrics on the package's own PyTorch
+runtimes. The [changelog](https://github.com/lpalbou/AbstractMusic/blob/main/CHANGELOG.md) lists
+each release's changes and, for each changed call, what to do instead.
 
 Core docs:
 
@@ -30,9 +30,6 @@ Core docs:
 - [FAQ](faq.md): recurring questions and limits.
 - [Troubleshooting](troubleshooting.md): the refusals and errors you can meet, each with its fix,
   including the MiniMax-Music3, HeartMuLa and ACE-Step 1.5 ones.
-- [Release process](release.md): version source, preflight, real-model checks, the documentation
-  files to update, and publishing.
-
 Topic deep dives:
 
 - [MiniMax-Music3](minimax-music3.md): songs with sung vocals or instrumentals up to 6 minutes
@@ -60,5 +57,7 @@ For AI agents:
 
 Engineering docs:
 
+- [Release process](release.md): version source, preflight, real-model checks, the documentation
+  files to update, and publishing.
 - [Backlog overview](backlog/overview.md)
 - [Architecture decisions](adr/README.md)

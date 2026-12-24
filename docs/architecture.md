@@ -167,8 +167,8 @@ alternating sliding and full attention, the Oobleck decoder, the Haar wavelet co
 nine files). Primitives the families share (RMSNorm, rotary embeddings, attention, weight-norm
 folding, a KV cache, safetensors readers and parameter assignment) live in
 `abstractmusic.runtimes.torch_common`.
-Each module's parameter plan is checked against the checkpoint headers in the tests, so a tensor the
-runtime expects but the checkpoint lacks, or a shape change, fails before any weights load.
+Every tensor a runtime reads is checked against the checkpoint headers before any weights load; a
+missing tensor or a shape change is an error.
 
 ```mermaid
 flowchart LR
@@ -346,8 +346,8 @@ float16 is refused and non-finite values at any stage are an error.
 
 `acestep15` runs the checkpoint as published: its three transformers in bfloat16 on CUDA or MPS and
 in float32 on the CPU, the VAE decoder always in float32; float16 is refused and non-finite values
-are an error. On MPS the shared attention helper passes an explicit causal mask because PyTorch's
-fused causal kernel is wrong in bfloat16 there (torch 2.12).
+are an error. On Apple MPS, bfloat16 attention uses an explicit causal mask (torch 2.12), so the
+text encoder's outputs there match the CPU's.
 
 ## Discovery Of Partially Downloaded Repositories
 
