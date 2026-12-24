@@ -1,10 +1,10 @@
 ---
 name: abstractmusic
-description: Generate music, songs with sung vocals, instrumentals and sound effects with AbstractMusic, through the `abstractmusic` CLI (`abstractmusic t2m`, `abstractmusic repl`) or the Python API (`MusicManager` with a backend from `abstractmusic.backends`). Covers remote backends (ElevenLabs Music, self-hosted ACE-Step API servers) and local Hugging Face backends (ACE-Step 1.5 and ACE-Step XL, Stable Audio 3, Stable Audio Open Small, MusicGen, MiniMax-Music3 and HeartMuLa with lyrics), choosing a model from its capability record (`abstractmusic models`), install extras, weight downloads, lyrics and instrumental requests, run metadata, provider discovery through AbstractCore, and licence checks. Use when a task asks to create music or audio from text or lyrics with abstractmusic.
+description: Generate music, songs with sung vocals, instrumentals and sound effects with AbstractMusic, through the `abstractmusic` CLI (`abstractmusic t2m`, `abstractmusic repl`, the local page `abstractmusic webui`) or the Python API (`MusicManager` with a backend from `abstractmusic.backends`). Covers remote backends (ElevenLabs Music, self-hosted ACE-Step API servers) and local Hugging Face backends (ACE-Step 1.5 and ACE-Step XL, Stable Audio 3, Stable Audio Open Small, MusicGen, MiniMax-Music3 and HeartMuLa with lyrics), choosing a model from its capability record (`abstractmusic models`), install extras, weight downloads, lyrics and instrumental requests, run metadata, provider discovery through AbstractCore, and licence checks. Use when a task asks to create music or audio from text or lyrics with abstractmusic.
 license: MIT
 compatibility: Python 3.10+. Remote backends need an API key and network access. Local backends need their extra and Hugging Face weights; MiniMax-Music3 needs 12.6 GB of disk and 10 to 21 GB of memory with its default 8-bit package on Apple silicon, or 28.6 GB of disk and 17 to 34 GB of memory with the published weights (PyTorch, or `--model-id MiniMaxAI/MiniMax-Music3`); HeartMuLa needs 22.4 GB of disk and about 14 GB of GPU memory (PyTorch, bfloat16); ACE-Step 1.5 needs 6.3 GB of disk and about 5.5 GB of GPU memory (PyTorch, bfloat16).
 metadata:
-  package-version: "0.4.0"
+  package-version: "0.5.0"
 ---
 
 # Use AbstractMusic
@@ -51,7 +51,7 @@ pip install "abstractmusic[heartmula]"                 # songs with vocals, Apac
 pip install "abstractmusic[acestep15]"                 # songs with vocals, MIT, fast, CUDA / MPS / CPU (torch)
 ```
 
-This skill describes 0.4.0. When PyPI has an older version, install from the repository:
+This skill describes 0.5.0. When PyPI has an older version, install from the repository:
 `pip install "abstractmusic[minimax-music3-mlx] @ git+https://github.com/lpalbou/AbstractMusic"`.
 
 Verify (no model loads):
@@ -162,6 +162,7 @@ failure.
 | Songs with sung lyrics under MIT, 10 to 600 s, in seconds of compute, with tempo, key and time signature | `--backend acestep15`; `AceStep15Backend` | 9 |
 | Sound effects | `--model-id stabilityai/stable-audio-3-small-sfx` (its engine follows) | 5 |
 | Interactive iteration | `abstractmusic repl` (`/engine`, `/model`, `/run`) | — |
+| A local web page: models with their state, a form per model, downloads on request, generation | `abstractmusic webui` (`--port`, `--no-open`) | 10 |
 | Discovery (what can run now) | AbstractCore plugin `available_providers`, `provider_details` | 6 |
 | Which model does what; licences | `abstractmusic models`; `MusicModelCapabilitiesRegistry().find_models(...)`, `.capabilities(model_id)` | 7 |
 
@@ -405,6 +406,21 @@ users or uses: Stability AI, MiniMax-Music3, ElevenLabs plans), `not_allowed` (C
 The older boolean `commercial_allowed` is true only for `allowed`. Read the conditions and report
 them to the user; never summarize MiniMax-Music3 as "non-commercial" or "free for commercial use".
 
+### 10. Try the models in the browser
+
+```bash
+abstractmusic webui --no-open        # prints http://127.0.0.1:8765/ ; Ctrl-C stops it
+```
+
+The page lists every runnable model with its state (`weights on disk`, `loaded`, `weights not
+downloaded (N GB)` with a download button, `install abstractmusic[<extra>]`, `API key missing`),
+builds the form of the selected model from its capability record (only the fields it takes, with
+ranges and defaults; the registry's note behind ⓘ), generates through `MusicManager` and plays the
+result with its metadata. One model is resident and one job runs at a time. Nothing downloads
+unless the download button is used. It binds this machine only unless `--host` says otherwise and
+has no authentication. A script can use its routes (`GET /api/models`, `POST /api/generate`,
+`GET /api/jobs/<id>`, `GET /api/clips/<id>`; see `docs/webui.md`).
+
 ## Rules and sharp edges
 
 - Costly calls: any local generation (minutes, GPU memory shared with other work), any first
@@ -437,8 +453,8 @@ them to the user; never summarize MiniMax-Music3 as "non-commercial" or "free fo
   platform profiles require them).
 - A 360 s song took about 29 minutes with MLX on an Apple M5 Max (flat memory, 34 GB peak).
 - MiniMax-Music3 has been run on Apple silicon only (MLX up to 360 s; torch/MPS at 20 and 30 s;
-  torch/CPU in one 8 s run). NVIDIA CUDA, Linux and Windows have not been run as of 0.4.0: say so if
-  the user runs there. No real call was made to ElevenLabs or to an ACE-Step API server as of 0.4.0.
+  torch/CPU in one 8 s run). NVIDIA CUDA, Linux and Windows have not been run as of 0.5.0: say so if
+  the user runs there. No real call was made to ElevenLabs or to an ACE-Step API server as of 0.5.0.
 - `--model-id` takes a Hugging Face repo id only; local checkpoint paths are refused on the CLI.
 
 ## When things fail

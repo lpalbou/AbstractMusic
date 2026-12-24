@@ -4,7 +4,7 @@
 
 Use this index to find the canonical docs for installing AbstractMusic, choosing a model from its
 capabilities, generating music, songs with lyrics, instrumentals and sound effects from the CLI or
-Python, integrating with AbstractCore, and releasing the package. Three rules hold in 0.4.0: what
+Python, integrating with AbstractCore, and releasing the package. Three rules hold in 0.5.0: what
 you name is what runs or the call fails (no default engine, no silent fallback); environment
 variables carry credentials only; one capability record per model decides every request. Through
 AbstractCore, a backend this package builds never downloads (missing weights raise
@@ -13,9 +13,10 @@ them in one file.
 
 ## Core Docs
 
-- [README.md](README.md): project overview, the three behaviour rules, install extras, choosing a model (`abstractmusic models`), CLI and Python quick starts, the run summary line, ACE-Step 1.5, MiniMax-Music3 and HeartMuLa songs, AbstractCore integration, limits of this release, and licensing notes.
+- [README.md](README.md): project overview, the three behaviour rules, install extras, choosing a model (`abstractmusic models`), CLI and Python quick starts, the local web page (`abstractmusic webui`), the run summary line, ACE-Step 1.5, MiniMax-Music3 and HeartMuLa songs, AbstractCore integration, limits of this release, and licensing notes.
 - [docs/README.md](docs/README.md): documentation index for users, contributors, and tools.
 - [docs/getting-started.md](docs/getting-started.md): install commands, credentials, choosing an engine and a model, first generations from the CLI and Python, what the CLI does with a command (format, duration, task, planner, lyrics, downloads), a first song with vocals, and the REPL.
+- [docs/webui.md](docs/webui.md): the local web page (`abstractmusic webui`): the model list with each model's state on the machine, the form built from the capability record (which cell becomes which field), downloads and residency, safety and scope, the HTTP routes, and the three modules behind it.
 - [docs/capabilities.md](docs/capabilities.md): the capability object (`MusicModelCapabilities`: tasks, inputs, content, output, controls, limits, runtime, licence, evidence), the cell and its `support` values, querying from the command line (`abstractmusic models` and its filters) and from Python (`find_models`, `decide_request`), evidence labels, the block through AbstractCore, and the generated capability matrix.
 - [docs/repl.md](docs/repl.md): REPL guide: starting with an engine, engines vs models, discovery commands, switching rules, refused requests, downloads toggle, MiniMax-Music3, HeartMuLa and ACE-Step 1.5 commands (`/runtime`, `/memory-mode`, `/early-end`, `/lyrics-file`, `/bpm`, `/keyscale`), duration defaults, and duration limits.
 - [docs/architecture.md](docs/architecture.md): components, the capability layer, the request lifecycle, the runtimes layer, discovery; provider, text planning, configuration, discovery, and dependency boundaries; precision and device policy.
@@ -37,7 +38,7 @@ them in one file.
 
 ## Project Process
 
-- [CHANGELOG.md](CHANGELOG.md): user-visible release history; 0.4.0 adds the `acestep15` and `heartmula` song backends; the 0.3.0 and 0.2.0 sections list every call that now raises or behaves differently, with what to do instead.
+- [CHANGELOG.md](CHANGELOG.md): user-visible release history; 0.5.0 adds the web UI, typed request fields and composition plans on every song model; 0.4.0 adds the `acestep15` and `heartmula` song backends; the 0.3.0 and 0.2.0 sections list every call that now raises or behaves differently, with what to do instead.
 - [CONTRIBUTING.md](CONTRIBUTING.md): local development setup, test commands, backend contribution rules, and backlog process.
 - [SECURITY.md](SECURITY.md): vulnerability reporting policy.
 - [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md): contributor behavior expectations.

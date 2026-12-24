@@ -2,14 +2,25 @@
 
 All notable changes to AbstractMusic will be documented in this file.
 
-## [Unreleased]
+## [0.5.0] - 2026-12-24
 
-Style words, the instrumental switch, tempo, key and time signature are typed fields of
-`AudioGenerationRequest`, and a composition plan now reaches every song model: as written on
-ElevenLabs, rendered into section-tagged lyrics, styles and the length on ACE-Step 1.5, HeartMuLa,
-MiniMax-Music3 and the ACE-Step XL checkpoints.
+A local web page to try every model (`abstractmusic webui`); style words, the instrumental switch,
+tempo, key and time signature as typed fields of `AudioGenerationRequest`; and composition plans
+on every song model: as written on ElevenLabs, rendered into section-tagged lyrics, styles and the
+length on ACE-Step 1.5, HeartMuLa, MiniMax-Music3 and the ACE-Step XL checkpoints.
 
 ### Added
+
+- `abstractmusic webui` (`--host`, `--port`, `--no-open`; also `python -m abstractmusic webui`):
+  a local page, on the standard library's HTTP server with no new dependency, that lists the
+  models this package can run with their state on this machine (runtime installed, weights on
+  disk, loaded, API key set), builds one form per model from its capability record (a field per
+  supported cell with the cell's range, default, choices, a plain help line and the registry's
+  note), downloads missing weights on request through the backend's own rules, generates through
+  `MusicManager`, plays the result and shows the metadata. One model resident and one job at a
+  time; clips of the session kept in memory. `abstractmusic.webui` exposes `serve`,
+  `create_server` and `WebUIState` (a `manager_factory` can replace the backends, as the tests
+  do); its routes are documented in `docs/webui.md`.
 
 - `AudioGenerationRequest.instrumental`, `positive_styles`, `negative_styles`, `bpm`, `keyscale`,
   `timesignature` (`abstractmusic.types.PROMOTED_REQUEST_FIELDS`). A misspelt field is a `TypeError`;

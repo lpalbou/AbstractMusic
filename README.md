@@ -11,12 +11,15 @@ local Hugging Face models (ACE-Step 1.5, ACE-Step XL, MiniMax-Music3, HeartMuLa,
 Stable Audio Open Small, MusicGen, generic Diffusers checkpoints). The base install is lightweight; local model runtimes live
 behind explicit extras.
 
-**What's new in 0.4.0:** two song backends under permissive licences, each on AbstractMusic's own
-PyTorch runtime (CUDA, Apple MPS or CPU; no Diffusers, Transformers or upstream code):
-`acestep15` runs the native ACE-Step 1.5 turbo repository (MIT) and sings lyrics with tempo, key and
-time signature as inputs, 10 s to 10 minutes, in about two seconds of compute for a 30 s song on an
-Apple M5 Max; `heartmula` runs HeartMuLa with HeartCodec (Apache-2.0), up to 8 minutes from style
-tags and lyrics. See the [changelog](CHANGELOG.md#040---2026-12-24). 0.3.0 made backends built
+**What's new in 0.5.0:** `abstractmusic webui` opens a local page to try every model: the list
+and each form come from the model's capability record, missing weights download on request, and
+the result plays with its metadata ([Web UI](docs/webui.md)). Style words, the instrumental switch,
+tempo, key and time signature are typed request fields, and a composition plan reaches every song
+model (rendered into section-tagged lyrics, styles and the length where the model takes no plan).
+See the [changelog](CHANGELOG.md#050---2026-12-24). 0.4.0 added two song backends under permissive
+licences on AbstractMusic's own PyTorch runtimes: `acestep15` (ACE-Step 1.5, MIT, a 30 s song in
+about two seconds of compute on an Apple M5 Max) and `heartmula` (HeartMuLa, Apache-2.0)
+([0.4.0](CHANGELOG.md#040---2026-12-24)). 0.3.0 made backends built
 through AbstractCore never download ([0.3.0](CHANGELOG.md#030---2026-12-04)); 0.2.0 introduced the
 typed capability object and the "no default engine" rule ([0.2.0](CHANGELOG.md#020---2026-12-02)).
 
@@ -41,7 +44,7 @@ The base package is import-light: contracts, manager, CLI, plugin wiring, model 
 standard-library clients for ElevenLabs Music and for self-hosted ACE-Step API servers. It does not
 install Torch, Diffusers, Transformers or NumPy.
 
-The behaviour described here is that of AbstractMusic 0.4.0. If PyPI has an older version, install
+The behaviour described here is that of AbstractMusic 0.5.0. If PyPI has an older version, install
 from the repository:
 
 ```bash
@@ -166,6 +169,19 @@ print(asset.metadata["format"], asset.metadata["format_source"])  # wav model_de
 `generate_audio` returns a `GeneratedAsset` (bytes, MIME type, metadata); `t2m` returns the bytes.
 A request the model cannot honour raises `abstractmusic.errors.MusicRequestError` (a
 `ValueError`) before anything loads. See [API](docs/api.md).
+
+## Try the models in the browser
+
+```bash
+abstractmusic webui          # http://127.0.0.1:8765/
+```
+
+The page lists every model this package can run with its state on this machine (runtime installed,
+weights on disk, loaded, API key set), builds one form per model from its capability record (only
+the fields the model takes, with ranges and defaults), downloads missing weights when you ask,
+generates through `MusicManager` and plays the result with everything the backend reported. It
+runs on the standard library's HTTP server, binds this machine only by default, and is the shortest
+complete example of the API (`abstractmusic.webui`, three small modules). See [Web UI](docs/webui.md).
 
 ## Songs with vocals: MiniMax-Music3
 

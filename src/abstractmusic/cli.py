@@ -1004,6 +1004,17 @@ def build_parser() -> argparse.ArgumentParser:
     models.add_argument("--json", dest="models_json", action="store_true", help="Print the typed capability blocks as JSON.")
     models.add_argument("--markdown", dest="models_markdown", action="store_true", help="Print the matrix as a Markdown table.")
 
+    webui = sub.add_parser(
+        "webui",
+        help="Open a local web page to try the models (list, download, generate)",
+        description="Serve a local web page: the models this package can run with their state on this machine, "
+        "a form per model built from its capability record, downloads on request, and generation through MusicManager.",
+        allow_abbrev=False,
+    )
+    webui.add_argument("--host", default="127.0.0.1", help="Address to bind. Default: 127.0.0.1 (this machine only).")
+    webui.add_argument("--port", type=int, default=8765, help="Port to bind. Default: 8765.")
+    webui.add_argument("--no-open", dest="open_browser", action="store_false", help="Do not open the browser.")
+
     repl = sub.add_parser("repl", help="Interactive modular prompt→audio loop", aliases=["cli"], allow_abbrev=False)
     _add_common_args(repl, use_defaults=False)
     repl.add_argument("--out-dir", default=".", help="Directory to write the generated audio files into")
@@ -2826,6 +2837,14 @@ def main(argv: Optional[list[str]] = None) -> int:
         except ValueError as exc:
             print(f"ERROR: {_one_line(exc)} (see: abstractmusic models --help)", file=sys.stderr)
             return 2
+    if args.cmd == "webui":
+        from .webui import serve
+
+        try:
+            return serve(args.host, args.port, open_browser=bool(args.open_browser))
+        except OSError as exc:
+            print(f"ERROR: cannot serve on {args.host}:{args.port}: {_one_line(exc)}", file=sys.stderr)
+            return 1
     try:
         _resolve_engine(args)
         _check_engine_flags(args)

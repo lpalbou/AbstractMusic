@@ -752,6 +752,18 @@ cannot be used as given; also a `ValueError`; the message names the key).
 it was given and no CPU retry is allowed); both are `AbstractMusicError` subclasses. Every error
 class above is importable from `abstractmusic.errors`.
 
+## Web UI
+
+`abstractmusic.webui.serve(host="127.0.0.1", port=8765, *, open_browser=True)` runs the local page
+the `abstractmusic webui` command serves and returns when the server stops (Ctrl-C).
+`create_server(host, port, *, state=None)` returns the `ThreadingHTTPServer` without running it;
+`WebUIState(registry=None, manager_factory=make_manager)` holds the resident model, the jobs and the
+clips of a session, and its `manager_factory(kind, model_id, *, allow_download, api_key, base_url,
+progress)` is how a backend is built for a model (replace it to serve the page over other backends).
+`abstractmusic.webui.catalogue.form_fields(block)` returns the form of a capability block and
+`request_kwargs(fields, values)` the `generate_audio` keyword arguments for submitted values. The
+routes and the page are described in [Web UI](webui.md).
+
 ## Built-In Backend Kinds
 
 | Engine | Backend class | Model | Notes |

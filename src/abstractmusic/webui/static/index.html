@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AbstractMusic</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <span class="mark">♪</span>
+      <div>
+        <h1>AbstractMusic</h1>
+        <p>Try every music model this package can run. The list and each form come from the model's capability record.</p>
+      </div>
+    </div>
+    <div id="resident" class="pill muted">no model loaded</div>
+  </header>
+
+  <main class="layout">
+    <aside class="models">
+      <div class="section-head">
+        <h2>Models</h2>
+        <button id="refresh" class="ghost" title="Re-read the machine state">refresh</button>
+      </div>
+      <div id="model-list" class="model-list"><p class="muted">Loading…</p></div>
+    </aside>
+
+    <section class="work">
+      <div id="form-card" class="card">
+        <p class="muted">Pick a model on the left.</p>
+      </div>
+      <div id="result" class="card hidden"></div>
+      <div id="clips" class="card hidden">
+        <h2>Clips this session</h2>
+        <ul id="clip-list"></ul>
+      </div>
+    </section>
+  </main>
+
+  <template id="model-card">
+    <article class="model">
+      <div class="model-title">
+        <strong class="name"></strong>
+        <span class="provider"></span>
+      </div>
+      <div class="badges"></div>
+      <div class="state"></div>
+    </article>
+  </template>
+
+  <script src="/app.js"></script>
+</body>
+</html>

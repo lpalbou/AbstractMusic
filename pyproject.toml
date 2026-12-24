@@ -25,6 +25,7 @@ keywords = [
   "minimax-music3",
   "mlx",
   "abstractcore",
+  "web ui",
 ]
 classifiers = [
   "Development Status :: 3 - Alpha",
@@ -268,6 +269,7 @@ packages = [
   "abstractmusic.runtimes.minimax_music3",
   "abstractmusic.runtimes.heartmula",
   "abstractmusic.runtimes.acestep15",
+  "abstractmusic.webui",
   "abstractmusic.vendor",
   "abstractmusic.vendor.stable_audio_open_min",
   "abstractmusic.vendor.stable_audio_open_min.data",
@@ -284,6 +286,7 @@ packages = [
 
 [tool.setuptools.package-data]
 abstractmusic = ["assets/*.json"]
+"abstractmusic.webui" = ["static/*"]
 "abstractmusic.vendor.stable_audio_open_min" = ["LICENSE"]
 "abstractmusic.vendor.stable_audio3_min" = ["LICENSE"]
 

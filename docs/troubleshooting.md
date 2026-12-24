@@ -631,3 +631,10 @@ Manual publishing requires:
 
 If PyPI already has the target version, bump the package version and changelog instead of trying to
 republish the same artifact.
+
+## "cannot serve on 127.0.0.1:8765"
+
+`abstractmusic webui` could not bind its address: another program (or another web UI) holds the
+port. Pass another one (`--port 9000`) or stop the other server. A page that opens but lists no
+model prints the error it met in the model list; a model whose runtime extra is not installed
+shows `install abstractmusic[<extra>]` instead of a download button.

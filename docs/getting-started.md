@@ -11,7 +11,7 @@ pip install abstractmusic
 ```
 
 The base package has no local ML runtime. It includes standard-library clients for ElevenLabs
-Music and for self-hosted ACE-Step API servers. This page describes AbstractMusic 0.4.0; if PyPI has
+Music and for self-hosted ACE-Step API servers. This page describes AbstractMusic 0.5.0; if PyPI has
 an older version, install from the repository:
 
 ```bash
@@ -217,6 +217,18 @@ abstractmusic --backend acestep15 t2m \
 ```
 
 See [ACE-Step 1.5](acestep15.md).
+
+## Try the models in the browser
+
+```bash
+abstractmusic webui
+```
+
+A local page (`http://127.0.0.1:8765/`) lists every model this package can run with its state on
+this machine, shows a form built from the selected model's capability record, downloads missing
+weights when you click the button, generates through `MusicManager` and plays the result with its
+metadata. It needs the extra of each local engine you want to run, and `ELEVENLABS_API_KEY` (or a
+key pasted in the page) for ElevenLabs. See [Web UI](webui.md).
 
 ## Interactive REPL
 

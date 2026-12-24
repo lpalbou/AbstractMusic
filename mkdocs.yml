@@ -10,6 +10,7 @@ theme:
 nav:
   - Home: README.md
   - Getting Started: getting-started.md
+  - Web UI: webui.md
   - Capabilities: capabilities.md
   - REPL Guide: repl.md
   - API: api.md

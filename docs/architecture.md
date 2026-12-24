@@ -4,6 +4,9 @@ AbstractMusic is organized around a small public contract:
 
 - `MusicManager`: the facade that builds a request, asks the capability registry whether the model
   can honour it, and delegates generation to a backend.
+- `abstractmusic.webui`: the local page (`abstractmusic webui`): a model list and a form per model
+  read from the registry and the cache state, jobs over `MusicManager`, on the standard library's
+  HTTP server. See [Web UI](webui.md).
 - `MusicBackend`: the provider interface implemented by each engine (remote or local).
 - `AudioGenerationRequest`: the normalized request (prompt, lyrics, duration, format, seed,
   the typed fields `instrumental`, `positive_styles`, `negative_styles`, `bpm`, `keyscale`,
@@ -22,6 +25,7 @@ flowchart TB
         CLI["CLI / REPL<br/>abstractmusic t2m, repl, models"]
         LIB["Library<br/>MusicManager"]
         PLUGIN["AbstractCore plugin<br/>music capability"]
+        WEBUI["Web UI<br/>abstractmusic webui"]
     end
 
     subgraph decide ["Capability layer"]
@@ -63,6 +67,9 @@ flowchart TB
     PLUGIN --> MANAGER
     PLUGIN --> AVAIL
     PLUGIN --> REGISTRY
+    WEBUI --> REGISTRY
+    WEBUI --> AVAIL
+    WEBUI --> MANAGER
     FIND --> DECIDE
     MANAGER --> DECIDE
     DECIDE --> REGISTRY

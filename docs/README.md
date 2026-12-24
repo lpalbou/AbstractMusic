@@ -4,15 +4,19 @@ AbstractMusic provides model-agnostic remote and local music and audio generatio
 AbstractFramework ecosystem. Every model is described by one typed capability object that decides
 what happens to a request; there is no default engine, and environment variables carry credentials
 only. The base install stays lightweight; extras add local model runtimes for Apple or GPU machines.
-Version 0.4.0 adds two song backends under permissive licences, ACE-Step 1.5 (MIT) and HeartMuLa
-(Apache-2.0), on the package's own PyTorch runtimes; 0.3.0 made backends built through AbstractCore
-never download. The [changelog](https://github.com/lpalbou/AbstractMusic/blob/main/CHANGELOG.md)
+Version 0.5.0 adds a local web page to try every model (`abstractmusic webui`), typed request
+fields for styles, the instrumental switch, tempo, key and time signature, and composition plans on
+every song model; 0.4.0 added two song backends under permissive licences, ACE-Step 1.5 (MIT) and
+HeartMuLa (Apache-2.0), on the package's own PyTorch runtimes. The [changelog](https://github.com/lpalbou/AbstractMusic/blob/main/CHANGELOG.md)
 lists each changed call with what to do instead.
 
 Core docs:
 
 - [Getting started](getting-started.md): install, credentials, choosing an engine, first
   generations from the CLI and Python, the REPL.
+- [Web UI](webui.md): `abstractmusic webui`, the local page that lists the runnable models with
+  their state, builds a form per model from its capability record, downloads weights on request
+  and generates; its HTTP routes and the three modules behind it.
 - [Capabilities](capabilities.md): the capability object, querying it (`abstractmusic models`,
   `find_models`, `decide_request`), evidence labels, and the generated capability matrix. Read it
   before choosing a model.
