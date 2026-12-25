@@ -138,7 +138,24 @@ class MusicModelSpec:
     deprecation: Optional[Mapping[str, Any]] = None
 
     def supports_task(self, task: str) -> bool:
-        return str(task) in {str(t) for t in self.tasks}
+        return str(task) in self.effective_tasks
+
+    @property
+    def effective_tasks(self) -> Tuple[str, ...]:
+        """The declared tasks, plus `lyrics_to_music` for a text-to-music model whose lyrics
+        input is native (the rule `MusicManager.resolve_task` applies), so listings, task
+        filters and operations agree on who sings lyrics."""
+
+        tasks = [str(t) for t in self.tasks]
+        block = self.capabilities
+        if (
+            "text_to_music" in tasks
+            and "lyrics_to_music" not in tasks
+            and block is not None
+            and block.inputs.lyrics.support == "native"
+        ):
+            tasks.append("lyrics_to_music")
+        return tuple(tasks)
 
 
 def _as_str_sequence(value: Any, *, field_name: str) -> Sequence[str]:

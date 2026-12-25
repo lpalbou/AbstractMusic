@@ -17,7 +17,12 @@ class AbstractMusicError(RuntimeError):
 
 
 class OptionalDependencyMissingError(AbstractMusicError):
-    """Raised when an optional dependency is missing or failed to import."""
+    """Raised when an optional dependency is missing or failed to import.
+
+    `dependency_missing` is the contract a host reads (AbstractCore answers 501, "not part
+    of this install", instead of a server failure)."""
+
+    dependency_missing = True
 
 
 class BackendNotConfiguredError(AbstractMusicError):

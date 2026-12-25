@@ -36,7 +36,7 @@ from ..engines import ENGINES as _ENGINES
 from ..artifacts import RuntimeArtifactStoreAdapter
 from ..availability import RemoteEndpoint, SnapshotCheck, cached_model_ids, is_model_cached, probe_endpoints, snapshot_dirs
 from ..capabilities import request_parameter_schema
-from ..errors import AbstractMusicError, CapabilityNotSupportedError, ModelWeightsMissingError, MusicConfigError
+from ..errors import AbstractMusicError, CapabilityNotSupportedError, ModelWeightsMissingError, MusicConfigError, MusicRequestError
 from ..huggingface import require_hf_repo_id
 from ..model_capabilities import MusicModelCapabilitiesRegistry, MusicModelSpec
 from ..music_manager import MusicManager
@@ -415,7 +415,7 @@ _BACKEND_SETTINGS: Dict[str, Tuple[Tuple[str, bool], ...]] = {
     "elevenlabs": (("base_url", False), ("model", False), ("output_format", False), ("timeout_s", False),
                    ("composition_mode", True)),
     "diffusers": tuple((n, True) for n in (*_LOCAL_COMMON, "pipeline_class", "allow_cpu_retry")),
-    "acestep": tuple((n, True) for n in (*_LOCAL_COMMON, "revision", "shift", "allow_cpu_retry") if n != "guidance_scale"),
+    "acestep": tuple((n, True) for n in (*_LOCAL_COMMON, "revision", "shift", "allow_cpu_retry")),
     "stable-audio-3": tuple((n, True) for n in (*_LOCAL_COMMON, "allow_cpu_retry", "torch_compile")),
     "stable-audio": tuple((n, True) for n in (*_LOCAL_COMMON, "allow_cpu_retry", "torch_compile") if n != "torch_dtype"),
     "minimax-music3": tuple(
@@ -725,7 +725,7 @@ def _model_record_from_spec(
         "model_id": spec.id,
         "provider_id": provider_id,
         "capability": "music",
-        "tasks": list(spec.tasks),
+        "tasks": _spec_tasks(spec),
         "modalities": [*list(spec.input_modalities), "audio"],
         "local": local,
         "remote": remote,
@@ -762,11 +762,7 @@ def _model_record_from_spec(
 
 
 def _spec_tasks(spec: MusicModelSpec) -> List[str]:
-    tasks = list(spec.capabilities.tasks) if spec.capabilities is not None else list(spec.tasks)
-    lyrics = spec.capabilities.inputs.lyrics.support if spec.capabilities is not None else None
-    if "text_to_music" in tasks and lyrics == "native" and "lyrics_to_music" not in tasks:
-        tasks.append("lyrics_to_music")  # the rule MusicManager.resolve_task applies
-    return tasks
+    return list(spec.effective_tasks)
 
 
 def _capabilities_dict(spec: MusicModelSpec) -> Optional[Dict[str, Any]]:
@@ -1031,29 +1027,26 @@ class _CoreTextServiceMusicPlanner:
         return out
 
 
-# A sound effect without a requested length (seconds) is 5 s; music keeps its
-# backend's default (30 s for Stable Audio 3). R10.1, 2026-10-04.
-SOUND_EFFECT_DEFAULT_SECONDS = 5.0
-
-
 def _requested_seconds(duration_s: Any, seconds: Any) -> Optional[float]:
-    """The requested length: `seconds` (agent/tool vocabulary) or `duration_s` (engine)."""
+    """The requested length: `seconds` (agent/tool vocabulary) or `duration_s` (engine).
+    A value that is not a positive number, or two that disagree, is a refused request
+    (`MusicRequestError`, which AbstractCore answers 400), never a failed generation."""
 
     values = []
     for name, raw in (("duration_s", duration_s), ("seconds", seconds)):
         if raw is None or (isinstance(raw, str) and not raw.strip()):
             continue
         if isinstance(raw, bool):
-            raise ValueError(f"{name} must be a number of seconds, got {raw!r}.")
+            raise MusicRequestError(f"{name} must be a number of seconds, got {raw!r}.")
         try:
             value = float(raw)
         except (TypeError, ValueError):
-            raise ValueError(f"{name} must be a number of seconds, got {raw!r}.") from None
+            raise MusicRequestError(f"{name} must be a number of seconds, got {raw!r}.") from None
         if not math.isfinite(value) or value <= 0:
-            raise ValueError(f"{name} must be a positive number of seconds, got {raw!r}.")
+            raise MusicRequestError(f"{name} must be a positive number of seconds, got {raw!r}.")
         values.append(value)
     if len(values) == 2 and values[0] != values[1]:
-        raise ValueError(f"seconds ({values[1]:g}) and duration_s ({values[0]:g}) disagree; send one.")
+        raise MusicRequestError(f"seconds ({values[1]:g}) and duration_s ({values[0]:g}) disagree; send one.")
     return values[0] if values else None
 
 
@@ -1174,6 +1167,31 @@ class _AbstractMusicCapabilityBase:
         if kind not in _BACKEND_PREFIX:
             return None
         return _float_setting(self._owner, kind, "duration_s", None)
+
+    def _refuse_configured_duration_the_model_cannot_make(self, value: float) -> None:
+        """A host-configured length outside what the selected model makes is the HOST's
+        refusal (`MusicConfigError`, named by the config key), not a request the caller never
+        made; the model's own check would otherwise blame "requested"."""
+
+        caps = self._get_backend().get_capabilities()
+        block = getattr(caps, "model_capabilities", None)
+        if block is None:
+            return
+        output = block.output
+        problem = None
+        if output.duration_set_s is not None and value not in output.duration_set_s:
+            problem = f"makes {', '.join(f'{v:g}' for v in output.duration_set_s)} s"
+        elif output.max_duration_s is not None and value > output.max_duration_s:
+            problem = f"makes at most {output.max_duration_s:g} s"
+        elif output.min_duration_s is not None and value < output.min_duration_s:
+            problem = f"makes at least {output.min_duration_s:g} s"
+        if problem is None:
+            return
+        _value, source = _setting(self._owner, self._residency_kind(), "duration_s")
+        raise MusicConfigError(
+            f"{source}={value:g}: {getattr(caps, 'model_id', 'the selected model')} {problem}. "
+            "Change the key, or give the request its own length (seconds)."
+        )
 
     def _residency_is_remote(self) -> bool:
         return self._residency_kind() in {"acemusic", "elevenlabs"}
@@ -2078,7 +2096,8 @@ class _AbstractMusicCapabilityBase:
 
     def generate(self, prompt: str, *, task: Optional[str] = None, **kwargs: Any):
         """AbstractCore's `music.generate(prompt, task=...)` entry: the task decides the
-        defaults (`text_to_audio` = a sound effect: verbatim prompt, 5 s unless asked)."""
+        defaults (`text_to_audio` = a sound effect: the prompt as written, no text planning;
+        the length is the model's own default unless asked)."""
 
         return self.t2m(prompt, task=task, **kwargs)
 
@@ -2395,6 +2414,12 @@ class _AbstractMusicCapabilityBase:
     ):  # fmt: skip
         """One request, from the choice of its model to its result (under `_model_use_lock`)."""
 
+        for key in kwargs:
+            if isinstance(key, str) and key.startswith("music_"):
+                raise MusicRequestError(
+                    f"`{key}` is a host configuration key, not a request field: set it on the host "
+                    f"(create_llm(..., {key}=...)) or send the request field `{key[len('music_'):]}`."
+                )
         self._use_requested_model(requested_model)
 
         mm = self._make_manager()
@@ -2408,6 +2433,8 @@ class _AbstractMusicCapabilityBase:
         if "text_planner_mode" not in kwargs:
             kwargs["text_planner_mode"] = planner_mode
         duration_from_host_config = bool(kwargs.pop("_duration_from_host_config", False))
+        if duration_from_host_config:
+            self._refuse_configured_duration_the_model_cannot_make(float(kwargs["duration_s"]))
         out = mm.generate_audio(str(prompt or ""), lyrics=lyrics, format=fmt, task=task_s, **kwargs)
         fmt = str((out.metadata or {}).get("format") or fmt or "") if not isinstance(out, dict) else fmt
 
@@ -2600,14 +2627,6 @@ class _AbstractMusicDiffusersCapability(_AbstractMusicCapabilityBase):
         )
         return DiffusersAudioBackend(config=cfg)
 
-    def t2m(self, prompt: str, *, lyrics: Optional[str] = None, **kwargs: Any):
-        # Diffusers pipelines do not expose a first-class lyrics channel; avoid silently ignoring.
-        full_prompt = str(prompt or "")
-        if isinstance(lyrics, str) and lyrics.strip():
-            full_prompt = f"{full_prompt}\n\nLyrics:\n{lyrics.strip()}"
-        return super().t2m(full_prompt, lyrics=None, **kwargs)
-
-
 class _AbstractMusicAceStepCapability(_AbstractMusicCapabilityBase):
     """AbstractCore MusicCapability using the supported ACE-Step path."""
 
@@ -2655,6 +2674,8 @@ class _AbstractMusicAceStepCapability(_AbstractMusicCapabilityBase):
             torch_dtype=_text_setting(owner, kind, "torch_dtype", "auto"),
             num_inference_steps=steps,
             duration_s=_float_setting(owner, kind, "duration_s", 10.0),
+            # None = the checkpoint's own default; the turbo checkpoint refuses a value above 1.
+            guidance_scale=_float_setting(owner, kind, "guidance_scale", None, minimum=0.0),
             # Opt-in only (key music_allow_cpu_retry, parsed strictly): one CPU retry after an MPS
             # failure with device auto; recorded by the backend as device_fallback_from.
             auto_retry_cpu_on_mps_error=_bool_setting(owner, kind, "allow_cpu_retry", False),

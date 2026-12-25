@@ -20,7 +20,7 @@ supported provider paths; accepted reference WAVs remain comparison artifacts on
 
 - Planned: 2
 - Proposed: 9
-- Completed: 21
+- Completed: 22
 - Deprecated: 5
 - Recurrent: 2
 
@@ -63,6 +63,7 @@ supported provider paths; accepted reference WAVs remain comparison artifacts on
 | 2026-12-25 | `completed/059_engine_table.md` | Declared every engine once in `abstractmusic.engines.ENGINES` (name, aliases, classes, extra, imports, credentials, download policy, CLI options and config fields, host prefix) and made the CLI, REPL, web UI, plugin, registry constants and `abstractmusic.backends` read it; adding an engine is one entry plus its backend module. |
 | 2026-12-25 | `completed/061_abstractcore_plugin_end_to_end.md` | Ran the plugin against AbstractCore 2.43.2 with real weights (discovery, declarations, download plans, selection, generation, refusals, host keys) and fixed the two defects found: the host's `music_duration_s` was overridden by the registry default, and a planner's invented vocal language failed the request. |
 | 2026-12-25 | `completed/062_operation_schema_from_capability_blocks.md` | Derived the plugin's per-task `parameter_schema` from the models' capability blocks (`request_parameter_schema`): typed fields with ranges, listed values and notes where a model takes them, nothing a model refuses. |
+| 2026-12-25 | `completed/063_adversarial_review_abstractcore_integration.md` | Two independent reviewers attacked the plugin and AbstractCore's music surface; fixed every confirmed defect on the AbstractMusic side (Cantonese accepted, host length refused naming the key, `lyrics_to_music` from the lyrics input, `acestep` guidance key, host keys refused as request fields, seed bounds, `dependency_missing`) and opened the AbstractCore pull request for the rest. |
 | 2026-12-24 | `completed/058_webui_demonstrator.md` | Added `abstractmusic webui`, a dependency-free local page that lists the runnable models with their machine state, builds a form per model from its capability record, downloads weights on request and generates through `MusicManager`; the shortest complete example of the public API. |
 | 2026-12-24 | `completed/057_typed_request_fields_and_rendered_composition_plans.md` | Promoted `instrumental`, `positive_styles`, `negative_styles`, `bpm`, `keyscale`, `timesignature` to typed request fields refused by name where a model has no channel, and made `MusicManager` render a composition plan into section-tagged lyrics, styles and the length for ACE-Step 1.5, HeartMuLa, MiniMax-Music3 and ACE-Step XL (ElevenLabs still takes it as written). |
 | 2026-12-24 | `completed/056_acestep15_native_runtime_provider.md` | Added the `acestep15` song backend (caption, lyrics, tempo, key and time signature to vocals or instrumentals, 10 to 600 s, MIT) for the native-layout `ACE-Step/Ace-Step1.5` turbo checkpoint on a package-owned torch runtime checked against the reference; smoke-validated on Apple MPS (30 s in 2.1 s of compute); CUDA not yet run. |

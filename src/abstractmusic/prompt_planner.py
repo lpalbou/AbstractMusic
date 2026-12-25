@@ -13,6 +13,7 @@ import re
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Dict, List, Mapping, Optional, Protocol, Sequence, Tuple
 
+from .capabilities import LANGUAGE_CODES_WITHOUT_ISO_639_1
 from .errors import CapabilityNotSupportedError, MusicRequestError
 
 
@@ -980,8 +981,9 @@ _LANGUAGE_NAMES: Dict[str, str] = {
     for entry in _ISO_639_1.replace("\n", "").split("|")
     if entry.strip()
 }
+_LANGUAGE_NAMES.update(LANGUAGE_CODES_WITHOUT_ISO_639_1)  # yue: Cantonese
 _LANGUAGE_BY_NAME: Dict[str, str] = {name.lower(): name for name in _LANGUAGE_NAMES.values()}
-_LANGUAGE_BY_NAME.update({"mandarin": "Chinese", "cantonese": "Cantonese", "filipino": "Filipino", "farsi": "Persian"})
+_LANGUAGE_BY_NAME.update({"mandarin": "Chinese", "filipino": "Filipino", "farsi": "Persian"})
 
 _KEYSCALE_RE = re.compile(
     r"^\s*(?P<tonic>[A-Ga-g])"
@@ -1001,11 +1003,11 @@ def minimax_music3_language_name(language: object) -> str:
     if lowered in _LANGUAGE_BY_NAME:
         return _LANGUAGE_BY_NAME[lowered]
     base = re.split(r"[-_]", lowered, maxsplit=1)[0]
-    if base in _LANGUAGE_NAMES and re.fullmatch(r"[a-z]{2}(?:[-_][a-z0-9]{2,8})*", lowered):
+    if base in _LANGUAGE_NAMES and re.fullmatch(r"[a-z]{2,3}(?:[-_][a-z0-9]{2,8})*", lowered):
         return _LANGUAGE_NAMES[base]
     raise MusicRequestError(
         f"Unrecognised vocal language {language!r}; use an ISO 639-1 code (en, fr, pt, ja, optionally with a "
-        "region such as fr-FR or pt_BR) or an English language name (French, Portuguese, Japanese)."
+        "region such as fr-FR or pt_BR; yue for Cantonese) or an English language name (French, Portuguese, Japanese)."
     )
 
 

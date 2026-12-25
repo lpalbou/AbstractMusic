@@ -11,15 +11,16 @@ local Hugging Face models (ACE-Step 1.5, ACE-Step XL, MiniMax-Music3, HeartMuLa,
 Stable Audio Open Small, MusicGen, generic Diffusers checkpoints). The base install is lightweight; local model runtimes live
 behind explicit extras.
 
-**What's new in 0.6.1:** the AbstractCore plugin's `list_operations` schema is derived from the
-models' capability blocks, so a host sees exactly the fields each model takes (tempo, key, metre,
-vocal language, composition plan, their ranges and listed values). In 0.6.0, every engine is declared once in `abstractmusic.engines.ENGINES`, and
-the CLI, the REPL, the web UI and the AbstractCore plugin read that table ([Engine
-table](docs/api.md#engine-table)). Through AbstractCore, a host-configured `music_duration_s` is
-honoured, and a text planner's invented language, tempo, key or metre is dropped with a warning
-instead of failing the request. See the [changelog](CHANGELOG.md#061---2026-12-25) for the details
-and the earlier releases (0.5.0 added the web UI, typed request fields and composition plans;
-0.4.0 the `acestep15` and `heartmula` song backends under permissive licences).
+**What's new in 0.6.2:** fixes from an adversarial review of the AbstractCore integration.
+Cantonese (`yue`) is accepted where ACE-Step 1.5 sings it; a host-configured length the selected
+model cannot make is refused naming the key; `lyrics_to_music` is listed for every model with a
+lyrics input; the `acestep` backend reads `music_guidance_scale`; a host configuration key sent as
+a request field is refused by name; the operation schemas carry the seed bounds. In 0.6.1, the
+plugin's `list_operations` schema is derived from the models' capability blocks, so a host sees
+exactly the fields each model takes. See the [changelog](CHANGELOG.md#062---2026-12-25) for the
+details and the earlier releases (0.6.0 declared every engine once in
+`abstractmusic.engines.ENGINES`; 0.5.0 added the web UI, typed request fields and composition
+plans; 0.4.0 the `acestep15` and `heartmula` song backends under permissive licences).
 
 ## How AbstractMusic behaves
 
@@ -42,7 +43,7 @@ The base package is import-light: contracts, manager, CLI, plugin wiring, model 
 standard-library clients for ElevenLabs Music and for self-hosted ACE-Step API servers. It does not
 install Torch, Diffusers, Transformers or NumPy.
 
-The behaviour described here is that of AbstractMusic 0.6.1. If PyPI has an older version, install
+The behaviour described here is that of AbstractMusic 0.6.2. If PyPI has an older version, install
 from the repository:
 
 ```bash

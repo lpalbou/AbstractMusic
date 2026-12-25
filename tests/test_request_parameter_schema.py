@@ -15,7 +15,8 @@ def _block(model_id):
 def test_acestep15_schema_names_its_typed_fields_and_nothing_it_refuses():
     props = request_parameter_schema([_block("ACE-Step/Ace-Step1.5")], formats=["wav"])["properties"]
     assert props["bpm"]["minimum"] == 30 and props["bpm"]["maximum"] == 300 and "description" in props["bpm"]
-    assert len(props["vocal_language"]["enum"]) == 49 and "en" in props["vocal_language"]["enum"]
+    assert "enum" not in props["vocal_language"] and "Known values: ar, az" in props["vocal_language"]["description"]
+    assert {"type": ["integer", "null"], "minimum": 0, "maximum": 4294967295}.items() <= props["seed"].items()
     assert "enum" not in props["timesignature"] and "Known values: 2, 3, 4, 6" in props["timesignature"]["description"]
     assert {"keyscale", "composition_plan", "lyrics", "instrumental", "positive_styles", "num_inference_steps"} <= set(props)
     # Refused by name at generation, so not offered: no channel for them on this model.

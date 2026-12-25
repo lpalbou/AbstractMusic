@@ -272,7 +272,7 @@ def test_unknown_names_are_errors_that_list_the_known_ones():
 
 @pytest.mark.unit
 def test_language_codes():
-    assert [language_code(v) for v in ("fr", "fr-FR", "French", "Mandarin", "pt_BR", "zz")] == ["fr", "fr", "fr", "zh", "pt", None]
+    assert [language_code(v) for v in ("fr", "fr-FR", "French", "Mandarin", "pt_BR", "zz", "yue", "Cantonese")] == ["fr", "fr", "fr", "zh", "pt", None, "yue", "yue"]
 
 
 # --------------------------------------------------------------------------- #

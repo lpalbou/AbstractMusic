@@ -4,6 +4,38 @@ All notable changes to AbstractMusic will be documented in this file.
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-25
+
+Fixes from an adversarial review of the AbstractCore integration; AbstractCore's own fixes from the
+same review ship in its next release.
+
+### Fixed
+
+- Cantonese: `yue` (and the name `Cantonese`) is a language code the registry lists for ACE-Step 1.5
+  and `decide_request`, `language_code` and the CLI accept; it was refused as "not an ISO 639-1
+  code" although the backend sings it. A capability block's vocal-language values are ISO 639-1
+  codes or `yue` (`LANGUAGE_CODES_WITHOUT_ISO_639_1`).
+- AbstractCore plugin: a `seconds` value that does not parse is a request refusal
+  (`MusicRequestError`, 400 on the server), not a `ValueError` (500).
+- AbstractCore plugin: a host-configured length (`music_duration_s` or the per-backend key) that
+  the selected model cannot make is refused naming the key (`MusicConfigError`, 409 on the server)
+  before the backend runs; the request's own length is checked as before.
+- AbstractCore plugin: `lyrics_to_music` is listed for every model whose capability block has a
+  native lyrics input (`MusicModelSpec.effective_tasks`), so `list_models(task="lyrics_to_music")`
+  and `list_operations` agree with what the models do; only the models whose `tasks` named it
+  were listed.
+- AbstractCore plugin: the `acestep` backend reads `music_guidance_scale` and
+  `music_acestep_guidance_scale` like the other backends; the key was dropped.
+- AbstractCore plugin: a host configuration key sent as a request field (`music_duration_s=20`) is
+  refused by name before any model loads, instead of reaching the backend as an unread extra.
+- AbstractCore plugin: the generic Diffusers capability refuses lyrics (its block has no lyrics
+  input) instead of folding them into the prompt.
+- `request_parameter_schema`: `seed` carries the models' bounds, and only where a model takes it;
+  vocal-language codes are named in the description rather than enforced as an `enum`, since a
+  language name is accepted too.
+- `OptionalDependencyMissingError` carries `dependency_missing = True`, the contract a host reads
+  (AbstractCore answers 501, "not part of this install").
+
 ## [0.6.1] - 2026-12-25
 
 ### Changed

@@ -4,7 +4,7 @@
 
 This file is an AI-readable companion to the repository docs. It summarizes each indexed document
 in turn, in the order of the index below. The linked docs and package metadata are canonical. It
-describes AbstractMusic 0.6.1.
+describes AbstractMusic 0.6.2.
 
 ## Document Index
 
@@ -42,7 +42,7 @@ contains contracts, the manager, CLI/plugin wiring, model metadata, and standard
 for ElevenLabs Music (`elevenlabs`, needs `ELEVENLABS_API_KEY`; music only, voice belongs in
 AbstractVoice) and for self-hosted ACE-Step API servers (`acemusic`, needs `--acemusic-base-url`
 and `ACEMUSIC_API_KEY`). It installs no Torch, Diffusers, Transformers or NumPy. The behaviour
-described is that of 0.6.1; if PyPI has an older version, install from the repository
+described is that of 0.6.2; if PyPI has an older version, install from the repository
 (`pip install "abstractmusic @ git+https://github.com/lpalbou/AbstractMusic"`).
 
 How it behaves:
@@ -821,7 +821,11 @@ environment) and GitHub Pages (`github-pages` environment).
 
 ## CHANGELOG.md
 
-User-visible changes only. 0.6.1: the plugin's `list_operations` parameter schema is derived from the
+User-visible changes only. 0.6.2: Cantonese (`yue`) is a listed language code; through AbstractCore a
+host-configured length the model cannot make is refused naming the key, `lyrics_to_music` is listed for
+every model with a lyrics input, `acestep` reads `music_guidance_scale`, a host key sent as a request
+field is refused by name, the schemas carry the seed bounds, and a missing runtime carries
+`dependency_missing`. 0.6.1: the plugin's `list_operations` parameter schema is derived from the
 capability blocks of the models that do each task (fields, ranges, listed values, notes; nothing a
 model refuses). 0.6.0: one engine table (`abstractmusic.engines.ENGINES`: name, aliases,
 classes, extra, imports, credentials, download policy, CLI options and config fields, host prefix)

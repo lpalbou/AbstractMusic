@@ -284,9 +284,10 @@ backend runs any Diffusers audio checkpoint: name it in the request (`model=`) o
 
 Errors a host should treat as "the request must change" carry `request_refused = True`
 (`MusicRequestError` and `CapabilityNotSupportedError`, `MusicConfigError`, `UnknownModelError`,
-`AceMusicEndpointRetiredError`): answer them as a client error and do not retry. Other
-`AbstractMusicError` subclasses (a missing optional dependency, a failed generation) carry
-`request_refused = False`.
+`AceMusicEndpointRetiredError`): answer them as a client error and do not retry.
+`OptionalDependencyMissingError` carries `dependency_missing = True`: the runtime a backend needs
+is not part of this install (AbstractCore answers 501). Other `AbstractMusicError` subclasses (a
+failed generation) carry `request_refused = False`.
 
 Host settings are config keys, never environment variables:
 
@@ -581,7 +582,7 @@ Request mapping: `prompt` is the caption (required, sent as written); `lyrics` a
 with section tags (sent as written, line breaks kept); `duration_s` (or `seconds`) is the exact
 length of the result; `seed` (0 to 4294967295) makes a run repeatable (a random seed is drawn and
 reported when omitted); `num_inference_steps` overrides the config's steps per request;
-`vocal_language` is a two-letter ISO 639-1 code or an English name from the model's list. Extra
+`vocal_language` is a language code (ISO 639-1, or `yue` for Cantonese) or an English name from the model's list. Extra
 keywords: `instrumental` (sends the `[Instrumental]` marker; refused together with lyrics),
 `positive_styles` (appended to the caption), `shift`, `dcw`, `bpm` (30 to 300), `keyscale` (for
 example `F# minor`) and `timesignature` (2, 3, 4 or 6), the last three written into the prompt's
@@ -742,7 +743,7 @@ Errors are one line on stderr:
   unregistered `--model-id` without `--backend`; a model the engine cannot run; an option the engine
   does not read; and every request value the model cannot honour (`MusicRequestError`). `--keyscale`, `--timesignature` and `--vocal-language` are
   checked before anything loads. For example:
-  `ERROR: Unrecognised vocal language 'xx'; use an ISO 639-1 code (en, fr, pt, ja, optionally with a region such as fr-FR or pt_BR) or an English language name (French, Portuguese, Japanese). (see: abstractmusic t2m --help)`
+  `ERROR: Unrecognised vocal language 'xx'; use an ISO 639-1 code (en, fr, pt, ja, optionally with a region such as fr-FR or pt_BR; yue for Cantonese) or an English language name (French, Portuguese, Japanese). (see: abstractmusic t2m --help)`
 - Another package error (`AbstractMusicError`, for example a retired ACE Music endpoint, a missing
   API key, or a device that failed) prints `ERROR: <message>` and exits with status 1; out of memory
   also exits 1, with a message that points to `--memory-mode staged`.

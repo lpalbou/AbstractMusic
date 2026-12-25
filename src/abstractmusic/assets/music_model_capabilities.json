@@ -1265,9 +1265,10 @@
               "uk",
               "ur",
               "vi",
+              "yue",
               "zh"
             ],
-            "note": "An ISO 639-1 code (or its English name) written into the lyric branch's '# Languages' header; default en. The reference's list; its three-letter 'yue' (Cantonese) is accepted by the backend but cannot be listed in this schema.",
+            "note": "A language code (ISO 639-1, or yue for Cantonese) or its English name, written into the lyric branch's '# Languages' header; default en. The reference's list.",
             "range": null,
             "default": null,
             "adherence": null,
@@ -1384,6 +1385,7 @@
               "uk",
               "ur",
               "vi",
+              "yue",
               "zh"
             ],
             "note": "'50+ languages' (https://raw.githubusercontent.com/ace-step/ACE-Step-1.5/main/README.md); the codes the reference accepts. Not measured here."

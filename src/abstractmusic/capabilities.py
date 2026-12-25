@@ -275,8 +275,13 @@ def _opt_pair(where: str, value: Any) -> Optional[Tuple[float, float]]:
     return (low, high)
 
 
+#: Languages without an ISO 639-1 code that models sing, by their ISO 639-3 code.
+LANGUAGE_CODES_WITHOUT_ISO_639_1: Dict[str, str] = {"yue": "Cantonese"}
+
+
 def _is_language_code(value: str) -> bool:
-    return len(value) == 2 and value.isalpha() and value.islower()
+    """An ISO 639-1 code (two lower-case letters), or one of LANGUAGE_CODES_WITHOUT_ISO_639_1."""
+    return (len(value) == 2 and value.isalpha() and value.islower()) or value in LANGUAGE_CODES_WITHOUT_ISO_639_1
 
 
 # --------------------------------------------------------------------------- parts
@@ -461,7 +466,7 @@ class ContentMode:
             if values != "any":
                 values = _opt_str_list(f"{where}.values", values)
                 if not values or not all(_is_language_code(v) for v in values):
-                    raise CapabilitySchemaError(f"{where}.values must be ISO 639-1 codes (two lower-case letters) or 'any'")
+                    raise CapabilitySchemaError(f"{where}.values must be ISO 639-1 codes (two lower-case letters, or yue) or 'any'")
         return cls(support=support, how=how, values=values, note=_opt_text(f"{where}.note", raw["note"]))
 
     def to_dict(self) -> Dict[str, Any]:
@@ -1039,7 +1044,7 @@ def _check_block(caps: "MusicModelCapabilities", where: str) -> None:
         raise CapabilitySchemaError(f"{where}: controls.instrumental_switch is supported but content.instrumental is unsupported")
     values = inputs.vocal_language.values
     if isinstance(values, tuple) and not all(_is_language_code(v) for v in values):
-        raise CapabilitySchemaError(f"{where}.inputs.vocal_language.values must be ISO 639-1 codes (two lower-case letters)")
+        raise CapabilitySchemaError(f"{where}.inputs.vocal_language.values must be ISO 639-1 codes (two lower-case letters, or yue)")
     if content.instrumental.values is not None:
         raise CapabilitySchemaError(f"{where}.content.instrumental.values: only vocals carry languages")
     for group_name, group in (("inputs", inputs), ("controls", controls)):
@@ -1248,7 +1253,7 @@ def capability_names() -> Tuple[str, ...]:
 
 def language_code(language: object) -> Optional[str]:
     """ISO 639-1 code for a language code or English name ("fr", "fr-FR", "French",
-    "Mandarin" -> "fr", "fr", "fr", "zh"); None when not recognised."""
+    "Mandarin" -> "fr", "fr", "fr", "zh"; "Cantonese" -> "yue"); None when not recognised."""
 
     from .prompt_planner import _LANGUAGE_NAMES, minimax_music3_language_name
 
@@ -1388,7 +1393,7 @@ def request_parameter_schema(
     `blocks` take, as one object: a property appears when at least one block supports the
     input or control behind it, with the widest range, the union of listed values and the
     registry's note as its description. Always present: `prompt`, the length (`duration_s`,
-    its alias `seconds`), `seed`, `format` (when `formats` is given) and the planner flags
+    its alias `seconds`), `format` (when `formats` is given) and the planner flags
     (`planning`, `enhance_prompt`, `structure_prompt`, `auto_lyrics`, `text_planner_mode`),
     which `MusicManager` reads for every model. A field the selected model has no channel
     for is refused by name at generation; this schema is what a host can show before it.
@@ -1433,7 +1438,8 @@ def request_parameter_schema(
         ("negative_prompt", "negative_prompt", {"type": ["string", "null"]}),
         ("composition_plan", "composition_plan", {"type": ["object", "null"], "additionalProperties": True}),
     ):
-        merged = _merge(_cells("inputs", name), schema)
+        # A language is also taken as an English name ("French"): the codes are named, not enforced.
+        merged = _merge(_cells("inputs", name), schema, exact_values=key != "vocal_language")
         if merged is not None:
             props[key] = merged
     switches = [block.controls.instrumental_switch for block in blocks]
@@ -1470,7 +1476,9 @@ def request_parameter_schema(
         length["default"] = next(iter(defaults))
     props["duration_s"] = length
     props["seconds"] = {**length, "description": "Alias of duration_s."}
-    props["seed"] = {"type": ["integer", "null"]}
+    seed = _merge(_cells("controls", "seed"), {"type": ["integer", "null"]})
+    if seed is not None:
+        props["seed"] = seed
     if formats:
         props["format"] = {"type": "string", "enum": list(formats)}
     props.update(
@@ -1595,7 +1603,7 @@ def decide_request(
             if isinstance(feature.values, tuple) and code not in feature.values:
                 refuse(f"{model} takes vocal_language in {', '.join(feature.values)}; got {value!r}.")
             elif code is None and feature.values == "any":
-                refuse(f"{model}: vocal_language={value!r} is not an ISO 639-1 code or language name.")
+                refuse(f"{model}: vocal_language={value!r} is not a language code or language name.")
             elif caps.sings_language(str(value)) is not True:
                 unknown(f"vocal_language {value!r}")
     if given(req.get("prompt")):

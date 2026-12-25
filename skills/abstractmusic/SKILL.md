@@ -4,7 +4,7 @@ description: Generate music, songs with sung vocals, instrumentals and sound eff
 license: MIT
 compatibility: Python 3.10+. Remote backends need an API key and network access. Local backends need their extra and Hugging Face weights; MiniMax-Music3 needs 12.6 GB of disk and 10 to 21 GB of memory with its default 8-bit package on Apple silicon, or 28.6 GB of disk and 17 to 34 GB of memory with the published weights (PyTorch, or `--model-id MiniMaxAI/MiniMax-Music3`); HeartMuLa needs 22.4 GB of disk and about 14 GB of GPU memory (PyTorch, bfloat16); ACE-Step 1.5 needs 6.3 GB of disk and about 5.5 GB of GPU memory (PyTorch, bfloat16).
 metadata:
-  package-version: "0.6.1"
+  package-version: "0.6.2"
 ---
 
 # Use AbstractMusic
@@ -51,7 +51,7 @@ pip install "abstractmusic[heartmula]"                 # songs with vocals, Apac
 pip install "abstractmusic[acestep15]"                 # songs with vocals, MIT, fast, CUDA / MPS / CPU (torch)
 ```
 
-This skill describes 0.6.1. When PyPI has an older version, install from the repository:
+This skill describes 0.6.2. When PyPI has an older version, install from the repository:
 `pip install "abstractmusic[minimax-music3-mlx] @ git+https://github.com/lpalbou/AbstractMusic"`.
 
 Verify (no model loads):

@@ -61,7 +61,7 @@ def _edit(model_id, path, value):
         ("MiniMaxAI/MiniMax-Music3", {"fade_out_s": 0}, "accept", None),
         ("MiniMaxAI/MiniMax-Music3", {"vocal_language": "fr", "lyrics": "[verse]\nla"}, "accept", None),
         ("MiniMaxAI/MiniMax-Music3", {"vocal_language": "de", "lyrics": "[verse]\nla"}, "unknown", None),
-        ("MiniMaxAI/MiniMax-Music3", {"vocal_language": "Klingon"}, "refuse", "not an ISO 639-1 code"),
+        ("MiniMaxAI/MiniMax-Music3", {"vocal_language": "Klingon"}, "refuse", "not a language code"),
         ("MiniMaxAI/MiniMax-Music3", {"task": "speech"}, "refuse", "does not do the task 'speech'"),
         ("MiniMaxAI/MiniMax-Music3", {"task": "lyrics_to_music", "lyrics": "la"}, "accept", None),
         ("MiniMaxAI/MiniMax-Music3", {"negative_styles": ["drums"]}, "refuse", "input of the planning step"),
