@@ -331,7 +331,12 @@ model=..., seconds=...)` (or `t2m(...)` with the same keywords):
 Discovery methods on the capability object: `available_providers(task=...)`,
 `provider_details(task=...)`, `list_models(task=..., provider=...)`, `list_provider_models(...)`,
 `list_operations(task=...)`, `capability_catalog(task=...)`. They read the packaged registry and
-only surface providers and models that can run now; every model record carries `capabilities` and
+only surface providers and models that can run now. Each operation's `parameter_schema` is derived
+from the capability blocks of the models that do the task (`abstractmusic.capabilities.request_parameter_schema`):
+a field appears when a model takes it, with its range, listed values and the registry's note, so a
+host or agent can build a form or validate a request before generation (ACE-Step 1.5 offers `bpm`
+30 to 300, `keyscale`, `timesignature`, `vocal_language` with its 49 codes and `composition_plan`;
+a sound-effect model offers none of the song fields). Every model record carries `capabilities` and
 `metadata.capabilities` (the typed block as plain data), and every provider record carries
 `metadata.capabilities` as a map of model id to block. Provider filters are backend-oriented ids
 such as `elevenlabs`, `acestep`, `acestep15`, `stable-audio`, `stable-audio-3`, `minimax-music3`,

@@ -11,11 +11,13 @@ local Hugging Face models (ACE-Step 1.5, ACE-Step XL, MiniMax-Music3, HeartMuLa,
 Stable Audio Open Small, MusicGen, generic Diffusers checkpoints). The base install is lightweight; local model runtimes live
 behind explicit extras.
 
-**What's new in 0.6.0:** every engine is declared once in `abstractmusic.engines.ENGINES`, and
+**What's new in 0.6.1:** the AbstractCore plugin's `list_operations` schema is derived from the
+models' capability blocks, so a host sees exactly the fields each model takes (tempo, key, metre,
+vocal language, composition plan, their ranges and listed values). In 0.6.0, every engine is declared once in `abstractmusic.engines.ENGINES`, and
 the CLI, the REPL, the web UI and the AbstractCore plugin read that table ([Engine
 table](docs/api.md#engine-table)). Through AbstractCore, a host-configured `music_duration_s` is
 honoured, and a text planner's invented language, tempo, key or metre is dropped with a warning
-instead of failing the request. See the [changelog](CHANGELOG.md#060---2026-12-25) for the details
+instead of failing the request. See the [changelog](CHANGELOG.md#061---2026-12-25) for the details
 and the earlier releases (0.5.0 added the web UI, typed request fields and composition plans;
 0.4.0 the `acestep15` and `heartmula` song backends under permissive licences).
 
@@ -40,7 +42,7 @@ The base package is import-light: contracts, manager, CLI, plugin wiring, model 
 standard-library clients for ElevenLabs Music and for self-hosted ACE-Step API servers. It does not
 install Torch, Diffusers, Transformers or NumPy.
 
-The behaviour described here is that of AbstractMusic 0.6.0. If PyPI has an older version, install
+The behaviour described here is that of AbstractMusic 0.6.1. If PyPI has an older version, install
 from the repository:
 
 ```bash

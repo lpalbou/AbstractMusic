@@ -35,6 +35,7 @@ from typing import Any, Callable, Dict, FrozenSet, List, Optional, Tuple
 from ..engines import ENGINES as _ENGINES
 from ..artifacts import RuntimeArtifactStoreAdapter
 from ..availability import RemoteEndpoint, SnapshotCheck, cached_model_ids, is_model_cached, probe_endpoints, snapshot_dirs
+from ..capabilities import request_parameter_schema
 from ..errors import AbstractMusicError, CapabilityNotSupportedError, ModelWeightsMissingError, MusicConfigError
 from ..huggingface import require_hf_repo_id
 from ..model_capabilities import MusicModelCapabilitiesRegistry, MusicModelSpec
@@ -1999,36 +2000,21 @@ class _AbstractMusicCapabilityBase:
         task_s = _normalize_task(task)
         # S3: only the tasks a runnable model of THIS backend does (lyrics_to_music where a
         # model has a native lyrics input), not every task in the registry.
-        tasks = sorted({t for spec in self._own_runnable_specs() for t in _spec_tasks(spec)})
+        specs = self._own_runnable_specs()
+        blocks_by_task: Dict[str, List[Any]] = {}
+        for spec in specs:
+            for current_task in _spec_tasks(spec):
+                blocks_by_task.setdefault(current_task, []).append(spec.capabilities)
         if _selected_backend_kind(str(getattr(self, "backend_id", ""))) == "diffusers":
             # Any configured checkpoint: the generic backend's own block.
-            tasks = sorted(MusicModelCapabilitiesRegistry().generic_capabilities("diffusers").tasks)
+            generic = MusicModelCapabilitiesRegistry().generic_capabilities("diffusers")
+            blocks_by_task = {current_task: [generic] for current_task in generic.tasks}
+        tasks = sorted(blocks_by_task)
         if task_s is not None:
             if task_s not in tasks:
                 return []
             tasks = [task_s]
         formats = self._supported_output_formats()
-        schema = {
-            "type": "object",
-            "additionalProperties": True,
-            "properties": {
-                "prompt": {"type": "string"},
-                "lyrics": {"type": ["string", "null"]},
-                "positive_styles": {"type": ["array", "string", "null"], "items": {"type": "string"}},
-                "negative_styles": {"type": ["array", "string", "null"], "items": {"type": "string"}},
-                "duration_s": {"type": ["number", "null"], "minimum": 0},
-                "seed": {"type": ["integer", "null"]},
-                "format": {"type": "string", "enum": formats},
-                "num_inference_steps": {"type": ["integer", "null"], "minimum": 1},
-                "guidance_scale": {"type": ["number", "null"]},
-                "instrumental": {"type": "boolean"},
-                "enhance_prompt": {"type": "boolean"},
-                "structure_prompt": {"type": "boolean"},
-                "auto_lyrics": {"type": "boolean"},
-                "text_planner_mode": {"type": "string"},
-            },
-            "required": ["prompt"],
-        }
         return [
             {
                 "operation_id": current_task,
@@ -2036,7 +2022,9 @@ class _AbstractMusicCapabilityBase:
                 "task": current_task,
                 "input_modalities": ["text", "lyrics"] if current_task == "lyrics_to_music" else ["text"],
                 "output_modalities": ["audio"],
-                "parameter_schema": schema,
+                # The fields the models that do this task take (one schema from their capability
+                # blocks: ranges, listed values, notes); a field a selected model lacks is refused.
+                "parameter_schema": request_parameter_schema(blocks_by_task[current_task], formats=formats),
                 "required_parameters": ["prompt"],
                 "artifact_output": True,
                 "metadata": {

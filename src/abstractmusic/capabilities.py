@@ -1381,6 +1381,108 @@ def request_features(request: Any) -> Dict[str, Any]:
     return out
 
 
+def request_parameter_schema(
+    blocks: Iterable["MusicModelCapabilities"], *, formats: Sequence[str] = ()
+) -> Dict[str, Any]:
+    """A JSON Schema of the `generate_audio` keyword arguments the models described by
+    `blocks` take, as one object: a property appears when at least one block supports the
+    input or control behind it, with the widest range, the union of listed values and the
+    registry's note as its description. Always present: `prompt`, the length (`duration_s`,
+    its alias `seconds`), `seed`, `format` (when `formats` is given) and the planner flags
+    (`planning`, `enhance_prompt`, `structure_prompt`, `auto_lyrics`, `text_planner_mode`),
+    which `MusicManager` reads for every model. A field the selected model has no channel
+    for is refused by name at generation; this schema is what a host can show before it.
+    """
+
+    blocks = list(blocks)
+    props: Dict[str, Dict[str, Any]] = {"prompt": {"type": "string"}}
+
+    def _cells(group: str, name: str) -> List[Feature]:
+        return [getattr(getattr(block, group), name) for block in blocks]
+
+    def _merge(cells: Sequence[Feature], schema: Dict[str, Any], *, exact_values: bool = True) -> Optional[Dict[str, Any]]:
+        live = [cell for cell in cells if cell.supported]
+        if not live:
+            return None
+        out = dict(schema)
+        ranges = [cell.range for cell in live if cell.range is not None]
+        if ranges and out.get("type") in ("integer", "number", ["integer", "null"], ["number", "null"]):
+            out["minimum"], out["maximum"] = min(r[0] for r in ranges), max(r[1] for r in ranges)
+            if "integer" in (out["type"] if isinstance(out["type"], list) else [out["type"]]):
+                out["minimum"], out["maximum"] = int(out["minimum"]), int(out["maximum"])
+        values: List[str] = []
+        for cell in live:
+            if isinstance(cell.values, tuple):
+                values.extend(v for v in cell.values if v not in values)
+        notes = [cell.note for cell in live if cell.note]
+        if notes:
+            out["description"] = notes[0]
+        if values and all(isinstance(cell.values, tuple) for cell in live):
+            if exact_values:
+                out["enum"] = values
+            else:
+                # Listed values a backend also reads in other spellings ("4/4" for "4"):
+                # named, not enforced.
+                out["description"] = (out.get("description", "") + f" Known values: {', '.join(values)}.").strip()
+        return out
+
+    # Inputs a request carries (audio and video inputs are not reachable through text requests).
+    for key, name, schema in (
+        ("lyrics", "lyrics", {"type": ["string", "null"]}),
+        ("vocal_language", "vocal_language", {"type": ["string", "null"]}),
+        ("negative_prompt", "negative_prompt", {"type": ["string", "null"]}),
+        ("composition_plan", "composition_plan", {"type": ["object", "null"], "additionalProperties": True}),
+    ):
+        merged = _merge(_cells("inputs", name), schema)
+        if merged is not None:
+            props[key] = merged
+    switches = [block.controls.instrumental_switch for block in blocks]
+    if any(cell.supported and cell.support != "inherent" for cell in switches):
+        props["instrumental"] = {"type": "boolean"}
+    for key, name, schema in (
+        ("positive_styles", "style_tags", {"type": ["array", "string", "null"], "items": {"type": "string"}}),
+        ("negative_styles", "negative_styles", {"type": ["array", "string", "null"], "items": {"type": "string"}}),
+        ("bpm", "tempo", {"type": ["integer", "null"]}),
+        ("keyscale", "key", {"type": ["string", "null"]}),
+        ("timesignature", "time_signature", {"type": ["string", "null"]}),
+        ("num_inference_steps", "inference_steps", {"type": ["integer", "null"], "minimum": 1}),
+        ("guidance_scale", "guidance_scale", {"type": ["number", "null"]}),
+        ("allow_early_end", "early_end", {"type": "boolean"}),
+        ("fade_out_s", "fade", {"type": ["number", "null"], "minimum": 0}),
+    ):
+        merged = _merge(_cells("controls", name), schema, exact_values=key != "timesignature")
+        if merged is not None:
+            props[key] = merged
+
+    length: Dict[str, Any] = {"type": ["number", "null"], "exclusiveMinimum": 0}
+    sets = [block.output.duration_set_s for block in blocks if block.output.duration_set_s]
+    if blocks and len(sets) == len(blocks):
+        length["enum"] = sorted({v for values in sets for v in values})
+    else:
+        maxima = [block.output.max_duration_s for block in blocks if block.output.max_duration_s is not None]
+        minima = [block.output.min_duration_s for block in blocks if block.output.min_duration_s]
+        if maxima:
+            length["maximum"] = max(maxima)
+        if minima and len(minima) == len(blocks):
+            length["minimum"] = min(minima)
+    defaults = {block.output.default_duration_s for block in blocks if block.output.default_duration_s is not None}
+    if len(defaults) == 1:
+        length["default"] = next(iter(defaults))
+    props["duration_s"] = length
+    props["seconds"] = {**length, "description": "Alias of duration_s."}
+    props["seed"] = {"type": ["integer", "null"]}
+    if formats:
+        props["format"] = {"type": "string", "enum": list(formats)}
+    props.update(
+        planning={"type": "boolean"},
+        enhance_prompt={"type": "boolean"},
+        structure_prompt={"type": "boolean"},
+        auto_lyrics={"type": "boolean"},
+        text_planner_mode={"type": "string"},
+    )
+    return {"type": "object", "additionalProperties": True, "properties": props, "required": ["prompt"]}
+
+
 def decide_request(
     caps: MusicModelCapabilities,
     request: Mapping[str, Any],
@@ -1880,6 +1982,7 @@ def render_capability_matrix(
 
 
 __all__ = [
+    "request_parameter_schema",
     "SCHEMA_VERSION",
     "SUPPORT_VALUES",
     "SUPPORTED",

@@ -4,6 +4,18 @@ All notable changes to AbstractMusic will be documented in this file.
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-25
+
+### Changed
+
+- AbstractCore plugin: each operation's `parameter_schema` (`list_operations`, `capability_catalog`)
+  is derived from the capability blocks of the models that do the task, through the new
+  `abstractmusic.capabilities.request_parameter_schema`. A field appears when a model takes it,
+  with its range, listed values and the registry's note: `bpm`, `keyscale`, `timesignature`,
+  `vocal_language`, `composition_plan`, `negative_prompt`, `allow_early_end` and `fade_out_s` are
+  offered where they apply, and `negative_styles` only where a model has a channel for it. One
+  static schema per backend listed neither the typed fields nor the refusals.
+
 ## [0.6.0] - 2026-12-25
 
 Every engine declared once (`abstractmusic.engines.ENGINES`) and read by every surface, and two
