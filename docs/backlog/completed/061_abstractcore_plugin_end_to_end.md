@@ -46,9 +46,9 @@ fields, composition plans and the engine table landed.
 
 ## Follow-ups
 
-- AbstractCore's `models download` CLI rejects the positional provider and artifact when
-  `--dry-run` follows them or when `--json` is absent (`abstractcore models --json --dry-run
-  download -- <backend> <model>` works). That parsing belongs to AbstractCore.
+- `abstractcore models download <backend> <model> [--dry-run] [--json]` accepts the plugin's
+  short names and declared models in every argument order (an earlier note of a parsing defect
+  was an invocation error on this side).
 - The root `abstractframework` profile pins still name abstractmusic 0.3.0.
 
 ## Dependencies and related tasks
