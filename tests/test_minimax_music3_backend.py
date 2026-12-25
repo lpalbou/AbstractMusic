@@ -13,6 +13,7 @@ import os
 import re
 import subprocess
 import sys
+import warnings
 import wave
 from pathlib import Path
 
@@ -3823,6 +3824,29 @@ def test_non_text_planner_fields_are_dropped_not_printed(fake_package_runtime):
         fake_package_runtime, {"prompt": {"text": "a caption"}, "lyrics": {"verse": "words"}}, auto_lyrics=True
     )
     assert "{" not in lyrics and "{" not in caption and "planner_field_not_text" in codes
+
+
+@pytest.mark.unit
+def test_planner_music_facts_the_models_cannot_take_are_dropped():
+    """A host planner is a language model: a voice description in `vocal_language`, "fast" as a
+    bpm, "sad" as a key or "waltz" as a metre is dropped at the planner boundary with one
+    warning, so the backend's own check never fails the user's request over a planner's word."""
+    from abstractmusic.prompt_planner import PLANNER_FIELD_NOT_RECOGNISED, _coerce_music_prompt_plan
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        plan = _coerce_music_prompt_plan({
+            "prompt": "a caption", "vocal_language": "female, breathy, slightly melancholic",
+            "bpm": "fast", "keyscale": "sad", "timesignature": "waltz",
+        })  # fmt: skip
+    assert (plan.vocal_language, plan.bpm, plan.keyscale, plan.timesignature) == (None, None, None, None)
+    assert PLANNER_FIELD_NOT_RECOGNISED in plan.warnings
+    messages = [str(w.message) for w in caught if PLANNER_FIELD_NOT_RECOGNISED in str(getattr(w.message, "code", ""))]
+    assert len(messages) == 1 and "'female, breathy, slightly melancholic'" in messages[0] and "'waltz'" in messages[0]
+
+    kept = _coerce_music_prompt_plan({"prompt": "a caption", "vocal_language": "French", "bpm": 92, "keyscale": "F# minor", "timesignature": "3/4"})
+    assert (kept.vocal_language, kept.bpm, kept.keyscale, kept.timesignature) == ("French", 92, "F# minor", "3/4")
+    assert PLANNER_FIELD_NOT_RECOGNISED not in kept.warnings
 
 
 @pytest.mark.unit

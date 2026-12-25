@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field, replace
-from typing import Any, Dict, List, Mapping, Optional, Protocol, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Protocol, Sequence, Tuple
 
 from .errors import CapabilityNotSupportedError, MusicRequestError
 
@@ -361,6 +361,7 @@ def _has_explicit_lyrics(value: object) -> bool:
 _PROMPT_INSTRUMENTAL_LYRICS_KEPT = "prompt_mentions_instrumental_explicit_lyrics_kept"
 PLANNER_CAPTION_REPLACED = "planner_caption_replaced_unrequested_facts"
 PLANNER_FIELD_NOT_TEXT = "planner_field_not_text"
+PLANNER_FIELD_NOT_RECOGNISED = "planner_field_not_recognised"
 
 
 class DeterministicMusicPlanner:
@@ -535,12 +536,12 @@ def validate_music_prompt_plan(request: MusicPlanningRequest, plan: MusicPromptP
     keyscale = request.keyscale if request.keyscale else plan.keyscale
     timesignature = request.timesignature if request.timesignature else plan.timesignature
     if timesignature is not None:
-        ts = str(timesignature).strip()
-        if not re.fullmatch(r"\d+(?:/\d+)?", ts):
-            raise MusicRequestError(f"timesignature must look like 4, 3 or 6/8, got {timesignature!r}.")
-        timesignature = ts
+        timesignature = _checked_timesignature(timesignature)
 
-    vocal_language = request.vocal_language if request.vocal_language else plan.vocal_language
+    # A planner's language is for sung lyrics: an instrumental request has none to sing.
+    vocal_language = request.vocal_language if request.vocal_language else (
+        None if request.instrumental else plan.vocal_language
+    )
     supplied = {
         name
         for name, value in (
@@ -1319,6 +1320,15 @@ def _format_ms(value_ms: int) -> str:
 BPM_RANGE = (20, 300)
 
 
+def _checked_timesignature(timesignature: object) -> str:
+    """"4", "3" or "6/8"; anything else is refused."""
+
+    ts = str(timesignature).strip()
+    if not re.fullmatch(r"\d+(?:/\d+)?", ts):
+        raise MusicRequestError(f"timesignature must look like 4, 3 or 6/8, got {timesignature!r}.")
+    return ts
+
+
 def _checked_bpm(bpm: object) -> int:
     """A whole number of beats per minute in 20..300. A fractional value (119.6) is
     refused, never truncated: the caller asked for a tempo the model cannot be told."""
@@ -1734,13 +1744,36 @@ def _coerce_music_prompt_plan(value: Any) -> MusicPromptPlan:
             f"The text planner returned non-text {', '.join(sorted(set(dropped_fields)))}: ignored.",
             PLANNER_FIELD_NOT_TEXT,
         )
+    # A music fact the planner wrote (a language model's text) is sent only when it is one
+    # the backends take; an invented value is dropped here, so it can never fail the request.
+    unrecognised: List[str] = []
+
+    def _fact(name: str, check: Callable[[object], object]) -> Any:
+        item = raw.get(name)
+        if item is None or (isinstance(item, str) and not item.strip()):
+            return None
+        try:
+            return check(item)
+        except Exception:
+            unrecognised.append(f"{name} {item!r}")
+            return None
+
+    vocal_language = _fact("vocal_language", lambda v: (minimax_music3_language_name(v), str(v).strip())[1])
+    bpm = _fact("bpm", _checked_bpm)
+    keyscale = _fact("keyscale", lambda v: (parse_keyscale(v), str(v).strip())[1])
+    timesignature = _fact("timesignature", _checked_timesignature)
+    if unrecognised:
+        warn_request(
+            f"The text planner returned {', '.join(unrecognised)}, which is not a value the models take: ignored.",
+            PLANNER_FIELD_NOT_RECOGNISED,
+        )
     return MusicPromptPlan(
         prompt=prompt,
         lyrics=lyrics,
-        vocal_language=_optional_str("vocal_language"),
-        bpm=int(raw["bpm"]) if raw.get("bpm") is not None else None,
-        keyscale=_optional_str("keyscale"),
-        timesignature=_optional_str("timesignature"),
+        vocal_language=vocal_language,
+        bpm=bpm,
+        keyscale=keyscale,
+        timesignature=timesignature,
         positive_styles=_tuple_str("positive_styles"),
         negative_styles=_tuple_str("negative_styles"),
         enhanced_prompt=bool(raw.get("enhanced_prompt", False)),
@@ -1751,7 +1784,9 @@ def _coerce_music_prompt_plan(value: Any) -> MusicPromptPlan:
         planner_model=_optional_str("planner_model"),
         generated_fields=_tuple_str("generated_fields"),
         confidence=confidence_f,
-        warnings=_tuple_str("warnings") + ((PLANNER_FIELD_NOT_TEXT,) if dropped_fields else ()),
+        warnings=_tuple_str("warnings")
+        + ((PLANNER_FIELD_NOT_TEXT,) if dropped_fields else ())
+        + ((PLANNER_FIELD_NOT_RECOGNISED,) if unrecognised else ()),
         composition_plan=raw.get("composition_plan"),
         raw={k: v for k, v in raw.items() if k not in _PLAN_FIELD_NAMES},
     )

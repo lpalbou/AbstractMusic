@@ -4,6 +4,12 @@ All notable changes to AbstractMusic will be documented in this file.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-25
+
+Every engine declared once (`abstractmusic.engines.ENGINES`) and read by every surface, and two
+fixes seen while generating through AbstractCore: the host's configured length is honoured, and
+a text planner's invented values no longer fail a request.
+
 ### Changed
 
 - One engine table. `abstractmusic.engines.ENGINES` declares each engine once (name, aliases,
@@ -14,6 +20,18 @@ All notable changes to AbstractMusic will be documented in this file.
   built backends are unchanged. Adding an engine is one `EngineSpec` plus its backend module.
 - `HeartMuLaBackendConfig(memory_mode="auto")` is accepted and means `resident`, as the CLI's
   `--memory-mode auto` already did for this engine.
+
+### Fixed
+
+- AbstractCore plugin: a host-configured length (`music_duration_s`, or the per-backend key such
+  as `music_acestep15_duration_s`) is the length of a request that names none, recorded as
+  `duration_source: host_config`; the model's own default applies only when neither the request
+  nor the host configuration gives one. The key was parsed before but the registry default
+  overrode it.
+- Text planner: a vocal language, bpm, key or time signature the planner wrote that the models
+  do not take (a voice description as the language, "fast" as a bpm) is dropped at the planner
+  boundary with the warning `planner_field_not_recognised`, instead of failing the request in
+  the backend's own check. A planner's vocal language is not sent for an instrumental request.
 
 ## [0.5.0] - 2026-12-24
 

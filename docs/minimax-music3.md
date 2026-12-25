@@ -397,7 +397,8 @@ similar phrasings; a planner's wording can still imply such things in other word
 quick pace", "three beats to the bar", "Spanish-language verses", or "a warm baritone carries the
 melody" on an instrumental request). The same rules apply when a plan is made without naming the
 backend and compiled for MiniMax-Music3 later, and planner fields that are not text (a dict or list
-as caption or lyrics) are dropped with a note (`planner_field_not_text`). When the planner's
+as caption or lyrics) are dropped with a note (`planner_field_not_text`), as is a vocal language,
+bpm, key or time signature the models do not take (`planner_field_not_recognised`). When the planner's
 wording was added, the result metadata records `caption_planner_enhanced: true`. `--print-plan`
 prints `Caption sent to the model:` and `Lyrics sent to the model:` with the exact text just before
 generation; the same caption is in the metadata's `caption` and in the `--metadata-out` file. When
@@ -789,6 +790,7 @@ errors (`-W error`), it is still shown and never aborts the request.
 | `mostly_silent` | After the run (warning code only): more than half of the clip was silenced; treat the take as failed. |
 | `end_signal_unreadable` | After the run (warning code only): a custom runtime's end-of-song trace could not be read; no silence was applied. |
 | `planner_field_not_text` | A planner returned a field that is not text (a dict or list as caption or lyrics); it was dropped (planner note). |
+| `planner_field_not_recognised` | A planner returned a vocal language, bpm, key or time signature the models do not take (a voice description as the language, "fast" as a bpm); it was dropped (planner note). |
 | `lyrics_long_for_duration` | More than 3.5 sung words per second (a guidance threshold above the measured sung rate): expect the song to end before the lyrics do. |
 | `lyrics_have_nothing_to_sing` | The lyrics hold only tags, cues in parentheses or symbols. |
 | `no_lyrics_instrumental` | The description asks for a voice in explicit vocal words but no lyrics were given: the piece is instrumental. |

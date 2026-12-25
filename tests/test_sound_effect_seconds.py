@@ -111,6 +111,21 @@ def test_music_without_seconds_keeps_thirty_seconds(sa3_capability):
 
 
 @pytest.mark.unit
+def test_the_hosts_configured_length_is_sent_when_the_request_gives_none(sa3_capability):
+    """`music_duration_s` (or the per-backend `music_stable-audio-3_duration_s`) is the length
+    of a request that names none, before the model's own default; a request's `seconds` wins."""
+
+    cap = sa3_capability({"music_duration_s": 12})
+    cap.generate("calm piano", task="text_to_music", model="stabilityai/stable-audio-3-small-music")
+    assert _FakeRuntime.instances[-1].calls[-1]["duration_s"] == 12.0
+    assert cap.last_metadata["duration_source"] == "host_config"
+    assert cap.last_metadata["settings_sources"]["duration_s"] == "shared config key music_duration_s"
+    cap.generate("door slam", task="text_to_audio", model="small-sfx", seconds=2)
+    assert _FakeRuntime.instances[-1].calls[-1]["duration_s"] == 2.0
+    assert cap.last_metadata["duration_source"] == "request"
+
+
+@pytest.mark.unit
 def test_duration_s_is_the_same_argument_as_seconds(sa3_capability):
     cap = sa3_capability()
     cap.generate("door slam", task="text_to_audio", model="small-sfx", duration_s=2.5)

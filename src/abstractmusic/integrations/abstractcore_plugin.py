@@ -1165,6 +1165,15 @@ class _AbstractMusicCapabilityBase:
     def _residency_kind(self) -> str:
         return str(_selected_backend_kind(str(getattr(self, "backend_id", ""))) or "").strip()
 
+    def _configured_duration(self) -> Optional[float]:
+        """The length the host configured for this backend (`music_<backend>_duration_s`, else
+        the shared `music_duration_s`); None when it set none."""
+
+        kind = self._residency_kind()
+        if kind not in _BACKEND_PREFIX:
+            return None
+        return _float_setting(self._owner, kind, "duration_s", None)
+
     def _residency_is_remote(self) -> bool:
         return self._residency_kind() in {"acemusic", "elevenlabs"}
 
@@ -2364,6 +2373,12 @@ class _AbstractMusicCapabilityBase:
         self._refuse_unresolved_preference()
         request_keys = [k for k, v in kwargs.items() if v is not None]  # before any default is filled in
         kwargs["duration_s"] = _requested_seconds(kwargs.pop("duration_s", None), kwargs.pop("seconds", None))
+        if kwargs["duration_s"] is None:
+            # No length in the request: the host's configured length (music_duration_s or the
+            # per-backend key) is the request's, before the model's own default fills the gap.
+            kwargs["duration_s"] = self._configured_duration()
+            if kwargs["duration_s"] is not None:
+                kwargs["_duration_from_host_config"] = True
         requested_model = kwargs.pop("model", None) or kwargs.pop("model_id", None) or kwargs.pop("music_model_id", None)
         kwargs.pop("model_id", None)
         kwargs.pop("music_model_id", None)
@@ -2404,6 +2419,7 @@ class _AbstractMusicCapabilityBase:
             kwargs["planning"] = str(planner_mode or "").strip().lower() not in {"0", "false", "no", "none", "off"}
         if "text_planner_mode" not in kwargs:
             kwargs["text_planner_mode"] = planner_mode
+        duration_from_host_config = bool(kwargs.pop("_duration_from_host_config", False))
         out = mm.generate_audio(str(prompt or ""), lyrics=lyrics, format=fmt, task=task_s, **kwargs)
         fmt = str((out.metadata or {}).get("format") or fmt or "") if not isinstance(out, dict) else fmt
 
@@ -2420,6 +2436,8 @@ class _AbstractMusicCapabilityBase:
             sources["model_id"] = "backend default (the shared key music_model_id names another backend's model)"
         if "duration_s" not in request_keys and self.last_metadata.get("duration_source") == "model_default":
             sources["duration_s"] = "model default (registry)"
+        if duration_from_host_config:
+            self.last_metadata["duration_source"] = "host_config"
         self.last_metadata["settings_sources"] = sources
         from .._retired_env import ignored_environment
 

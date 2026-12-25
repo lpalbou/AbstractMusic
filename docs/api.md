@@ -224,10 +224,11 @@ repositories the model loads):
 | `stable-audio-3` | small-music, small-sfx, medium | `model_config.json`, `model.safetensors`, `t5gemma-b-b-ul2/` |
 | `stable-audio` | `stabilityai/stable-audio-open-small` | `model_config.json`, `model.safetensors`, and the `t5-base` text encoder it requires (`config.json`, `model.safetensors`, `spiece.model`, `tokenizer.json`, 0.89 GB) |
 
-AbstractCore uses them for `abstractcore models download <backend> <model>` and only on that
-explicit request; AbstractCore 2.42.0 reads the mapping as the model ids and downloads none of them.
-After a download, the backend's own `provider_details` (`metadata.cached_models`) still decides
-whether the model is usable.
+AbstractCore reads them for `abstractcore models status` and `abstractcore models download
+<backend> <model>` (the backend's short name, for example `minimax-music3`), and downloads only on
+that explicit request: its presence probe reports each declared model as installed or absent with
+the plan above. After a download, the backend's own `provider_details` (`metadata.cached_models`)
+still decides whether the model is usable.
 
 A backend the AbstractCore plugin builds NEVER downloads: every local backend reads the Hugging Face
 cache only (`local_files_only=True` in each backend config), and a generation or a residency load
@@ -254,8 +255,10 @@ Diffusers backend still fetch missing files (`local_files_only` defaults to Fals
 
 `list_models` lists every model a provider declares, downloaded or not: each record's `metadata`
 carries `usable` (it can run now), `cached` (its weights are here; None for a remote service) and
-`cached_models` (the provider's verdict, as in `provider_details`). Keep the records whose
-`metadata.usable` is true for "what can run now".
+`cached_models` (the provider's verdict, as in `provider_details`). Through AbstractCore's
+`llm.music.list_models()`, `usable` and `cached` are top-level fields of each record and the
+plugin's metadata is under `raw_metadata`. Keep the records whose `usable` is true for "what can
+run now".
 
 Which backend serves a request is AbstractCore's decision:
 
@@ -304,9 +307,11 @@ Host settings are config keys, never environment variables:
   `music_text_planner_mode`, `music_text_planner_instance`, `music_text_planner_factory`.
 
 A value that cannot be used as given (unparseable, out of range) raises `MusicConfigError` naming the
-key. Plugin results record `settings_sources` (where each setting came from: the request, a
-per-backend key or a shared key) and `ignored_environment` when a configuration variable from an
-earlier version is set. Without an artifact store, `t2m` returns `GeneratedAudioBytes`: a `bytes`
+key. The length of a request that names none is the host's configured `music_duration_s` (or the
+per-backend key), else the model's own default; the result records which one as `duration_source`
+(`request`, `host_config`, `model_default` or `composition_plan`). Plugin results record
+`settings_sources` (where each setting came from: the request, a per-backend key or a shared key)
+and `ignored_environment` when a configuration variable from an earlier version is set. Without an artifact store, `t2m` returns `GeneratedAudioBytes`: a `bytes`
 subclass with `.metadata` and `.mime_type`.
 
 Sound effects and music through AbstractCore. A host calls `music.generate(prompt, task=...,
