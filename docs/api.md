@@ -764,6 +764,27 @@ progress)` is how a backend is built for a model (replace it to serve the page o
 `request_kwargs(fields, values)` the `generate_audio` keyword arguments for submitted values. The
 routes and the page are described in [Web UI](webui.md).
 
+## Engine Table
+
+`abstractmusic.engines.ENGINES` declares every engine once, as an `EngineSpec`: `name`, `title`,
+`backend_id`, the backend `module` with its `backend_class` and `config_class`, `aliases` and the
+`checkpoints` some aliases select, `remote`, `generic` (runs any checkpoint named), the install
+`extra` and `runtime_imports` per extra, `credentials` (the environment variables a remote engine
+reads) and what it `needs` (`api_key`, `base_url`), the download policy (`downloads`: `none`,
+`fetch`, `optional`, `explicit`), where the default model comes from (`default_model`: `registry`,
+`backend`, `none`, `own`), the AbstractCore `config_prefix`, the CLI `options` it reads mapped to
+its config fields, the universal `settings` (`--steps`, `--guidance-scale`) mapped to its own
+field names, the per-request `request_extras` it accepts, and whether it sings `native_lyrics`,
+states the length first (`length_line`) and what `--print-plan` shows (`sent_text`).
+
+`engine(name)` returns a spec by name, `resolve_engine_name(value)` resolves a name or alias to
+`(spec, checkpoint)`, `option_owners()` inverts the options (option to the engines that read it),
+`engine_for_backend_id(id)` finds the engine of an AbstractCore backend id, and `load_backend(name)`
+imports and returns `(backend class, config class)`. The CLI's `SUPPORTED_BACKENDS`,
+`BACKEND_ALIASES` and `ENGINE_FLAGS`, the registry's `RUNNABLE_BACKEND_KINDS`, the plugin's backend
+ids and runtime imports, the web UI's `make_manager` and the lazy exports of `abstractmusic.backends`
+are all read from the table.
+
 ## Built-In Backend Kinds
 
 | Engine | Backend class | Model | Notes |

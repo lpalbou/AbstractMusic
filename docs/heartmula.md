@@ -248,7 +248,7 @@ for every length. The 30 s and 120 s clips' signal metrics read as tonal, struct
 ## Output and metadata
 
 `generate_audio` returns a `GeneratedAsset` with WAV bytes and metadata, including: `model`,
-`codec_model`, `runtime`, `device`, `dtype`, `memory_mode`, `seed`, `seed_was_random`, `settings`,
+`codec_model`, `runtime`, `device`, `dtype`, `memory_mode` (`auto` means `resident`), `seed`, `seed_was_random`, `settings`,
 `requested_duration_s`, `duration_s`, `allow_early_end`, `ended_by_end_token`, `frames`,
 `prompt_frames`, `timings` (seconds for `ar`, `codec`, `total`), `sampling_rate` (48000),
 `channels` (2), `instrumental`, `tags` (as sent), `tag_additions` (tags appended from `--style`

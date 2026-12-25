@@ -2,6 +2,19 @@
 
 All notable changes to AbstractMusic will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- One engine table. `abstractmusic.engines.ENGINES` declares each engine once (name, aliases,
+  checkpoint aliases, backend and config classes, install extra and runtime imports, credentials,
+  download policy, default-model rule, AbstractCore config prefix, the CLI options it reads and
+  their config fields); the CLI, the REPL, the web UI, the AbstractCore plugin, the registry's
+  runnable kinds and `abstractmusic.backends` read it. The command line, its refusals and the
+  built backends are unchanged. Adding an engine is one `EngineSpec` plus its backend module.
+- `HeartMuLaBackendConfig(memory_mode="auto")` is accepted and means `resident`, as the CLI's
+  `--memory-mode auto` already did for this engine.
+
 ## [0.5.0] - 2026-12-24
 
 A local web page to try every model (`abstractmusic webui`); style words, the instrumental switch,

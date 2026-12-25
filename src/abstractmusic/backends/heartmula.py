@@ -226,6 +226,8 @@ class HeartMuLaBackendConfig:
         object.__setattr__(self, "dtype", dtype)
         object.__setattr__(self, "model_id", _canonical_model_id(self.model_id))
         mode = str(self.memory_mode or "resident").strip().lower()
+        if mode == "auto":
+            mode = "resident"  # the backend's choice: both networks stay loaded (about 14 GB)
         if mode not in MEMORY_MODES:
             raise ValueError(f"memory_mode must be one of {', '.join(MEMORY_MODES)}; got {self.memory_mode!r}.")
         object.__setattr__(self, "memory_mode", mode)

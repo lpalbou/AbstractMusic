@@ -238,7 +238,7 @@ URL. No authentication: bind another address only on a trusted network. Routes: 
 `POST /api/generate` (`model_id`, `values`), `GET /api/jobs/<id>` (`state`, `elapsed_s`,
 `progress`, `error`, `needs_download`, `clip_id`, `metadata`), `GET /api/clips/<id>`,
 `POST /api/unload`. Modules: `abstractmusic.webui.catalogue` (`model_entries`, `form_fields`,
-`request_kwargs`), `engines` (`make_manager`, one config dataclass per engine), `server`
+`request_kwargs`), `engines` (`make_manager`, built from the engine table), `server`
 (`WebUIState`, `WebUIHandler`, `create_server`, `serve`).
 
 ---
@@ -466,6 +466,12 @@ Error classes in `abstractmusic.errors`: `AbstractMusicError`, `OptionalDependen
 
 Backend kinds: `acemusic`, `elevenlabs`, `acestep`, `diffusers`, `musicgen`, `stable-audio`,
 `stable-audio-3`, `minimax-music3`.
+The engine table, `abstractmusic.engines.ENGINES`, declares every engine once (`EngineSpec`: name,
+aliases and checkpoint aliases, backend and config classes, install extra and runtime imports,
+credentials, download policy, default-model rule, AbstractCore config prefix, the CLI options it
+reads and their config fields); `engine`, `resolve_engine_name`, `option_owners`,
+`engine_for_backend_id` and `load_backend` read it, as do the CLI, REPL, web UI, plugin, registry
+constants and `abstractmusic.backends`.
 
 ---
 

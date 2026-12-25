@@ -8,6 +8,11 @@ AbstractMusic is organized around a small public contract:
   read from the registry and the cache state, jobs over `MusicManager`, on the standard library's
   HTTP server. See [Web UI](webui.md).
 - `MusicBackend`: the provider interface implemented by each engine (remote or local).
+- `abstractmusic.engines`: the engine table. One `EngineSpec` per engine declares its name,
+  aliases, backend and config classes, install extra and runtime imports, credentials, download
+  policy, the CLI options it reads and the host config prefix; the CLI, the REPL, the web UI,
+  the AbstractCore plugin, the registry's runnable kinds and `abstractmusic.backends` read it.
+  Adding an engine is one entry here plus its backend module.
 - `AudioGenerationRequest`: the normalized request (prompt, lyrics, duration, format, seed,
   the typed fields `instrumental`, `positive_styles`, `negative_styles`, `bpm`, `keyscale`,
   `timesignature`, optional composition plan, backend-specific `extra` keys).

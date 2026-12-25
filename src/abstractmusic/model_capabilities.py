@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from importlib import resources
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
+from .engines import ENGINES as _ENGINES
 from .capabilities import (
     CapabilityQuery,
     CapabilitySchemaError,
@@ -69,24 +70,13 @@ RECORD_KEYS: Tuple[str, ...] = (
 #: Keys every record must carry (the rest default as documented in `_parse_model`).
 REQUIRED_RECORD_KEYS: Tuple[str, ...] = ("id", "provider", "backend_kinds", "status", "deprecation", "capabilities")
 
-#: Backend kinds this package ships a backend for.
-RUNNABLE_BACKEND_KINDS: Tuple[str, ...] = (
-    "acemusic",
-    "elevenlabs",
-    "acestep",
-    "musicgen",
-    "stable-audio",
-    "stable-audio-3",
-    "minimax-music3",
-    "heartmula",
-    "acestep15",
-    "diffusers",
-)
+#: Backend kinds this package ships a backend for (the engine table, `abstractmusic.engines`).
+RUNNABLE_BACKEND_KINDS: Tuple[str, ...] = tuple(spec.name for spec in _ENGINES)
 #: Backend kinds named by catalogue entries that have no backend in this package.
 CATALOGUE_BACKEND_KINDS: Tuple[str, ...] = ("yue", "midi", "omni2sound-external")
 KNOWN_BACKEND_KINDS: Tuple[str, ...] = RUNNABLE_BACKEND_KINDS + CATALOGUE_BACKEND_KINDS
 #: Backends that run arbitrary checkpoints and therefore carry a generic block.
-GENERIC_BACKEND_KINDS: Tuple[str, ...] = ("diffusers",)
+GENERIC_BACKEND_KINDS: Tuple[str, ...] = tuple(spec.name for spec in _ENGINES if spec.generic)
 
 #: Status prefixes of entries this package can run.
 RUNNABLE_STATUS_PREFIXES: Tuple[str, ...] = (

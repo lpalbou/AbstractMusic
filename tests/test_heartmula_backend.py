@@ -165,7 +165,7 @@ def _wav(data: bytes):
         ("runtime", "mlx", "runtime must be one of"),
         ("device", "tpu", "device must be one of"),
         ("model_id", "MiniMaxAI/MiniMax-Music3", "runs HeartMuLa/HeartMuLa-oss-3B-happy-new-year only"),
-        ("memory_mode", "auto", "memory_mode must be one of"),
+        ("memory_mode", "lazy", "memory_mode must be one of"),
         ("duration_s", 481, "duration_s must be in"),
         ("guidance_scale", 0.5, "cfg_scale must be >= 1"),
         ("top_k", 0, "top_k must be an integer >= 1"),
@@ -176,6 +176,14 @@ def test_config_refuses_what_it_cannot_run(field, value, needle):
 
     with pytest.raises(ValueError, match=needle):
         HeartMuLaBackendConfig(**{field: value})
+
+
+@pytest.mark.unit
+def test_memory_mode_auto_is_the_backends_choice_resident():
+    from abstractmusic.backends.heartmula import HeartMuLaBackendConfig
+
+    assert HeartMuLaBackendConfig(memory_mode="auto").memory_mode == "resident"
+    assert HeartMuLaBackendConfig().memory_mode == "resident"
 
 
 @pytest.mark.unit

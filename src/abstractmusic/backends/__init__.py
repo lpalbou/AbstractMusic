@@ -32,44 +32,14 @@ __all__ = [
 
 
 def __getattr__(name: str):
-    if name in {"AceMusicBackend", "AceMusicBackendConfig"}:
-        from .acemusic import AceMusicBackend, AceMusicBackendConfig
+    """Backend and config classes import on first use, through the engine table, so importing
+    this package pulls no runtime (Torch, Diffusers, ...)."""
 
-        return AceMusicBackend if name == "AceMusicBackend" else AceMusicBackendConfig
-    if name in {"ElevenLabsMusicBackend", "ElevenLabsMusicBackendConfig"}:
-        from .elevenlabs_music import ElevenLabsMusicBackend, ElevenLabsMusicBackendConfig
+    import importlib
 
-        return ElevenLabsMusicBackend if name == "ElevenLabsMusicBackend" else ElevenLabsMusicBackendConfig
-    if name in {"AceStepBackend", "AceStepBackendConfig"}:
-        from .acestep import AceStepBackend, AceStepBackendConfig
+    from ..engines import ENGINES
 
-        return AceStepBackend if name == "AceStepBackend" else AceStepBackendConfig
-    if name in {"DiffusersAudioBackend", "DiffusersAudioBackendConfig"}:
-        from .diffusers_audio import DiffusersAudioBackend, DiffusersAudioBackendConfig
-
-        return DiffusersAudioBackend if name == "DiffusersAudioBackend" else DiffusersAudioBackendConfig
-    if name in {"MusicGenBackend", "MusicGenBackendConfig"}:
-        from .musicgen import MusicGenBackend, MusicGenBackendConfig
-
-        return MusicGenBackend if name == "MusicGenBackend" else MusicGenBackendConfig
-    if name in {"StableAudioBackend", "StableAudioBackendConfig"}:
-        from .stable_audio import StableAudioBackend, StableAudioBackendConfig
-
-        return StableAudioBackend if name == "StableAudioBackend" else StableAudioBackendConfig
-    if name in {"StableAudio3Backend", "StableAudio3BackendConfig"}:
-        from .stable_audio_3 import StableAudio3Backend, StableAudio3BackendConfig
-
-        return StableAudio3Backend if name == "StableAudio3Backend" else StableAudio3BackendConfig
-    if name in {"MiniMaxMusic3Backend", "MiniMaxMusic3BackendConfig"}:
-        from .minimax_music3 import MiniMaxMusic3Backend, MiniMaxMusic3BackendConfig
-
-        return MiniMaxMusic3Backend if name == "MiniMaxMusic3Backend" else MiniMaxMusic3BackendConfig
-    if name in {"HeartMuLaBackend", "HeartMuLaBackendConfig"}:
-        from .heartmula import HeartMuLaBackend, HeartMuLaBackendConfig
-
-        return HeartMuLaBackend if name == "HeartMuLaBackend" else HeartMuLaBackendConfig
-    if name in {"AceStep15Backend", "AceStep15BackendConfig"}:
-        from .acestep15 import AceStep15Backend, AceStep15BackendConfig
-
-        return AceStep15Backend if name == "AceStep15Backend" else AceStep15BackendConfig
+    for spec in ENGINES:
+        if name in {spec.backend_class, spec.config_class}:
+            return getattr(importlib.import_module(spec.module), name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

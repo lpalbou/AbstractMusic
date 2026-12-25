@@ -32,6 +32,7 @@ from pathlib import Path
 from collections.abc import Mapping
 from typing import Any, Callable, Dict, FrozenSet, List, Optional, Tuple
 
+from ..engines import ENGINES as _ENGINES
 from ..artifacts import RuntimeArtifactStoreAdapter
 from ..availability import RemoteEndpoint, SnapshotCheck, cached_model_ids, is_model_cached, probe_endpoints, snapshot_dirs
 from ..errors import AbstractMusicError, CapabilityNotSupportedError, ModelWeightsMissingError, MusicConfigError
@@ -55,17 +56,9 @@ _TASK_ALIASES = {
     "sound_generation": "text_to_audio",
 }
 
-_BACKEND_ID_TO_KIND = {
-    "abstractmusic:acemusic": "acemusic",
-    "abstractmusic:elevenlabs-music": "elevenlabs",
-    "abstractmusic:acestep": "acestep",
-    "abstractmusic:stable-audio": "stable-audio",
-    "abstractmusic:stable-audio-3": "stable-audio-3",
-    "abstractmusic:minimax-music3": "minimax-music3",
-    "abstractmusic:heartmula": "heartmula",
-    "abstractmusic:acestep15": "acestep15",
-    "abstractmusic:diffusers": "diffusers",
-}
+#: The engines this plugin exposes as backends (the engine table, `abstractmusic.engines`; an
+#: engine without a host config prefix, MusicGen, is catalogue knowledge only).
+_BACKEND_ID_TO_KIND = {spec.backend_id: spec.name for spec in _ENGINES if spec.in_plugin}
 
 _BACKEND_KIND_TO_ID = {kind: backend_id for backend_id, kind in _BACKEND_ID_TO_KIND.items()}
 
@@ -74,7 +67,7 @@ _BACKEND_KIND_TO_ID = {kind: backend_id for backend_id, kind in _BACKEND_ID_TO_K
 # Diffusers model_index.json). They stay in the registry as provider knowledge
 # but must never be offered as runnable.
 
-_REMOTE_BACKEND_KINDS = frozenset({"acemusic", "elevenlabs"})
+_REMOTE_BACKEND_KINDS = frozenset(spec.name for spec in _ENGINES if spec.remote)
 
 #: The hosted ACE Music service retired the API the `acemusic` backend speaks (HTTP 410 on
 #: /v1/chat/completions and /v1/models, 2026-12-02); the protocol lives on in self-hosted
@@ -127,31 +120,10 @@ class _ProviderState:
     configured_model_id: Optional[str] = None
     latency_ms: Optional[int] = None
 
-_RUNTIME_IMPORTS_BY_EXTRA = {
-    "remote": (),
-    "acestep": ("torch", "numpy", "diffusers", "transformers", "accelerate", "safetensors", "huggingface_hub"),
-    "diffusers": ("torch", "numpy", "diffusers", "transformers", "accelerate", "safetensors", "huggingface_hub"),
-    "musicgen": ("torch", "transformers", "safetensors", "huggingface_hub"),
-    "stable-audio": (
-        "torch",
-        "torchaudio",
-        "numpy",
-        "transformers",
-        "safetensors",
-        "huggingface_hub",
-        "einops",
-        "einops_exts",
-        "alias_free_torch",
-        "vector_quantize_pytorch",
-        "pywt",
-    ),
-    "stable-audio-3": ("torch", "transformers", "safetensors", "huggingface_hub", "einops"),
-    # MiniMax-Music3 runs on either runtime; `_runtime_installed` accepts either set.
-    "minimax-music3": ("numpy", "torch", "safetensors", "tokenizers", "huggingface_hub"),
-    "minimax-music3-mlx": ("mlx", "numpy", "tokenizers", "huggingface_hub"),
-    "heartmula": ("numpy", "torch", "safetensors", "tokenizers", "huggingface_hub"),
-    "acestep15": ("numpy", "torch", "safetensors", "tokenizers", "huggingface_hub"),
-}
+#: Top-level modules each install extra brings, from the engine table (`remote`: none).
+_RUNTIME_IMPORTS_BY_EXTRA: Dict[str, Tuple[str, ...]] = {"remote": ()}
+for _spec in _ENGINES:
+    _RUNTIME_IMPORTS_BY_EXTRA.update({extra: tuple(names) for extra, names in _spec.runtime_imports.items()})
 
 _MINIMAX_MUSIC3_MODEL_ID = "MiniMaxAI/MiniMax-Music3"
 
@@ -333,17 +305,7 @@ def _require_model_id(owner: Any, kind: Optional[str] = None) -> str:
 #: Per-backend key prefix: `music_<prefix>_<name>` applies to that backend only and wins over
 #: the shared `music_<name>`. Host config only: environment variables configure nothing
 #: (credentials excepted; see abstractmusic._retired_env).
-_BACKEND_PREFIX = {
-    "acemusic": "acemusic",
-    "elevenlabs": "elevenlabs",
-    "acestep": "acestep",
-    "diffusers": "diffusers",
-    "stable-audio": "stable_audio",
-    "stable-audio-3": "stable_audio_3",
-    "minimax-music3": "minimax",
-    "heartmula": "heartmula",
-    "acestep15": "acestep15",
-}
+_BACKEND_PREFIX = {spec.name: spec.config_prefix for spec in _ENGINES if spec.in_plugin}
 
 
 def _blank(value: Any) -> bool:
@@ -3092,7 +3054,7 @@ def declared_models() -> Dict[str, Tuple[str, ...]]:
 
 
 #: Backend kinds that are remote services: nothing to download, `remote=True` in their declaration.
-_REMOTE_KINDS = frozenset({"acemusic", "elevenlabs"})
+_REMOTE_KINDS = _REMOTE_BACKEND_KINDS
 
 
 def _model_download(kind: str, model_id: str) -> Optional[Dict[str, Any]]:
