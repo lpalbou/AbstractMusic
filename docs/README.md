@@ -6,8 +6,8 @@ what happens to a request; there is no default engine, and environment variables
 only. The base install stays lightweight; extras add local model runtimes for Apple or GPU machines.
 A local web page (`abstractmusic webui`) lets you try every model; style words, the instrumental
 switch, tempo, key and time signature are typed request fields; composition plans work on every
-song model; ACE-Step 1.5 (MIT) and HeartMuLa (Apache-2.0) sing lyrics on the package's own PyTorch
-runtimes. The [changelog](https://github.com/lpalbou/AbstractMusic/blob/main/CHANGELOG.md) lists
+song model; ACE-Step 1.5 (MIT) and HeartMuLa (Apache-2.0) sing lyrics and MOSS-SoundEffect
+(Apache-2.0) makes sound effects on the package's own PyTorch runtimes. The [changelog](https://github.com/lpalbou/AbstractMusic/blob/main/CHANGELOG.md) lists
 each release's changes and, for each changed call, what to do instead.
 
 Core docs:
@@ -29,7 +29,8 @@ Core docs:
 - [Models](models.md): each model in prose, licences, and precision policy.
 - [FAQ](faq.md): recurring questions and limits.
 - [Troubleshooting](troubleshooting.md): the refusals and errors you can meet, each with its fix,
-  including the MiniMax-Music3, HeartMuLa and ACE-Step 1.5 ones.
+  including the MiniMax-Music3, HeartMuLa, ACE-Step 1.5 and MOSS-SoundEffect ones.
+
 Topic deep dives:
 
 - [MiniMax-Music3](minimax-music3.md): songs with sung vocals or instrumentals up to 6 minutes
@@ -48,6 +49,11 @@ Topic deep dives:
   download (model, codec, tokenizer), first song, tags and lyrics, instrumental pieces, duration and
   early end, seeds, settings, devices and precision, memory modes, measured performance, metadata,
   limits, AbstractCore keys and licence.
+- [MOSS-SoundEffect](moss-soundeffect.md): Apache-2.0 sound effects from a description in English
+  or Chinese, 0.1 to 30 s at 48 kHz mono, with a negative prompt and a guidance scale, on
+  AbstractMusic's own PyTorch runtime: install, the 11.2 GB download, first clip, writing the
+  description, negative prompt and guidance, duration, seeds, settings (steps, guidance, shift),
+  devices and precision, measured performance, metadata, limits, AbstractCore keys and licence.
 
 For AI agents:
 

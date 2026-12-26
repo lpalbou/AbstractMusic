@@ -36,8 +36,9 @@ ERROR: --runtime ('mlx') does not apply to engine acestep: only minimax-music3 r
 
 An option you gave is read only by other engines. Remove it, or choose an engine that reads it. For
 example `--lm-bits` and the MiniMax-Music3 tail options are read only by `minimax-music3`;
-`--runtime` by `minimax-music3`, `heartmula` and `acestep15`; `--memory-mode` by `minimax-music3`
-and `heartmula`; `--device` and `--dtype` only by local engines; `--shift` by `acestep` and `acestep15`;
+`--runtime` by `minimax-music3`, `heartmula`, `acestep15` and `moss-soundeffect`; `--memory-mode` by
+`minimax-music3` and `heartmula`; `--device` and `--dtype` only by local engines; `--shift` by
+`acestep`, `acestep15` and `moss-soundeffect`;
 `--composition-mode` and the `--elevenlabs-*` options only by `elevenlabs`; `--acemusic-*` only by
 `acemusic`.
 
@@ -544,6 +545,68 @@ duration. The CPU in float32 is far slower.
 A sustained GPU load throttles the machine, so long songs run slower per second than short ones.
 `--guidance-scale 1` halves the autoregressive stage (no classifier-free guidance; the tags are
 followed less closely).
+
+## MOSS-SoundEffect
+
+Usage, limits and measurements are in [MOSS-SoundEffect](moss-soundeffect.md). The run line
+(`run: backend=abstractmusic:moss-soundeffect ... runtime=torch device=... dtype=...`) tells you
+where a generation ran.
+
+### "MOSS-SoundEffect weights are not complete on this machine"
+
+The 11.2 GB of weights (eleven files of `OpenMOSS-Team/MOSS-SoundEffect-v2.0`: the transformer, the
+VAE checkpoint, the Qwen3-1.7B text encoder, the tokenizer and the configs) are downloaded only when
+you ask. Run once with `--download` (REPL: `/download on`; Python:
+`MossSoundEffectBackendConfig(local_files_only=False)`). The error names the missing files and the
+cache directory; an interrupted download resumes with the same command. Through AbstractCore,
+`provider_details(...)` reports `no-local-weights` for `moss-soundeffect` until the eleven files are
+in the cache; fetch them with the CLI or, with AbstractCore 2.43.0 or later,
+`abstractcore models download moss-soundeffect OpenMOSS-Team/MOSS-SoundEffect-v2.0`.
+
+### "Optional dependency missing: torch"
+
+Install the extra: `pip install "abstractmusic[moss-soundeffect]"`. `--runtime mlx` is refused: this
+model has a PyTorch runtime only.
+
+### "runs OpenMOSS-Team/MOSS-SoundEffect-v2.0 only"
+
+`moss-soundeffect` runs that repository only (or a local directory laid out like it, in Python);
+another `--model-id` is refused before anything loads.
+
+### The request is refused before generation
+
+Lyrics, `--instrumental`, a composition plan, `--bpm`, `--keyscale`, `--timesignature`,
+`--vocal-language`, `--negative-style`, `--min-duration`, a format other than `wav`, a
+`--sample-rate` other than 48000, a duration over 30 s or under 0.1 s, a `--task` other than
+`text_to_audio` and a blank prompt are refused by name: the model makes one sound effect from one
+description. `--steps` is 1 to 500, `--guidance-scale` 1 to 20 and `--shift` 1 to 20.
+
+### "The description is N tokens; MOSS-SoundEffect reads at most 512"
+
+The description with its duration tag may hold 512 tokens, and so may the negative prompt; both
+are counted with the model's tokenizer before any weights load. Shorten the text: one or two plain
+sentences describe a sound best.
+
+### "ran out of memory"
+
+The three networks hold about 6.6 GB on a GPU in bfloat16, and a request adds the activations of
+the 1500-frame latent (the Metal driver held 12.4 GB at the peak on an Apple M5 Max). Every request
+renders the full 30 s latent, so a shorter duration does not help; close other GPU jobs, or
+`--guidance-scale 1` to halve the batch. `--dtype float32` doubles the transformers' size and is
+for the CPU.
+
+### "non-finite audio" or a numerical error
+
+The run is stopped and no audio is written. Try `--dtype float32` or another `--device`; `float16`
+is refused because the transformer overflows in it.
+
+### A clip takes a minute
+
+That is the model: 100 Euler steps over the 30 s latent, with the conditional and the unconditional
+velocity in one batched pass, take 62 to 64 s on an Apple M5 Max in bfloat16, whatever the requested
+length. `--steps 50` halves the time, `--guidance-scale 1` halves the work of each step (and
+disables the negative prompt). The first request after a load spends one more second compiling GPU
+shaders.
 
 ## ACE-Step 1.5
 

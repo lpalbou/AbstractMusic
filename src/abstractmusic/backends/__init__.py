@@ -28,6 +28,8 @@ __all__ = [
     "HeartMuLaBackendConfig",
     "AceStep15Backend",
     "AceStep15BackendConfig",
+    "MossSoundEffectBackend",
+    "MossSoundEffectBackendConfig",
 ]
 
 

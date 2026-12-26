@@ -52,6 +52,7 @@ flowchart TB
         MINIMAX["Local<br/>minimax-music3"]
         HEART["Local<br/>heartmula"]
         ACE15["Local<br/>acestep15"]
+        MOSS["Local<br/>moss-soundeffect"]
     end
 
     subgraph runtimes ["AbstractMusic-owned runtimes"]
@@ -60,6 +61,7 @@ flowchart TB
         MLX["MLX runtime<br/>Apple silicon"]
         HCONTRACT["abstractmusic.runtimes.heartmula<br/>contract + torch runtime<br/>CUDA, MPS, CPU"]
         A15CONTRACT["abstractmusic.runtimes.acestep15<br/>contract + torch runtime<br/>CUDA, MPS, CPU"]
+        MOSSCONTRACT["abstractmusic.runtimes.moss_soundeffect<br/>contract + torch runtime<br/>CUDA, MPS, CPU"]
     end
 
     WEIGHTS[("Published weights<br/>Hugging Face cache")]
@@ -85,18 +87,26 @@ flowchart TB
     REQUEST --> LOCAL
     REQUEST --> MINIMAX
     REQUEST --> HEART
+    REQUEST --> ACE15
+    REQUEST --> MOSS
     MINIMAX --> CONTRACT
     CONTRACT --> TORCH
     CONTRACT --> MLX
     HEART --> HCONTRACT
+    ACE15 --> A15CONTRACT
+    MOSS --> MOSSCONTRACT
     TORCH --> WEIGHTS
     MLX --> WEIGHTS
     HCONTRACT --> WEIGHTS
+    A15CONTRACT --> WEIGHTS
+    MOSSCONTRACT --> WEIGHTS
     LOCAL --> WEIGHTS
     REMOTE --> ASSET
     LOCAL --> ASSET
     MINIMAX --> ASSET
     HEART --> ASSET
+    ACE15 --> ASSET
+    MOSS --> ASSET
     ASSET --> STORE
 ```
 
@@ -169,7 +179,15 @@ templates, limits, the shifted Euler schedule and the wavelet-domain correction 
 `torch_modules` (the Qwen3 encoder, the condition encoders, the diffusion transformer with its
 alternating sliding and full attention, the Oobleck decoder, the Haar wavelet correction),
 `torch_runtime` (PyTorch on CUDA, MPS or CPU; tiled VAE decoding) and `weights` (one repository,
-nine files). Primitives the families share (RMSNorm, rotary embeddings, attention, weight-norm
+nine files). The fourth family is `abstractmusic.runtimes.moss_soundeffect`, which runs
+`OpenMOSS-Team/MOSS-SoundEffect-v2.0` (a flow-matching diffusion transformer, a Qwen3-1.7B text
+encoder and a DAC-VAE decoder) for sound effects: `contract` (the prompt cleaning and duration tag,
+limits, the shifted Euler schedule, the fingerprint of the published tokenizer), `torch_modules`
+(the diffusion transformer with self- and cross-attention and adaptive layer norms, the DAC decoder
+with weight-norm folding and snake activations), `torch_runtime` (PyTorch on CUDA, MPS or CPU;
+batched classifier-free guidance; the VAE checkpoint read with weights-only unpickling) and
+`weights` (one repository, eleven files). The Qwen3 decoder the ACE-Step 1.5 and MOSS-SoundEffect
+families share lives in `abstractmusic.runtimes.torch_qwen3`. Primitives the families share (RMSNorm, rotary embeddings, attention, weight-norm
 folding, a KV cache, safetensors readers and parameter assignment) live in
 `abstractmusic.runtimes.torch_common`.
 Every tensor a runtime reads is checked against the checkpoint headers before any weights load; a
@@ -215,7 +233,8 @@ copies of the weights. See
 [MiniMax-Music3](minimax-music3.md) for usage and measurements. HeartMuLa has the same two memory
 modes without `auto` (`resident` is the default) and the same per-process lock; see
 [HeartMuLa](heartmula.md). ACE-Step 1.5 keeps its four networks resident (5.5 GB in bfloat16) under
-the same lock; see [ACE-Step 1.5](acestep15.md).
+the same lock; see [ACE-Step 1.5](acestep15.md). MOSS-SoundEffect keeps its three networks resident
+(6.6 GB in bfloat16) under the same lock; see [MOSS-SoundEffect](moss-soundeffect.md).
 
 ## Discovery Flow
 
@@ -319,8 +338,9 @@ Heavy runtime stacks are imported lazily. The base package holds contracts, mana
 helpers, the CLI and plugin shells, the registry, and standard-library remote clients (ElevenLabs
 Music, and the ACE-Step chat-completions protocol of self-hosted ACE-Step API servers). Local
 engines live behind explicit extras such as `acestep`, `stable-audio`, `stable-audio-3`,
-`musicgen`, `minimax-music3`, `minimax-music3-mlx`, `heartmula`, `acestep15`, `diffusers`, `apple`,
-`gpu`, `all-apple`, and `all-gpu`. The `minimax-music3`, `heartmula` and `acestep15` extras install only NumPy, Torch,
+`musicgen`, `minimax-music3`, `minimax-music3-mlx`, `heartmula`, `acestep15`, `moss-soundeffect`,
+`diffusers`, `apple`, `gpu`, `all-apple`, and `all-gpu`. The `minimax-music3`, `heartmula`, `acestep15`
+and `moss-soundeffect` extras install only NumPy, Torch,
 Safetensors, Tokenizers, and Hugging Face Hub for the torch runtimes; `minimax-music3-mlx` installs
 MLX (macOS arm64 only), NumPy, Tokenizers, and Hugging Face Hub. Stable Audio Open Small and Stable Audio 3 run on inference
 code bundled under `abstractmusic.vendor` (modified copies of Stability AI's MIT-licensed code), so
@@ -354,6 +374,12 @@ in float32 on the CPU, the VAE decoder always in float32; float16 is refused and
 are an error. On Apple MPS, bfloat16 attention uses an explicit causal mask (torch 2.12), so the
 text encoder's outputs there match the CPU's.
 
+`moss-soundeffect` follows the same rule: its text encoder and diffusion transformer run in
+bfloat16 on CUDA or MPS and in float32 on the CPU, with the timestep MLPs, modulation tables and
+layer norms kept in float32 as the reference evaluates them, and its VAE decoder always in float32;
+float16 is refused and non-finite values are an error. The output is written as the decoder
+renders it, without normalisation.
+
 ## Discovery Of Partially Downloaded Repositories
 
 Some model repositories are downloaded partially by design. For `MiniMaxAI/MiniMax-Music3`,
@@ -364,6 +390,7 @@ local model is checked the same way against its own declared download (its files
 Diffusers pipeline, the repositories it requires). HeartMuLa declares its model files and the two
 repositories it requires (codec and tokenizer), so a missing codec is reported the same way;
 ACE-Step 1.5 declares its nine files, so the repository's unused language-model folder is neither
-fetched nor required. The
+fetched nor required; MOSS-SoundEffect declares its eleven files, so the tokenizer's redundant
+vocabulary files and the README are not fetched. The
 MiniMax-Music3 provider counts as installed when either of its runtimes is: the torch extra on any
 platform, or the MLX extra on Apple silicon.

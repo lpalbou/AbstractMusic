@@ -1655,6 +1655,353 @@
       }
     },
     {
+      "id": "OpenMOSS-Team/MOSS-SoundEffect-v2.0",
+      "provider": "OpenMOSS",
+      "backend_kinds": ["moss-soundeffect"],
+      "recommended": true,
+      "default_for_backend": true,
+      "status": "smoke-validated-mps-bf16",
+      "caption_sensitive": false,
+      "official_8bit_available": false,
+      "preferred_precision": "bfloat16 for the text encoder and the diffusion transformer on CUDA and MPS (float32 on the CPU), float32 for the VAE decoder; float16 refused",
+      "dependency_extra": "moss-soundeffect",
+      "dependency_extras": ["moss-soundeffect"],
+      "source_url": "https://huggingface.co/OpenMOSS-Team/MOSS-SoundEffect-v2.0",
+      "notes": "MOSS-SoundEffect v2.0 (OpenMOSS / MOSS AI, Apache-2.0): a 1.3B diffusion transformer trained with flow matching, a DAC-VAE and a Qwen3-1.7B text encoder; a natural-language description to a sound effect (environments, urban scenes, animals and creatures, human actions, short percussive or musical clips), 48 kHz mono, 0.1 to 30 s, English and Chinese prompts. 11.2 GB in one repository, downloaded only on explicit request. AbstractMusic owns the inference runtime under abstractmusic.runtimes.moss_soundeffect (PyTorch on CUDA, MPS and CPU; numpy, safetensors and tokenizers; no diffusers, transformers, audiotools or upstream code): the description plus the duration tag through the text encoder, zero-padded to 512 positions as the model was trained; 100 Euler steps (default) on the shift-5 flow-matching schedule with classifier-free guidance 4 (the conditional and the unconditional pass batched); the whole 30 s latent (1500 frames at 50 Hz) is rendered for every request and the audio cut to the requested length, as the reference does. Validated on real weights against the reference implementation in float32 (see docs/moss-soundeffect.md). The VAE checkpoint is read with weights-only unpickling (a state dict and its metadata; no code is executed).",
+      "deprecation": null,
+      "capabilities": {
+        "schema_version": 1,
+        "tasks": ["text_to_audio"],
+        "inputs": {
+          "prompt": {
+            "support": "native",
+            "range": null,
+            "default": null,
+            "values": null,
+            "adherence": null,
+            "requires": null,
+            "excludes": null,
+            "model_supports": null,
+            "note": "The description of the sound, English or Chinese (the training captions' languages); the runtime appends the duration tag ' duration: <seconds>s' the model was trained with."
+          },
+          "lyrics": {
+            "support": "unsupported",
+            "range": null,
+            "default": null,
+            "values": null,
+            "adherence": null,
+            "requires": null,
+            "excludes": null,
+            "model_supports": null,
+            "note": "Refused by the backend: a sound-effect model, no lyrics input."
+          },
+          "section_tags": {
+            "support": "unsupported",
+            "range": null,
+            "default": null,
+            "values": null,
+            "adherence": null,
+            "requires": null,
+            "excludes": null,
+            "model_supports": null,
+            "note": null
+          },
+          "vocal_language": {
+            "support": "unsupported",
+            "range": null,
+            "default": null,
+            "values": null,
+            "adherence": null,
+            "requires": null,
+            "excludes": null,
+            "model_supports": null,
+            "note": "Refused by the backend (an unused request field) and by MusicManager."
+          },
+          "negative_prompt": {
+            "support": "native",
+            "range": null,
+            "default": null,
+            "values": null,
+            "adherence": null,
+            "requires": null,
+            "excludes": null,
+            "model_supports": null,
+            "note": "Encoded like the prompt and used as the unconditional context of classifier-free guidance (the reference's negative_prompt; empty by default, which the runtime encodes as 512 zero vectors without a forward pass). Has no effect at guidance_scale 1."
+          },
+          "reference_audio": {
+            "support": "unsupported",
+            "range": null,
+            "default": null,
+            "values": null,
+            "adherence": null,
+            "requires": null,
+            "excludes": null,
+            "model_supports": null,
+            "note": null
+          },
+          "source_audio": {
+            "support": "unsupported",
+            "range": null,
+            "default": null,
+            "values": null,
+            "adherence": null,
+            "requires": null,
+            "excludes": null,
+            "model_supports": true,
+            "note": "The pipeline can start from an input audio or latent (audio-to-audio); not implemented here."
+          },
+          "video": {
+            "support": "unsupported",
+            "range": null,
+            "default": null,
+            "values": null,
+            "adherence": null,
+            "requires": null,
+            "excludes": null,
+            "model_supports": null,
+            "note": null
+          },
+          "composition_plan": {
+            "support": "unsupported",
+            "range": null,
+            "default": null,
+            "values": null,
+            "adherence": null,
+            "requires": null,
+            "excludes": null,
+            "model_supports": null,
+            "note": "Refused by the backend: one description, one sound effect."
+          }
+        },
+        "content": {
+          "vocals": {
+            "support": "unsupported",
+            "how": null,
+            "values": null,
+            "note": "A sound-effect model: no sung words. 'Human actions' covers non-speech vocalisations (the model card)."
+          },
+          "instrumental": {
+            "support": "supported",
+            "how": "the description",
+            "values": null,
+            "note": "'Short musical/percussive clips' are among the trained categories (the model card); it is not a music model."
+          }
+        },
+        "output": {
+          "formats": ["wav"],
+          "sample_rates_hz": [48000],
+          "channels": 1,
+          "max_duration_s": 30,
+          "min_duration_s": 0.1,
+          "default_duration_s": 10,
+          "duration_semantics": "exact",
+          "duration_semantics_by_format": null,
+          "duration_set_s": null,
+          "note": "The result has the requested length, rounded to a tenth of a second (the precision of the duration tag the model reads): 48 kHz mono. The model always denoises the latent of a whole 30 s clip (model_index.json max_inference_seconds, the reference's fixed-size latent) and the audio is cut, so a 1 s clip costs as much compute as a 30 s one."
+        },
+        "controls": {
+          "seed": {
+            "support": "native",
+            "range": [0, 4294967295],
+            "default": null,
+            "values": null,
+            "adherence": null,
+            "requires": null,
+            "excludes": null,
+            "model_supports": null,
+            "note": "Random when not given, reported in the metadata; the noise is drawn on the CPU from one generator, so a seed reproduces across devices of the same dtype policy."
+          },
+          "inference_steps": {
+            "support": "native",
+            "range": [1, 500],
+            "default": 100,
+            "values": null,
+            "adherence": null,
+            "requires": null,
+            "excludes": null,
+            "model_supports": null,
+            "note": "Euler steps on the shifted flow-matching schedule; 100 is the reference's default and recommendation."
+          },
+          "guidance_scale": {
+            "support": "native",
+            "range": [1, 20],
+            "default": 4.0,
+            "values": null,
+            "adherence": null,
+            "requires": null,
+            "excludes": null,
+            "model_supports": null,
+            "note": "Classifier-free guidance between the conditional and the unconditional (negative or empty prompt) velocity; 4.0 is the reference's default. 1 disables the unconditional pass."
+          },
+          "tempo": {
+            "support": "unsupported",
+            "range": null,
+            "default": null,
+            "values": null,
+            "adherence": null,
+            "requires": null,
+            "excludes": null,
+            "model_supports": null,
+            "note": "Refused by the backend (an unused request field) and by MusicManager."
+          },
+          "key": {
+            "support": "unsupported",
+            "range": null,
+            "default": null,
+            "values": null,
+            "adherence": null,
+            "requires": null,
+            "excludes": null,
+            "model_supports": null,
+            "note": "Refused by the backend (an unused request field) and by MusicManager."
+          },
+          "time_signature": {
+            "support": "unsupported",
+            "range": null,
+            "default": null,
+            "values": null,
+            "adherence": null,
+            "requires": null,
+            "excludes": null,
+            "model_supports": null,
+            "note": "Refused by the backend (an unused request field) and by MusicManager."
+          },
+          "style_tags": {
+            "support": "native",
+            "range": null,
+            "default": null,
+            "values": null,
+            "adherence": null,
+            "requires": null,
+            "excludes": null,
+            "model_supports": null,
+            "note": "Explicit styles (positive_styles) are appended to the description."
+          },
+          "negative_styles": {
+            "support": "unsupported",
+            "range": null,
+            "default": null,
+            "values": null,
+            "adherence": null,
+            "requires": null,
+            "excludes": null,
+            "model_supports": null,
+            "note": "negative_styles are an input of the planning step; the model's negative input is negative_prompt."
+          },
+          "structure": {
+            "support": "unsupported",
+            "range": null,
+            "default": null,
+            "values": null,
+            "adherence": null,
+            "requires": null,
+            "excludes": null,
+            "model_supports": null,
+            "note": null
+          },
+          "instrumental_switch": {
+            "support": "unsupported",
+            "range": null,
+            "default": null,
+            "values": null,
+            "adherence": null,
+            "requires": null,
+            "excludes": null,
+            "model_supports": null,
+            "note": "instrumental=True is refused by the backend; the model has no lyrics input."
+          },
+          "early_end": {
+            "support": "unsupported",
+            "range": null,
+            "default": null,
+            "values": null,
+            "adherence": null,
+            "requires": null,
+            "excludes": null,
+            "model_supports": null,
+            "note": "The length is exact; the model has no end decision."
+          },
+          "fade": {
+            "support": "unsupported",
+            "range": null,
+            "default": null,
+            "values": null,
+            "adherence": null,
+            "requires": null,
+            "excludes": null,
+            "model_supports": null,
+            "note": "No fade is applied; the clip ends where the requested samples end."
+          }
+        },
+        "limits": {
+          "prompt": {
+            "max": 512,
+            "unit": "tokens",
+            "overflow": "refused",
+            "note": "The description with its duration tag, tokenized by the Qwen2 tokenizer, must stay within 512 tokens (the reference's text_len: it pads or cuts to 512; refused here, never cut). The negative prompt has the same limit."
+          },
+          "lyrics": {
+            "max": null,
+            "unit": null,
+            "overflow": null,
+            "note": null
+          },
+          "lyrics_words_per_second": {
+            "range": null,
+            "max": null,
+            "note": null
+          }
+        },
+        "runtime": {
+          "location": "local",
+          "runtimes": {
+            "torch": ["cuda", "mps", "cpu"]
+          },
+          "validated_devices": ["mps"],
+          "download_gb": 11.23,
+          "memory_gb": {
+            "resident_bfloat16": 6.6
+          },
+          "memory_measured_on": "Apple M5 Max, 128 GB unified memory, macOS, torch 2.12 (MPS); torch.mps.current_allocated_memory after loading the three networks (Qwen3-1.7B text encoder 3.4 GB bfloat16, DiT 2.9 GB bfloat16, VAE decoder 0.3 GB float32), unchanged after 3 s, 8 s, 10 s and 30 s requests; the Metal driver held 12.4 GB at the peak of a request (the 1500-frame activations). CUDA and CPU not measured.",
+          "compute_s_per_audio_s": {
+            "mps_resident": [
+              2.1,
+              2.2
+            ]
+          },
+          "speed_measured_on": "Apple M5 Max (torch 2.12, MPS, bfloat16 transformers, float32 VAE), per second of the 30 s latent every request renders: 100 steps take 62 to 64 s (0.63 s per step for the conditional and unconditional velocity in one batch) plus about 1 s of VAE decode, whatever the requested length (a 10 s clip 64 to 66 s, a 30 s clip 63 s, a 3 s clip at 50 steps 32 s); the first request after a load spends 1 s more on the text encoder (shader compilation). Loading from the file cache: 1.4 s.",
+          "seed_reproducibility": {
+            "scope": "same_runtime_device_precision",
+            "note": "The noise comes from a CPU generator seeded by the request; GPU kernels still differ across devices and dtypes. Measured: two runs of one 10 s request with the same seed on MPS in bfloat16 gave identical bytes.",
+            "prefix_across_durations": null
+          },
+          "api_key_required": false,
+          "api_key_env": null,
+          "note": "Needs the repository in the Hugging Face cache (eleven files: the transformer, the VAE checkpoint, the two text encoder shards and their index, the tokenizer and the configs); the CLI downloads it only with an explicit --download. Every request renders the 30 s latent: the compute per request does not depend on the requested length."
+        },
+        "licence": {
+          "name": "Apache-2.0",
+          "url": "https://huggingface.co/OpenMOSS-Team/MOSS-SoundEffect-v2.0/blob/main/README.md",
+          "commercial_use": "allowed",
+          "conditions": [
+            "Keep the Apache-2.0 notice (https://huggingface.co/OpenMOSS-Team/MOSS-SoundEffect-v2.0: license apache-2.0 in the model card; the MOSS-TTS repository's LICENSE at https://github.com/OpenMOSS/MOSS-TTS).",
+            "The bundled text encoder derives from Qwen/Qwen3-1.7B, published by Alibaba under Apache-2.0 (https://huggingface.co/Qwen/Qwen3-1.7B); its notice travels with the weights."
+          ],
+          "components": null
+        },
+        "evidence": {
+          "tasks": ["code"],
+          "inputs": ["code", "documented"],
+          "content": ["documented"],
+          "output": ["code"],
+          "controls": ["code"],
+          "limits": ["code"],
+          "runtime": ["measured"],
+          "licence": ["documented"]
+        }
+      }
+    },
+    {
       "id": "ACE-Step/acestep-v15-base",
       "provider": "ACE-Step",
       "backend_kinds": ["acestep"],

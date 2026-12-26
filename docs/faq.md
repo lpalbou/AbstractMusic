@@ -90,7 +90,8 @@ ACE-Step XL Turbo (`--backend acestep`) is the recommended local model for music
 lyrics; ACE-Step 1.5 (`--backend acestep15`) sings songs up to 10 minutes under MIT in seconds of
 compute; MiniMax-Music3 (`--backend minimax-music3`) sings full songs up to 6 minutes; HeartMuLa
 (`--backend heartmula`) sings songs up to 8 minutes from style tags under a permissive licence;
-Stable Audio 3 Small SFX (`--model-id stabilityai/stable-audio-3-small-sfx`) makes sound effects.
+MOSS-SoundEffect (`--backend moss-soundeffect`, Apache-2.0) and Stable Audio 3 Small SFX
+(`--model-id stabilityai/stable-audio-3-small-sfx`) make sound effects.
 
 ## Can I still use the hosted ACE Music API?
 
@@ -138,6 +139,18 @@ language as inputs. The weights are MIT (the text encoder Apache-2.0). The extra
 compiles the GPU shaders). The `acestep` backend is a different
 path: it runs the Diffusers conversions of the XL checkpoints through `AceStepPipeline`. See
 [ACE-Step 1.5](acestep15.md).
+
+## Which model makes sound effects?
+
+MOSS-SoundEffect (`--backend moss-soundeffect`, alias `sfx`): a description in English or Chinese,
+an optional negative prompt (`--negative "music, speech"`) and a guidance scale, to 48 kHz mono
+clips of 0.1 to 30 s, under Apache-2.0, on AbstractMusic's own PyTorch runtime (no `diffusers` or
+`transformers`). The extra `abstractmusic[moss-soundeffect]` and an 11.2 GB download (fetched only
+with `--download`) are needed; a clip takes about a minute of compute at the default 100 steps on
+an Apple M5 Max, whatever its length. The two Stability AI models (Stable Audio 3 Small SFX, up to
+120 s, and Stable Audio Open Small, up to 11 s) make sound effects too, under gated weights and the
+Stability AI Community License. `abstractmusic models --task text_to_audio` lists them. See
+[MOSS-SoundEffect](moss-soundeffect.md).
 
 ## Can HeartMuLa generate music?
 

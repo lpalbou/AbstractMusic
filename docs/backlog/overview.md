@@ -7,8 +7,9 @@ ElevenLabs Music remote backends, a generic Diffusers audio backend, a single pu
 backend built on `AceStepPipeline`, an internal Stable Audio 3 Small Music spike, a
 MiniMax-Music3 song backend on package-owned MLX and torch runtimes (`abstractmusic.runtimes`), a
 HeartMuLa song backend (Apache-2.0) on a package-owned torch runtime, an ACE-Step 1.5 song backend
-(MIT, the native-layout turbo checkpoint without Diffusers) on a package-owned torch runtime, and
-an AbstractCore capability plugin. The ACE-Step path must not call a local ACE-Step source checkout or
+(MIT, the native-layout turbo checkpoint without Diffusers) on a package-owned torch runtime, a
+MOSS-SoundEffect sound-effect backend (Apache-2.0) on a package-owned torch runtime, and an
+AbstractCore capability plugin. The ACE-Step path must not call a local ACE-Step source checkout or
 external ACE-Step package, and the Stable Audio 3 path must not import or wrap the upstream Stable
 Audio runtime package.
 
@@ -60,6 +61,7 @@ supported provider paths; accepted reference WAVs remain comparison artifacts on
 | 2026-05-21 | `completed/0085_truthful_stable_audio_capability_registration_and_music_routing.md` | Registered Stable Audio Open Small as a real capability backend and aligned discovery/catalog routing truth. |
 | 2026-05-21 | `completed/0086_repl_ux_and_default_model_routing_hardening.md` | Made the REPL discoverable and robust (engine/model routing, aligned model listing, downloads toggle, and data-driven defaults). |
 | 2026-08-04 | `completed/0089_checkpoint_aware_caption_enhancement.md` | Added registry-driven caption sensitivity so structure/auto-lyrics render compact captions on guided XL checkpoints; 60s automated gate runs on XL sft (base pending; the full-bundle 60s control later failed listening on rhythm — 0090). |
+| 2026-12-26 | `completed/064_moss_soundeffect_backend.md` | Added the `moss-soundeffect` sound-effect backend (a description with an optional negative prompt to 48 kHz mono clips of 0.1 to 30 s, Apache-2.0) for `OpenMOSS-Team/MOSS-SoundEffect-v2.0` on a package-owned torch runtime checked network by network and end to end against the reference; smoke-validated on Apple MPS (about a minute per clip at 100 steps, 6.6 GB resident); exposed on every surface and in the AbstractCore plugin as `text_to_audio`; CUDA not yet run. |
 | 2026-12-25 | `completed/059_engine_table.md` | Declared every engine once in `abstractmusic.engines.ENGINES` (name, aliases, classes, extra, imports, credentials, download policy, CLI options and config fields, host prefix) and made the CLI, REPL, web UI, plugin, registry constants and `abstractmusic.backends` read it; adding an engine is one entry plus its backend module. |
 | 2026-12-25 | `completed/061_abstractcore_plugin_end_to_end.md` | Ran the plugin against AbstractCore 2.43.2 with real weights (discovery, declarations, download plans, selection, generation, refusals, host keys) and fixed the two defects found: the host's `music_duration_s` was overridden by the registry default, and a planner's invented vocal language failed the request. |
 | 2026-12-25 | `completed/062_operation_schema_from_capability_blocks.md` | Derived the plugin's per-task `parameter_schema` from the models' capability blocks (`request_parameter_schema`): typed fields with ranges, listed values and notes where a model takes them, nothing a model refuses. |

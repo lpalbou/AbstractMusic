@@ -76,3 +76,37 @@ def test_the_plugin_publishes_one_schema_per_task_from_the_runnable_models():
     assert ops["text_to_music"]["parameter_schema"]["properties"]["duration_s"]["default"] == 30.0
     song = registry.factories["abstractmusic:acestep15"](Owner()).list_operations(task="text_to_music")[0]
     assert "composition_plan" in song["parameter_schema"]["properties"] and song["parameter_schema"]["required"] == ["prompt"]
+
+
+@pytest.mark.unit
+def test_moss_soundeffect_offers_the_sound_effect_fields_and_nothing_else():
+    props = request_parameter_schema([_block("OpenMOSS-Team/MOSS-SoundEffect-v2.0")], formats=["wav"])["properties"]
+    for absent in ("lyrics", "instrumental", "bpm", "keyscale", "timesignature", "composition_plan", "vocal_language", "negative_styles"):
+        assert absent not in props, absent
+    assert {"prompt", "duration_s", "seconds", "seed", "guidance_scale", "num_inference_steps", "negative_prompt", "positive_styles", "planning"} <= set(props)
+    assert props["duration_s"] == {"type": ["number", "null"], "exclusiveMinimum": 0, "minimum": 0.1, "maximum": 30.0, "default": 10.0}
+    assert props["num_inference_steps"]["maximum"] == 500 and "100 is the reference's default" in props["num_inference_steps"]["description"]
+    assert props["guidance_scale"]["minimum"] == 1 and props["guidance_scale"]["maximum"] == 20 and "4.0 is the reference's default" in props["guidance_scale"]["description"]
+    assert props["format"] == {"type": "string", "enum": ["wav"]}
+
+
+@pytest.mark.unit
+def test_the_moss_capability_publishes_text_to_audio_only():
+    from abstractmusic.integrations import abstractcore_plugin as plugin
+
+    class Registry:
+        def __init__(self):
+            self.factories = {}
+
+        def register_music_backend(self, *, backend_id, factory, **kw):
+            self.factories[backend_id] = factory
+
+    class Owner:
+        config = {}
+
+    registry = Registry()
+    plugin.register(registry)
+    ops = registry.factories["abstractmusic:moss-soundeffect"](Owner()).list_operations()
+    assert [op["task"] for op in ops] == ["text_to_audio"]
+    props = ops[0]["parameter_schema"]["properties"]
+    assert "lyrics" not in props and props["duration_s"]["default"] == 10.0 and ops[0]["parameter_schema"]["required"] == ["prompt"]

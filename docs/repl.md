@@ -94,7 +94,7 @@ its limits, a format it does not write, a tempo or key on a model without that c
 ## Downloads / offline mode
 
 Local engines load Hugging Face weights and download missing ones by default. At startup,
-`--no-download` (read by `acestep`, `acestep15`, `minimax-music3` and `heartmula`) requires the cache. Within a REPL session,
+`--no-download` (read by `acestep`, `acestep15`, `minimax-music3`, `heartmula` and `moss-soundeffect`) requires the cache. Within a REPL session,
 use:
 
 ```text
@@ -109,9 +109,9 @@ to require cache-only loading (useful for offline runs), or:
 
 to allow pulling missing files.
 
-The song engines are the exception: `minimax-music3` (12.6 GB for the default 8-bit package on
-Apple silicon, 28.6 GB for the published weights), `heartmula` (22.4 GB) and `acestep15` (6.3 GB)
-download only after an explicit `/download on` (or `--download` at startup); `/download` and
+The engines on the package's own runtimes are the exception: `minimax-music3` (12.6 GB for the
+default 8-bit package on Apple silicon, 28.6 GB for the published weights), `heartmula` (22.4 GB),
+`acestep15` (6.3 GB) and `moss-soundeffect` (11.2 GB) download only after an explicit `/download on` (or `--download` at startup); `/download` and
 `/status` show `off (<engine> needs /download on)` until then.
 
 ## MiniMax-Music3 in the REPL
@@ -193,6 +193,30 @@ runtime, device, dtype, audio length, wall time, seed, stage timings).
 - `/instrumental on` sends the `[Instrumental]` marker; it is refused together with lyrics.
 - `/duration` is 10 to 600 s and exact. See [ACE-Step 1.5](acestep15.md).
 
+## MOSS-SoundEffect in the REPL
+
+```text
+/engine moss-soundeffect
+/download on
+/duration 3
+/steps 50
+/seed 2
+/negative music, speech
+/prompt Glass shattering on a concrete floor.
+/run
+```
+
+- The prompt is the description, sent as written with the duration tag appended; `/style` words are
+  appended after a comma. English and Chinese prompts work.
+- `/negative` sets the negative prompt and `/guidance` (1 to 20, default 4) how strongly the
+  description is followed; 1 disables the negative prompt.
+- `/steps` is 1 to 500 Euler steps (default 100); `/shift` 1 to 20 (default 5); `/runtime` accepts
+  `auto` or `torch`; `/device <auto|mps|cuda|cpu>` selects the torch device.
+- `/lyrics`, `/instrumental`, `/bpm`, `/keyscale`, `/timesignature` and `/vocal-language` are
+  refused: the model has no such inputs.
+- `/duration` is 0.1 to 30 s and exact (to a tenth of a second); every clip takes the same compute.
+  See [MOSS-SoundEffect](moss-soundeffect.md).
+
 ## Duration limits
 
 - `stable-audio` (Stable Audio Open Small) supports **up to 11 seconds**.
@@ -201,6 +225,7 @@ runtime, device, dtype, audio length, wall time, seed, stage timings).
   lets the model end the song itself.
 - `heartmula` supports up to 480 s and `acestep15` 10 to 600 s, both exact (HeartMuLa may end
   earlier with `/early-end on`).
+- `moss-soundeffect` makes 0.1 to 30 s, exact to a tenth of a second.
 
 Without `/duration` (or `--duration` at startup), the REPL uses the model's own default length:
 30 s for `minimax-music3`, `heartmula`, `acestep15` and the Stable Audio 3 music checkpoints, 5 s for

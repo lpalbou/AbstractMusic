@@ -1,10 +1,10 @@
 ---
 name: abstractmusic
-description: Generate music, songs with sung vocals, instrumentals and sound effects with AbstractMusic, through the `abstractmusic` CLI (`abstractmusic t2m`, `abstractmusic repl`, the local page `abstractmusic webui`) or the Python API (`MusicManager` with a backend from `abstractmusic.backends`). Covers remote backends (ElevenLabs Music, self-hosted ACE-Step API servers) and local Hugging Face backends (ACE-Step 1.5 and ACE-Step XL, Stable Audio 3, Stable Audio Open Small, MusicGen, MiniMax-Music3 and HeartMuLa with lyrics), choosing a model from its capability record (`abstractmusic models`), install extras, weight downloads, lyrics and instrumental requests, run metadata, provider discovery through AbstractCore, and licence checks. Use when a task asks to create music or audio from text or lyrics with abstractmusic.
+description: Generate music, songs with sung vocals, instrumentals and sound effects with AbstractMusic, through the `abstractmusic` CLI (`abstractmusic t2m`, `abstractmusic repl`, the local page `abstractmusic webui`) or the Python API (`MusicManager` with a backend from `abstractmusic.backends`). Covers remote backends (ElevenLabs Music, self-hosted ACE-Step API servers) and local Hugging Face backends (ACE-Step 1.5 and ACE-Step XL, Stable Audio 3, Stable Audio Open Small, MusicGen, MiniMax-Music3 and HeartMuLa with lyrics, MOSS-SoundEffect for sound effects), choosing a model from its capability record (`abstractmusic models`), install extras, weight downloads, lyrics and instrumental requests, run metadata, provider discovery through AbstractCore, and licence checks. Use when a task asks to create music or audio from text or lyrics with abstractmusic.
 license: MIT
-compatibility: Python 3.10+. Remote backends need an API key and network access. Local backends need their extra and Hugging Face weights; MiniMax-Music3 needs 12.6 GB of disk and 10 to 21 GB of memory with its default 8-bit package on Apple silicon, or 28.6 GB of disk and 17 to 34 GB of memory with the published weights (PyTorch, or `--model-id MiniMaxAI/MiniMax-Music3`); HeartMuLa needs 22.4 GB of disk and about 14 GB of GPU memory (PyTorch, bfloat16); ACE-Step 1.5 needs 6.3 GB of disk and about 5.5 GB of GPU memory (PyTorch, bfloat16).
+compatibility: Python 3.10+. Remote backends need an API key and network access. Local backends need their extra and Hugging Face weights; MiniMax-Music3 needs 12.6 GB of disk and 10 to 21 GB of memory with its default 8-bit package on Apple silicon, or 28.6 GB of disk and 17 to 34 GB of memory with the published weights (PyTorch, or `--model-id MiniMaxAI/MiniMax-Music3`); HeartMuLa needs 22.4 GB of disk and about 14 GB of GPU memory (PyTorch, bfloat16); ACE-Step 1.5 needs 6.3 GB of disk and about 5.5 GB of GPU memory (PyTorch, bfloat16); MOSS-SoundEffect needs 11.2 GB of disk and about 6.6 GB of GPU memory (PyTorch, bfloat16).
 metadata:
-  package-version: "0.6.2"
+  package-version: "0.7.0"
 ---
 
 # Use AbstractMusic
@@ -21,8 +21,9 @@ Limits to respect:
   of audio with MLX on an Apple M5 Max; about 32 minutes on a CPU, extrapolated); HeartMuLa about
   2 s of compute per second of audio on the same machine (PyTorch MPS; a 120 s song in 268 s). ACE-Step 1.5 is the
   exception: 0.07 to 0.12 s of compute per second of audio on the same machine (a 30 s song in
-  about 2 s once the GPU shaders are warm). Never start a slow one casually; confirm with the user
-  first.
+  about 2 s once the GPU shaders are warm). MOSS-SoundEffect takes about a minute per sound effect
+  at its default 100 steps, whatever the clip's length (it always renders 30 s and cuts). Never
+  start a slow one casually; confirm with the user first.
 - Nothing is substituted. There is no default engine, and a value the model cannot honour is an
   error (exit status 2, `MusicRequestError`), never dropped: fix the command, do not retry it.
 - Results vary with the seed. Measured for MiniMax-Music3 (shipped CLI, MLX, Apple silicon, 30 s
@@ -37,7 +38,8 @@ Limits to respect:
 - No voice cloning or text-to-speech: that is AbstractVoice. No reference-audio conditioning.
 - Model licences differ (MIT, Apache-2.0, Stability AI Community License, CC BY-NC, MiniMax-Music3
   Community License): check the licence before commercial use. ACE-Step 1.5 (MIT) and HeartMuLa
-  (Apache-2.0) are the song models without licence conditions.
+  (Apache-2.0) are the song models without licence conditions; MOSS-SoundEffect (Apache-2.0) the
+  sound-effect model without them.
 
 ## Install and verify
 
@@ -49,9 +51,10 @@ pip install "abstractmusic[minimax-music3-mlx]"        # songs with vocals, Appl
 pip install "abstractmusic[minimax-music3]"            # songs with vocals, CUDA / MPS / CPU (torch)
 pip install "abstractmusic[heartmula]"                 # songs with vocals, Apache-2.0, CUDA / MPS / CPU (torch)
 pip install "abstractmusic[acestep15]"                 # songs with vocals, MIT, fast, CUDA / MPS / CPU (torch)
+pip install "abstractmusic[moss-soundeffect]"          # sound effects, Apache-2.0, CUDA / MPS / CPU (torch)
 ```
 
-This skill describes 0.6.2. When PyPI has an older version, install from the repository:
+This skill describes 0.7.0. When PyPI has an older version, install from the repository:
 `pip install "abstractmusic[minimax-music3-mlx] @ git+https://github.com/lpalbou/AbstractMusic"`.
 
 Verify (no model loads):
@@ -78,7 +81,7 @@ failure.
 - **Backend** = engine (`--backend`, alias `--engine`): `elevenlabs` (remote), `acemusic` (remote:
   a self-hosted ACE-Step API server, needs `--acemusic-base-url`; the hosted ACE Music API is
   retired and refused before any request), `acestep`, `acestep15`, `minimax-music3`, `heartmula`,
-  `stable-audio-3`, `stable-audio`, `musicgen`, `diffusers` (local). **There is no default engine**: every `t2m` and
+  `moss-soundeffect` (alias `sfx`), `stable-audio-3`, `stable-audio`, `musicgen`, `diffusers` (local). **There is no default engine**: every `t2m` and
   `repl` command names one, or a registry model with `--model-id` (its engine is then used and
   named on stderr). Without either the command exits 2 and lists the engines usable here.
   **Model** = Hugging Face repo id within a backend (`--model-id`); each backend has a default.
@@ -115,7 +118,9 @@ failure.
   package refuses `--runtime torch`, `--lm-bits` and `--dtype float32`. HeartMuLa downloads its
   22.4 GB (model, codec, tokenizer) only with `--download` too; it has one model. ACE-Step 1.5
   (`acestep15`) downloads its 6.3 GB (nine files of `ACE-Step/Ace-Step1.5`) only with
-  `--download`; it has one model, and `acestep` refuses that repository.
+  `--download`; it has one model, and `acestep` refuses that repository. MOSS-SoundEffect
+  (`moss-soundeffect`) downloads its 11.2 GB (eleven files of `OpenMOSS-Team/MOSS-SoundEffect-v2.0`)
+  only with `--download`; it has one model.
 - **Text planner**: the CLI's deterministic planner may add a section map for durations of 45 s
   or more (`--no-structure-prompt` turns it off) and expands prompts only with `--enhance-prompt`.
   `--print-plan` shows what reaches the model. MiniMax-Music3 gets the prompt as written, plus
@@ -161,7 +166,8 @@ failure.
 | Songs with sung lyrics, up to 360 s | `--backend minimax-music3`; `MiniMaxMusic3Backend` | 1, 5, 6 |
 | Songs with sung lyrics under Apache-2.0, up to 480 s, from style tags | `--backend heartmula`; `HeartMuLaBackend` | 3 |
 | Songs with sung lyrics under MIT, 10 to 600 s, in seconds of compute, with tempo, key and time signature | `--backend acestep15`; `AceStep15Backend` | 2 |
-| Sound effects | `--model-id stabilityai/stable-audio-3-small-sfx` (its engine follows) | 7 |
+| Sound effects under Apache-2.0, 0.1 to 30 s, with a negative prompt | `--backend moss-soundeffect` (alias `sfx`); `MossSoundEffectBackend` | 7 |
+| Sound effects on the gated Stability AI models | `--model-id stabilityai/stable-audio-3-small-sfx` (its engine follows) | 7 |
 | Interactive iteration | `abstractmusic repl` (`/engine`, `/model`, `/run`) | — |
 
 | A local web page: models with their state, a form per model, downloads on request, generation | `abstractmusic webui` (`--port`, `--no-open`) | 10 |
@@ -169,7 +175,7 @@ failure.
 | Which model does what; licences | `abstractmusic models`; `MusicModelCapabilitiesRegistry().find_models(...)`, `.capabilities(model_id)` | 9 |
 
 Not available: voice cloning/TTS, reference audio, streaming output, negative prompts outside
-ElevenLabs, MP3/FLAC from local backends (WAV only), WAV from ElevenLabs (MP3 only), the hosted
+ElevenLabs and MOSS-SoundEffect, MP3/FLAC from local backends (WAV only), WAV from ElevenLabs (MP3 only), the hosted
 ACE Music API. Side effects: files you name with `--out`; weights in the Hugging Face cache; remote
 API calls (which may cost money) for `elevenlabs` and `acemusic`.
 
@@ -346,6 +352,21 @@ take has vocals. Lyrics you pass are sung even if the description says "instrume
 ### 7. Sound effects
 
 ```bash
+abstractmusic --backend moss-soundeffect t2m "Glass shattering on a concrete floor." \
+  --negative "music, speech" --duration 3 --steps 50 --seed 2 --download --out glass.wav
+```
+
+MOSS-SoundEffect (Apache-2.0) has one task, so `--task` is not needed; describe the sound, its
+source and its setting in one or two plain sentences (English or Chinese). `--negative` names what
+the clip should not contain; `--guidance-scale` (default 4; 1 disables the negative prompt and
+halves the compute) sets how literally the text is followed. The clip is 0.1 to 30 s, exact; every
+clip takes the same compute (about a minute at 100 steps on an Apple M5 Max; `--steps 50` halves
+it). The 11.2 GB download needs `--download` once (confirm with the user). The stderr line
+`task: text_to_audio (the model's only task; --task to name it)` is expected.
+
+The gated Stability AI alternative:
+
+```bash
 abstractmusic t2m --model-id stabilityai/stable-audio-3-small-sfx \
   --duration 3 --out sfx.wav "A short sci-fi laser zap, crisp transient, no reverb tail"
 ```
@@ -465,8 +486,8 @@ has no authentication. A script can use its routes (`GET /api/models`, `POST /ap
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
-| `MiniMax-Music3 weights ... are not complete on this machine` / `HeartMuLa weights are not complete on this machine` / `ACE-Step 1.5 weights are not complete on this machine` | Weights not downloaded | Rerun with `--download` (resumes interrupted downloads) |
-| `needs a model runtime` / `Optional dependency missing: mlx` / `Optional dependency missing: torch` | No runtime extra | Install `abstractmusic[minimax-music3-mlx]`, `[minimax-music3]`, `[heartmula]` or `[acestep15]` |
+| `MiniMax-Music3 weights ... are not complete on this machine` / `HeartMuLa weights are not complete on this machine` / `ACE-Step 1.5 weights are not complete on this machine` / `MOSS-SoundEffect weights are not complete on this machine` | Weights not downloaded | Rerun with `--download` (resumes interrupted downloads) |
+| `needs a model runtime` / `Optional dependency missing: mlx` / `Optional dependency missing: torch` | No runtime extra | Install `abstractmusic[minimax-music3-mlx]`, `[minimax-music3]`, `[heartmula]`, `[acestep15]` or `[moss-soundeffect]` |
 | `runs on the acestep15 backend (CLI: --backend acestep15), not on acestep` | `ACE-Step/Ace-Step1.5` given to `acestep` | Use `--backend acestep15` (the Diffusers XL conversions stay on `acestep`) |
 | `ended the song before producing any audio` | Early end token with `--allow-early-end` | Another seed, or drop `--allow-early-end` |
 | `non-finite audio` / numerical error | Precision or device problem | `--dtype float32`, or another `--runtime`/`--device` |
@@ -492,6 +513,7 @@ More: the troubleshooting page below.
 - MiniMax-Music3 guide: https://raw.githubusercontent.com/lpalbou/AbstractMusic/main/docs/minimax-music3.md (lyrics, instrumentals, settings, measured performance, licence)
 - HeartMuLa guide: https://raw.githubusercontent.com/lpalbou/AbstractMusic/main/docs/heartmula.md (tags and lyrics, settings, memory modes, measured performance, Apache-2.0)
 - ACE-Step 1.5 guide: https://raw.githubusercontent.com/lpalbou/AbstractMusic/main/docs/acestep15.md (caption and lyrics, tempo, key and time signature, settings, measured performance, MIT)
+- MOSS-SoundEffect guide: https://raw.githubusercontent.com/lpalbou/AbstractMusic/main/docs/moss-soundeffect.md (describing a sound, negative prompt and guidance, duration, settings, measured performance, Apache-2.0)
 - API: https://raw.githubusercontent.com/lpalbou/AbstractMusic/main/docs/api.md (request fields, backend config tables, discovery, errors)
 - Troubleshooting: https://raw.githubusercontent.com/lpalbou/AbstractMusic/main/docs/troubleshooting.md (symptoms and fixes per backend)
 - Models: https://raw.githubusercontent.com/lpalbou/AbstractMusic/main/docs/models.md (catalog, licences)

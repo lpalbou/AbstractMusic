@@ -219,7 +219,8 @@ def test_find_models_examples():
     assert ids(fits_memory_gb=16) == packages | {"elevenlabs/music_v1", "stabilityai/stable-audio-3-small-music",
                                                  "stabilityai/stable-audio-3-small-sfx", "stabilityai/stable-audio-3-medium",
                                                  "HeartMuLa/HeartMuLa-oss-3B-happy-new-year",  # 14.2 GB resident
-                                                 "ACE-Step/Ace-Step1.5"}  # 5.5 GB resident
+                                                 "ACE-Step/Ace-Step1.5",  # 5.5 GB resident
+                                                 "OpenMOSS-Team/MOSS-SoundEffect-v2.0"}  # 6.6 GB resident
     assert ids(fits_memory_gb=9.8) & packages == {"AbstractFramework/minimax-music3-4bit"}
     assert "MiniMaxAI/MiniMax-Music3" in ids(fits_memory_gb=17.5) and "MiniMaxAI/MiniMax-Music3" not in ids(fits_memory_gb=17.4)
     assert ids(exact_duration=True, format="mp3", include_unrunnable=True) == set()  # ACE Music mp3 length: the server's

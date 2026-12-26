@@ -41,6 +41,17 @@ keeps `license`, `license_url`, `license_conditions` and `commercial_allowed` (t
   compute per second of audio); CUDA has not been run. MIT for the model and VAE, Apache-2.0 for the
   text encoder (`commercial_use: allowed`). Lyric recall, language, tempo and key adherence have not
   been measured. See [ACE-Step 1.5](acestep15.md).
+- `OpenMOSS-Team/MOSS-SoundEffect-v2.0` (engine `moss-soundeffect`, local, the engine's only model):
+  sound effects (`text_to_audio`, its only task) from a description in English or Chinese, with an
+  optional negative prompt; a 1.3B flow-matching diffusion transformer, a Qwen3-1.7B text encoder
+  and a DAC-VAE decoder, 11.23 GB in eleven files, downloaded only on request. WAV at 48 kHz mono,
+  0.1 to 30 s, exactly the requested length (to a tenth of a second); 100 Euler steps by default
+  (1 to 500), guidance 4.0 (1 to 20), shift 5 (1 to 20); every request renders the whole 30 s
+  latent. AbstractMusic-owned PyTorch runtime (CUDA, MPS, CPU; no `diffusers`, `transformers` or
+  upstream code), checked network by network and end to end against the reference in float32.
+  Smoke-validated on Apple MPS in bfloat16 (3 to 30 s clips, about 63 s of compute per clip at 100
+  steps, 6.6 GB resident); CUDA has not been run. Apache-2.0 (`commercial_use: allowed`).
+  Adherence to the description has not been measured. See [MOSS-SoundEffect](moss-soundeffect.md).
 - `ACE-Step/acestep-v15-xl-turbo-diffusers` (engine `acestep`, local, recommended, the engine's
   default): text-to-music with lyrics, MIT. Guidance-distilled: 8 steps, and no guidance value
   (one is refused). 10 to 600 s, WAV at 48 kHz, exactly the requested length. Package-owned
@@ -128,7 +139,9 @@ models publishes an official 8-bit checkpoint. MiniMax-Music3's MLX runtime can 
 model with 8-bit weights (`--lm-bits 8`). HeartMuLa is published in float32 and runs its language
 model in bfloat16 on a GPU (float32 on the CPU), its codec always in float32; float16 is refused.
 ACE-Step 1.5 (`acestep15`) runs its three transformers in bfloat16 on a GPU (float32 on the CPU)
-and its VAE decoder always in float32; float16 is refused.
+and its VAE decoder always in float32; float16 is refused. MOSS-SoundEffect (`moss-soundeffect`)
+follows the same rule for its text encoder and diffusion transformer, keeping the timestep MLPs,
+modulation tables and layer norms in float32 as the reference does; its VAE decoder is float32.
 
 An explicit `--dtype` or `--device` is used as named, or refused when the backend knows it cannot
 run it. With `auto`, each backend chooses and records its choice: ACE-Step picks bfloat16 on

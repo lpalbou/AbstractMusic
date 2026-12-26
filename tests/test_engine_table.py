@@ -52,8 +52,8 @@ def test_names_and_aliases_resolve_and_checkpoint_aliases_select_a_model():
 @pytest.mark.unit
 def test_option_owners_is_the_inverse_of_the_declared_options():
     owners = option_owners()
-    assert owners["download"] == frozenset({"acestep", "minimax-music3", "heartmula", "acestep15"})
-    assert owners["shift"] == frozenset({"acestep", "acestep15"})
+    assert owners["download"] == frozenset({"acestep", "minimax-music3", "heartmula", "acestep15", "moss-soundeffect"})
+    assert owners["shift"] == frozenset({"acestep", "acestep15", "moss-soundeffect"})
     assert owners["memory_mode"] == frozenset({"minimax-music3", "heartmula"})
     assert owners["torch_compile"] == frozenset({"stable-audio", "stable-audio-3"})
     assert "steps" not in owners  # a universal setting, not an engine-checked option
@@ -102,6 +102,7 @@ def test_web_ui_factory_builds_every_local_engine_without_downloading(monkeypatc
             "minimax-music3": "MiniMaxAI/MiniMax-Music3",
             "heartmula": "HeartMuLa/HeartMuLa-oss-3B-happy-new-year",
             "acestep15": "ACE-Step/Ace-Step1.5",
+            "moss-soundeffect": "OpenMOSS-Team/MOSS-SoundEffect-v2.0",
         }[spec.name]
         manager = make_manager(spec.name, model_id)
         cfg = manager.backend._config

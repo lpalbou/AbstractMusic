@@ -199,9 +199,9 @@ check it when exact control matters. See
 
 ## AbstractCore Plugin
 
-AbstractMusic registers itself through the `abstractcore.capabilities_plugins` entry point: nine
+AbstractMusic registers itself through the `abstractcore.capabilities_plugins` entry point: ten
 backends (`abstractmusic:acestep`, `abstractmusic:acestep15`, `abstractmusic:minimax-music3`,
-`abstractmusic:heartmula`,
+`abstractmusic:heartmula`, `abstractmusic:moss-soundeffect`,
 `abstractmusic:stable-audio-3`,
 `abstractmusic:stable-audio`, `abstractmusic:diffusers`, `abstractmusic:elevenlabs-music`,
 `abstractmusic:acemusic`), and for each the models it runs (`declared_models()` in
@@ -220,6 +220,7 @@ repositories the model loads):
 | `minimax-music3` | `AbstractFramework/minimax-music3-8bit`, `-4bit` | the whole repository, 12.6 GB / 9.6 GB |
 | `heartmula` | `HeartMuLa/HeartMuLa-oss-3B-happy-new-year` | `config.json`, `generation_config.json`, the safetensors shards and index (15.8 GB), plus the required repositories `HeartMuLa/HeartCodec-oss-20260123` (`config.json`, `model.safetensors`, 6.6 GB) and `HeartMuLa/HeartMuLaGen` (`tokenizer.json`); 22.4 GB in all |
 | `acestep15` | `ACE-Step/Ace-Step1.5` | nine files: `config.json`, `acestep-v15-turbo/` (`config.json`, `model.safetensors`, `silence_latent.pt`), `vae/` (`config.json`, `diffusion_pytorch_model.safetensors`), `Qwen3-Embedding-0.6B/` (`config.json`, `model.safetensors`, `tokenizer.json`); 6.33 GB; the 5 Hz language model folder is not fetched |
+| `moss-soundeffect` | `OpenMOSS-Team/MOSS-SoundEffect-v2.0` | eleven files: `model_index.json`, `scheduler/scheduler_config.json`, `transformer/` (`config.json`, `diffusion_pytorch_model.safetensors`), `text_encoder/` (`config.json`, two safetensors shards and their index), `tokenizer/tokenizer.json`, `vae/` (`config.json`, `vae_128d_48k.pth`); 11.23 GB |
 | `acestep` | the three ACE-Step 1.5 XL Diffusers checkpoints | the whole repository (Diffusers chooses the files it loads when it downloads), about 11 GB |
 | `stable-audio-3` | small-music, small-sfx, medium | `model_config.json`, `model.safetensors`, `t5gemma-b-b-ul2/` |
 | `stable-audio` | `stabilityai/stable-audio-open-small` | `model_config.json`, `model.safetensors`, and the `t5-base` text encoder it requires (`config.json`, `model.safetensors`, `spiece.model`, `tokenizer.json`, 0.89 GB) |
@@ -273,7 +274,7 @@ Which backend serves a request is AbstractCore's decision:
 
 When nothing is named, the plugin's priorities decide, and every local backend ranks above every
 remote one, so such a request never leaves the machine: ACE-Step 30, ACE-Step 1.5 25,
-MiniMax-Music3 20, HeartMuLa 15, Stable Audio 3 10, Stable Audio 8, Diffusers 0, ElevenLabs -5, ACE Music -10. A backend refuses a model
+MiniMax-Music3 20, HeartMuLa 15, MOSS-SoundEffect 12, Stable Audio 3 10, Stable Audio 8, Diffusers 0, ElevenLabs -5, ACE Music -10. A backend refuses a model
 it does not run when the request or its own key (`music_<backend>_model_id`) names it. The shared
 key `music_model_id` configures the backend that runs that model: with AbstractCore 2.41.0 a
 mismatch is refused; with later versions, which route by model, another backend selected by the
@@ -296,10 +297,11 @@ Host settings are config keys, never environment variables:
   `music_torch_compile`, `music_pipeline_class`, `music_shift`, and the song-backend keys
   (`music_runtime`, `music_memory_mode`, `music_allow_early_end` for MiniMax-Music3 and HeartMuLa;
   `music_runtime`, `music_shift`, `music_dcw`, `music_vocal_language` for ACE-Step 1.5;
+  `music_runtime`, `music_shift` for MOSS-SoundEffect;
   `music_lm_bits`, `music_structure_fill`, `music_silence_after_song_end`, `music_fade_out_s` for
   MiniMax-Music3).
 - Per-backend keys `music_<backend>_<name>` (prefixes `acemusic`, `elevenlabs`, `acestep`,
-  `acestep15`, `diffusers`, `stable_audio`, `stable_audio_3`, `minimax`, `heartmula`) apply to one backend and win over the
+  `acestep15`, `moss`, `diffusers`, `stable_audio`, `stable_audio_3`, `minimax`, `heartmula`) apply to one backend and win over the
   shared key; for example `music_acestep_shift`.
 - Remote services: `music_acemusic_base_url`, `music_acemusic_api_key`, `music_acemusic_model`,
   `music_acemusic_timeout_s`; `music_elevenlabs_api_key`, `music_elevenlabs_base_url`,
@@ -319,8 +321,9 @@ Sound effects and music through AbstractCore. A host calls `music.generate(promp
 model=..., seconds=...)` (or `t2m(...)` with the same keywords):
 
 - `task="text_to_audio"` is a sound effect: the prompt reaches the model as written (the music text
-  planner is skipped) and a request without a length lasts 5 seconds. A task the model does not
-  list is refused.
+  planner is skipped) and a request without a length lasts the model's own default (5 s for Stable
+  Audio 3 Small SFX, 10 s for MOSS-SoundEffect). A task the model does not list is refused; a model
+  with one task (MOSS-SoundEffect) gets it when none is named.
 - `seconds` is the clip length; `duration_s` is the same value (send one; different values are
   refused, and so is a length that is not a positive number).
 - `model` selects the checkpoint for this request. With `stable-audio-3`, naming
@@ -340,8 +343,8 @@ host or agent can build a form or validate a request before generation (ACE-Step
 a sound-effect model offers none of the song fields). Every model record carries `capabilities` and
 `metadata.capabilities` (the typed block as plain data), and every provider record carries
 `metadata.capabilities` as a map of model id to block. Provider filters are backend-oriented ids
-such as `elevenlabs`, `acestep`, `acestep15`, `stable-audio`, `stable-audio-3`, `minimax-music3`,
-`heartmula`, `diffusers` and `acemusic`.
+such as `elevenlabs`, `acestep`, `acestep15`, `moss-soundeffect`, `stable-audio`, `stable-audio-3`,
+`minimax-music3`, `heartmula`, `diffusers` and `acemusic`.
 
 Discovery never imports a model runtime and never loads weights:
 
@@ -615,6 +618,74 @@ Through AbstractCore, the plugin builds this backend from host config keys: `mus
 apply). The plugin never downloads weights; discovery offers the model once the nine files are in
 the cache.
 
+## MOSS-SoundEffect Backend
+
+```python
+from abstractmusic import MusicManager
+from abstractmusic.backends import MossSoundEffectBackend, MossSoundEffectBackendConfig
+
+backend = MossSoundEffectBackend(config=MossSoundEffectBackendConfig(local_files_only=False))
+music = MusicManager(backend=backend)
+asset = music.generate_audio(
+    "Glass shattering on a concrete floor.",
+    duration_s=3,
+    seed=2,
+    negative_prompt="music, speech",
+    num_inference_steps=50,
+)
+```
+
+`MossSoundEffectBackendConfig` fields (all optional):
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `model_id` | `None` | `OpenMOSS-Team/MOSS-SoundEffect-v2.0` (the only model) or a local directory laid out like it; any other value is refused |
+| `runtime` | `auto` | `auto` or `torch` (there is no MLX runtime for this model) |
+| `device` | `auto` | torch device: `auto` (CUDA, then MPS, then CPU), `cuda`, `cuda:N`, `mps`, `cpu` |
+| `dtype` | `auto` | `auto` (text encoder and transformer bfloat16 on a GPU, float32 on the CPU), `bfloat16`, `float32`; the VAE decoder always runs in float32; `float16` is refused |
+| `duration_s` | 10.0 | Default length of a clip in seconds, from 0.1 to 30 |
+| `local_files_only` | `True` | Set `False` to allow the one-time download (11.23 GB, eleven files) |
+| `cache_dir`, `revision` | `None` | Hugging Face cache directory and repository revision |
+| `steps` | 100 | Euler steps on the shifted schedule, 1 to 500 |
+| `guidance_scale` | 4.0 | Classifier-free guidance, 1 (none) to 20 |
+| `shift` | 5.0 | Timestep shift of the flow-matching schedule, 1 to 20 |
+| `runtime_options`, `runtime_factory` | `None` | Further runtime constructor options (`check_finite`); a callable that builds the runtime in place of the default |
+| `progress` | `None` | `progress(stage, done, total)` callback for the `encode`, `diffusion` (per step) and `vae` stages |
+| `before_generate` | `None` | `before_generate({"description": ..., "settings": ...})` hook called with the exact text sent, right before generation |
+
+Request mapping: `prompt` is the description (required; blank runs collapsed, the duration tag
+appended by the runtime); `negative_prompt` is the unconditional text of classifier-free guidance;
+`duration_s` (or `seconds`) is the exact length of the result, rounded to a tenth of a second
+(a note records the rounding); `seed` (0 to 4294967295) makes a run repeatable (a random seed is
+drawn and reported when omitted); `num_inference_steps` and `guidance_scale` override the config's
+values per request; `positive_styles` (typed field or extra) are appended to the description. Extra
+keyword: `shift`. Lyrics, a composition plan, `instrumental`, `vocal_language`, `bpm`, `keyscale`,
+`timesignature`, `negative_styles`, a minimum duration, a format other than `wav`, a `sample_rate`
+other than 48000, an unknown extra key, a blank prompt and over-long text (512 tokens for the
+prompt with its tag, 512 for the negative prompt) are refused.
+
+Errors: `MossSoundEffectRequestError` (a subclass of `abstractmusic.errors.MusicRequestError`) for a
+request the model cannot run as asked; `MossSoundEffectRuntimeError` (an `AbstractMusicError`) for a
+generation that ran and failed (non-finite values, out of memory, a runtime that cannot start on
+the requested device); `OptionalDependencyMissingError` when torch is not installed;
+`ModelWeightsMissingError` when any of the eleven files is missing and downloads are not allowed.
+Requests are validated, and the texts tokenized and counted, before any weights load.
+
+Metadata carries `description` and `description_additions` (the description as sent and what was
+appended), `prompt_sent` (with the duration tag), `negative_prompt`, `text_tokens`, `frames`
+(1500), `rendered_duration_s` (30), `shift`, `guidance_scale`, `timings` (`encode`, `diffusion`,
+`vae`, `total`), `runtime_info` (dtypes, load seconds, parameter sizes, device memory) and
+`runtime_details` (the prompt as sent, the token counts, the sigmas, the peak); `license` is
+`Apache-2.0`. `preload()` loads the weights; `unload()` releases them. One load, unload or
+generation of this backend runs at a time per process, across backend instances. See
+[MOSS-SoundEffect](moss-soundeffect.md).
+
+Through AbstractCore, the plugin builds this backend from host config keys: `music_runtime`,
+`music_device`, `music_torch_dtype`, `music_duration_s`, `music_num_inference_steps`,
+`music_guidance_scale`, `music_revision` and `music_shift`; the same names with the `music_moss_`
+prefix apply to this backend only and win. The plugin never downloads weights; discovery offers
+the model once the eleven files are in the cache.
+
 ## HeartMuLa Backend
 
 ```python
@@ -804,6 +875,7 @@ are all read from the table.
 | `acemusic` | `AceMusicBackend` | `acemusic/ace-step-api` | Remote protocol of self-hosted ACE-Step API servers (`/v1/chat/completions`, `/v1/models`); `ACEMUSIC_API_KEY` and a `base_url`. WAV, MP3 or FLAC; a WAV shorter than requested, an unreadable or wrong container, or a served model other than a configured one is an error; no inference steps; `batch_size` 1. Against `api.acemusic.ai` it raises `AceMusicEndpointRetiredError`. |
 | `acestep` | `AceStepBackend` | `ACE-Step/acestep-v15-xl-turbo-diffusers` (default), XL sft and base | Package-owned orchestration around Diffusers `AceStepPipeline`; 10 to 600 s; tempo 30 to 300; turbo checkpoints refuse a guidance value; `instrumental=True` sends the `[Instrumental]` lyrics marker; pipeline arguments in `extra` (including `reference_audio`) are refused. |
 | `acestep15` | `AceStep15Backend` | `ACE-Step/Ace-Step1.5` | AbstractMusic-owned PyTorch runtime for the native-layout turbo repository (no Diffusers); caption, lyrics, tempo, key and time signature to 48 kHz songs of 10 to 600 s; 8 Euler steps, no guidance; MIT; see [ACE-Step 1.5](acestep15.md). |
+| `moss-soundeffect` | `MossSoundEffectBackend` | `OpenMOSS-Team/MOSS-SoundEffect-v2.0` | AbstractMusic-owned PyTorch runtime (no Diffusers or Transformers); a description, with an optional negative prompt, to 48 kHz mono sound effects of 0.1 to 30 s; 100 Euler steps, guidance 4.0; Apache-2.0; see [MOSS-SoundEffect](moss-soundeffect.md). |
 | `minimax-music3` | `MiniMaxMusic3Backend` | `MiniMaxAI/MiniMax-Music3` | AbstractMusic-owned MLX and PyTorch runtimes; up to 360 s; see [MiniMax-Music3](minimax-music3.md). |
 | `heartmula` | `HeartMuLaBackend` | `HeartMuLa/HeartMuLa-oss-3B-happy-new-year` | AbstractMusic-owned PyTorch runtime with `HeartMuLa/HeartCodec-oss-20260123`; tags and lyrics to 48 kHz songs up to 480 s; Apache-2.0; see [HeartMuLa](heartmula.md). |
 | `stable-audio-3` | `StableAudio3Backend` | `stabilityai/stable-audio-3-small-music` (default), `-small-sfx`, `-medium` | Bundled inference code; strict weight loading (a checkpoint mismatch is an error); 8 steps by default. Without a requested length, Small SFX makes 5 s and the music checkpoints 30 s. |

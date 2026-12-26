@@ -425,6 +425,7 @@ _BACKEND_SETTINGS: Dict[str, Tuple[Tuple[str, bool], ...]] = {
     ),
     "heartmula": tuple((n, True) for n in (*_LOCAL_COMMON, "revision", "runtime", "memory_mode", "allow_early_end")),
     "acestep15": tuple((n, True) for n in (*_LOCAL_COMMON, "revision", "runtime", "shift", "dcw", "vocal_language") if n != "guidance_scale"),
+    "moss-soundeffect": tuple((n, True) for n in (*_LOCAL_COMMON, "revision", "runtime", "shift")),
 }
 #: Request keywords that set one of those settings for one generation.
 _REQUEST_SETTING = {"model": "model_id", "model_id": "model_id", "seconds": "duration_s"}
@@ -2892,6 +2893,56 @@ class _AbstractMusicAceStep15Capability(_AbstractMusicCapabilityBase):
         return AceStep15Backend(config=cfg)
 
 
+class _AbstractMusicMossSoundEffectCapability(_AbstractMusicCapabilityBase):
+    """AbstractCore MusicCapability using AbstractMusic's own MOSS-SoundEffect v2.0 runtime (Apache-2.0 sound effects)."""
+
+    backend_id = "abstractmusic:moss-soundeffect"
+
+    def _get_backend(self):
+        if self._backend is not None:
+            return self._backend
+
+        try:
+            return super()._get_backend()
+        except NotImplementedError:
+            pass
+
+        self._backend = self._build_backend_for_model(self._configured_model("moss-soundeffect") or None)
+        return self._backend
+
+    def _canonical_model(self, model_id: str) -> str:
+        from ..backends.moss_soundeffect import _canonical_model_id
+
+        return _canonical_model_id(model_id)
+
+    def _build_backend_for_model(self, model_id: Optional[str]):
+        """A MOSS-SoundEffect backend (cheap: no runtime import, weights load on first use)."""
+
+        from ..backends.moss_soundeffect import MossSoundEffectBackend, MossSoundEffectBackendConfig
+
+        owner, kind = self._owner, "moss-soundeffect"
+        defaults = MossSoundEffectBackendConfig.__dataclass_fields__
+        settings = dict(
+            model_id=str(model_id) if model_id else None,
+            runtime=_choice_setting(owner, kind, "runtime", "auto", ("auto", "torch")),
+            device=_text_setting(owner, kind, "device", "auto"),
+            dtype=_text_setting(owner, kind, "torch_dtype", "auto"),
+            duration_s=_float_setting(owner, kind, "duration_s", defaults["duration_s"].default),
+            steps=_int_setting(owner, kind, "num_inference_steps", defaults["steps"].default),
+            guidance_scale=_float_setting(owner, kind, "guidance_scale", defaults["guidance_scale"].default, minimum=1.0),
+            shift=_float_setting(owner, kind, "shift", defaults["shift"].default),
+            revision=_text_setting(owner, kind, "revision", None),
+            # Discovery only offers this model once its weights are cached; a download of
+            # 11 GB never starts from inside a capability call.
+            local_files_only=True,
+        )
+        try:
+            cfg = MossSoundEffectBackendConfig(**settings)
+        except ValueError as e:
+            raise MusicConfigError(f"{e}{_settings_hint(owner, kind)}") from e
+        return MossSoundEffectBackend(config=cfg)
+
+
 class _AbstractMusicStableAudioCapability(_AbstractMusicCapabilityBase):
     """AbstractCore MusicCapability using Stable Audio Open Small (model code bundled in this package)."""
 
@@ -3014,6 +3065,20 @@ def register(registry: Any) -> None:
     )
 
     registry.register_music_backend(
+        backend_id=_AbstractMusicMossSoundEffectCapability.backend_id,
+        factory=lambda owner, _cls=_AbstractMusicMossSoundEffectCapability: _cls(owner, registry=registry),
+        priority=12,
+        description="AbstractMusic MOSS-SoundEffect v2.0 path (package-owned PyTorch runtime on CUDA/MPS/CPU, no diffusers): "
+        "a description to a sound effect, 0.1 to 30 s, 48 kHz mono, Apache-2.0 weights (text_to_audio only).",
+        config_hint="Optional: music_model_id='OpenMOSS-Team/MOSS-SoundEffect-v2.0' (the only model; local paths are rejected), "
+        "music_device='auto'/'cuda'/'mps'/'cpu', music_torch_dtype='auto'/'bfloat16'/'float32' (float16 refused), "
+        "music_duration_s (default 10, 0.1 to 30), music_num_inference_steps (Euler steps, default 100), "
+        "music_guidance_scale (classifier-free guidance, default 4), music_moss_shift (schedule shift, default 5). "
+        "Needs the moss-soundeffect extra and the repository in the Hugging Face cache (11.2 GB). "
+        "License: Apache-2.0 (commercial use allowed).",
+    )
+
+    registry.register_music_backend(
         backend_id=_AbstractMusicHeartMuLaCapability.backend_id,
         factory=lambda owner, _cls=_AbstractMusicHeartMuLaCapability: _cls(owner, registry=registry),
         priority=15,
@@ -3110,6 +3175,11 @@ def _model_download(kind: str, model_id: str) -> Optional[Dict[str, Any]]:
         from ..backends.acestep15 import DOWNLOAD_ALLOW_PATTERNS as patterns
 
         # One repository: the turbo transformer folder, the VAE folder and the text encoder folder.
+        return {"allow_patterns": list(patterns)}
+    if kind == "moss-soundeffect":
+        from ..backends.moss_soundeffect import DOWNLOAD_ALLOW_PATTERNS as patterns
+
+        # One repository: the transformer, the VAE, the text encoder shards and the tokenizer.
         return {"allow_patterns": list(patterns)}
     if kind == "stable-audio-3":
         from ..backends.stable_audio_3 import DOWNLOAD_ALLOW_PATTERNS as patterns

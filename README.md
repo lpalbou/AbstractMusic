@@ -7,20 +7,20 @@
 `abstractmusic` is a model-agnostic **text-to-music / text-to-audio** library designed to plug into
 **AbstractCore** as an optional capability plugin. One CLI (`abstractmusic`) and one Python facade
 (`MusicManager`) drive remote services (ElevenLabs Music, self-hosted ACE-Step API servers) and
-local Hugging Face models (ACE-Step 1.5, ACE-Step XL, MiniMax-Music3, HeartMuLa, Stable Audio 3,
-Stable Audio Open Small, MusicGen, generic Diffusers checkpoints). The base install is lightweight; local model runtimes live
+local Hugging Face models (ACE-Step 1.5, ACE-Step XL, MiniMax-Music3, HeartMuLa, MOSS-SoundEffect,
+Stable Audio 3, Stable Audio Open Small, MusicGen, generic Diffusers checkpoints). The base install is lightweight; local model runtimes live
 behind explicit extras.
 
-**What's new in 0.6.2:** fixes from an adversarial review of the AbstractCore integration.
-Cantonese (`yue`) is accepted where ACE-Step 1.5 sings it; a host-configured length the selected
-model cannot make is refused naming the key; `lyrics_to_music` is listed for every model with a
-lyrics input; the `acestep` backend reads `music_guidance_scale`; a host configuration key sent as
-a request field is refused by name; the operation schemas carry the seed bounds. In 0.6.1, the
-plugin's `list_operations` schema is derived from the models' capability blocks, so a host sees
-exactly the fields each model takes. See the [changelog](CHANGELOG.md#062---2026-12-25) for the
-details and the earlier releases (0.6.0 declared every engine once in
-`abstractmusic.engines.ENGINES`; 0.5.0 added the web UI, typed request fields and composition
-plans; 0.4.0 the `acestep15` and `heartmula` song backends under permissive licences).
+**What's new in 0.7.0:** the `moss-soundeffect` backend makes sound effects under Apache-2.0:
+`OpenMOSS-Team/MOSS-SoundEffect-v2.0` (a flow-matching diffusion transformer with a Qwen3-1.7B text
+encoder and a DAC-VAE decoder) on AbstractMusic's own PyTorch runtime, from a description in
+English or Chinese with an optional negative prompt, 0.1 to 30 s at 48 kHz mono, checked end to
+end against the reference pipeline and exposed on every surface (CLI, REPL, web UI, AbstractCore
+plugin as `text_to_audio`). See [MOSS-SoundEffect](docs/moss-soundeffect.md) and the
+[changelog](CHANGELOG.md#070---2026-12-26) for the details and the earlier releases (0.6.x fixed
+the AbstractCore integration and derived its operation schemas from the capability blocks; 0.6.0
+declared every engine once in `abstractmusic.engines.ENGINES`; 0.5.0 added the web UI, typed
+request fields and composition plans; 0.4.0 the `acestep15` and `heartmula` song backends).
 
 ## How AbstractMusic behaves
 
@@ -43,7 +43,7 @@ The base package is import-light: contracts, manager, CLI, plugin wiring, model 
 standard-library clients for ElevenLabs Music and for self-hosted ACE-Step API servers. It does not
 install Torch, Diffusers, Transformers or NumPy.
 
-The behaviour described here is that of AbstractMusic 0.6.2. If PyPI has an older version, install
+The behaviour described here is that of AbstractMusic 0.7.0. If PyPI has an older version, install
 from the repository:
 
 ```bash
@@ -54,6 +54,7 @@ Install a local runtime when you want in-process generation:
 
 ```bash
 pip install "abstractmusic[acestep15]"           # ACE-Step 1.5 songs (MIT) on CUDA, Apple MPS or CPU (PyTorch)
+pip install "abstractmusic[moss-soundeffect]"    # MOSS-SoundEffect sound effects (Apache-2.0) on CUDA, Apple MPS or CPU (PyTorch)
 pip install "abstractmusic[acestep]"             # ACE-Step XL checkpoints (Diffusers)
 pip install "abstractmusic[minimax-music3-mlx]"  # MiniMax-Music3 songs on Apple silicon (MLX)
 pip install "abstractmusic[minimax-music3]"      # MiniMax-Music3 on CUDA, Apple MPS or CPU (PyTorch)
@@ -109,6 +110,8 @@ abstractmusic t2m --model-id stabilityai/stable-audio-3-small-sfx --duration 3 -
   "A short sci-fi laser zap, crisp transient, no reverb tail"
 abstractmusic t2m --backend stable-audio --duration 11 --out slam.wav \
   "A heavy wooden door slam, close-mic, natural room tail"
+abstractmusic --backend moss-soundeffect t2m "Glass shattering on a concrete floor." \
+  --negative "music, speech" --duration 3 --seed 2 --download --out glass.wav
 
 # ACE-Step with the built-in planner: expanded caption, template lyrics, plan printed first
 abstractmusic --backend acestep t2m "heroic fantasy epic music" --enhance-prompt --auto-lyrics --print-plan --duration 30 --out epic.wav
@@ -121,12 +124,12 @@ abstractmusic --backend acestep repl
 - `--lyrics` reads the two characters `\n` as a line break; `--lyrics-file PATH` reads a UTF-8 file.
 - `--out` defaults to `out.<format>`, and the format defaults to the model's own (WAV for the local
   models, MP3 for ElevenLabs). A format the model does not write is an error.
-- `--duration` defaults to the model's own default length: 10 s for ACE-Step and MusicGen, 30 s
-  for MiniMax-Music3 and the Stable Audio 3 music checkpoints, 5 s for
+- `--duration` defaults to the model's own default length: 10 s for ACE-Step, MusicGen and
+  MOSS-SoundEffect, 30 s for MiniMax-Music3 and the Stable Audio 3 music checkpoints, 5 s for
   `stabilityai/stable-audio-3-small-sfx`, 11 s for Stable Audio Open Small, and 10 s where the
   registry states none (ElevenLabs, an ACE-Step API server, an unlisted Diffusers checkpoint).
   Local models return exactly the requested length; a duration outside a model's limits is an error (Stable Audio Open Small makes
-  at most 11 s, ACE-Step 10 to 600 s, ElevenLabs 3 to 600 s).
+  at most 11 s, MOSS-SoundEffect 0.1 to 30 s, ACE-Step 10 to 600 s, ElevenLabs 3 to 600 s).
 - An option the selected engine does not read (for example `--runtime` with `acestep`) is an error,
   and so is a request field the model cannot honour (lyrics to a model that does not sing, `--bpm`
   to a model without a tempo control, a guidance value to a turbo ACE-Step checkpoint).
@@ -247,6 +250,24 @@ abstractmusic --backend heartmula t2m \
 See [HeartMuLa](docs/heartmula.md) for tags and lyrics, settings, memory modes, measured
 performance and the metadata.
 
+## Sound effects, permissive licence: MOSS-SoundEffect
+
+`moss-soundeffect` runs `OpenMOSS-Team/MOSS-SoundEffect-v2.0` (Apache-2.0) on AbstractMusic's own
+PyTorch runtime (CUDA, Apple MPS or CPU): a description in English or Chinese, with an optional
+negative prompt and a guidance scale, to a sound effect of 0.1 to 30 s at 48 kHz mono, exactly the
+requested length. Its 11.2 GB of weights download only with `--download`; a clip needs about 6.6 GB
+of GPU memory in bfloat16 and took about a minute of compute at the default 100 steps on an Apple
+M5 Max, whatever its length (the model always renders 30 s and cuts).
+
+```bash
+pip install "abstractmusic[moss-soundeffect]"
+abstractmusic --backend moss-soundeffect t2m "Thunder rumbling in the distance, then heavy rain starting on a tin roof." \
+  --duration 30 --seed 1 --download --out storm.wav
+```
+
+See [MOSS-SoundEffect](docs/moss-soundeffect.md) for the description, negative prompt and guidance,
+settings, measured performance and the metadata.
+
 ## AbstractCore integration
 
 ```python
@@ -286,12 +307,12 @@ local backend ranks above the remote ones), so it never leaves the machine. See 
   `music_v2_5`, not yet supported here); results carry a `deprecation` entry. Output is MP3 only.
   ElevenLabs Music API access needs a paid plan; voice and text-to-speech belong in AbstractVoice.
 - **Verified hardware.** The measured figures on this page and the model pages come from Apple
-  silicon (an Apple M5 Max, PyTorch MPS or MLX). MiniMax-Music3, HeartMuLa and ACE-Step 1.5 have
-  CUDA code paths, but no run on NVIDIA CUDA, Linux or Windows has been made with their real
+  silicon (an Apple M5 Max, PyTorch MPS or MLX). MiniMax-Music3, HeartMuLa, ACE-Step 1.5 and
+  MOSS-SoundEffect have CUDA code paths, but no run on NVIDIA CUDA, Linux or Windows has been made with their real
   weights; expect to measure speed and memory yourself there.
 - Weights come from the default Hugging Face cache. Local backends download missing weights;
-  `acestep` does not when you pass `--no-download`, and `minimax-music3`, `heartmula` and
-  `acestep15` download only with `--download` (the other engines refuse these two options). On the CLI,
+  `acestep` does not when you pass `--no-download`, and `minimax-music3`, `heartmula`, `acestep15`
+  and `moss-soundeffect` download only with `--download` (the other engines refuse these two options). On the CLI,
   `--model-id` must be a Hugging Face repo id.
 - On Apple silicon, `--device auto` uses MPS where the backend supports it; a failure on MPS is an
   error. `--allow-cpu-retry` (ACE-Step, Stable Audio, Diffusers) opts into one CPU retry, recorded in
@@ -307,6 +328,8 @@ local backend ranks above the remote ones), so it never leaves the machine. See 
 - `ACE-Step/Ace-Step1.5` (the turbo transformer and the VAE), `ACE-Step/acestep-v15-xl-turbo-diffusers`
   and the other ACE-Step XL checkpoints: MIT. The Qwen3-Embedding-0.6B text encoder bundled in
   `Ace-Step1.5`: Apache-2.0.
+- `OpenMOSS-Team/MOSS-SoundEffect-v2.0` (the transformer, the VAE and its Qwen3-1.7B text encoder):
+  Apache-2.0.
 - `MiniMaxAI/MiniMax-Music3`: MiniMax-Music3 Community License. Commercial use is permitted under
   conditions: a commercial product must display "MiniMax-Music3"; above USD 20 million yearly revenue
   a separate authorization from MiniMax is required; hosted services that let others generate must

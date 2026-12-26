@@ -22,6 +22,7 @@ Install the extra of each local engine you want to run:
 
 ```bash
 pip install "abstractmusic[acestep15]"           # ACE-Step 1.5 songs (MIT), CUDA / Apple MPS / CPU (PyTorch)
+pip install "abstractmusic[moss-soundeffect]"    # MOSS-SoundEffect sound effects (Apache-2.0), CUDA / Apple MPS / CPU (PyTorch)
 pip install "abstractmusic[acestep]"             # ACE-Step XL checkpoints (Diffusers)
 pip install "abstractmusic[minimax-music3-mlx]"  # MiniMax-Music3, Apple silicon (MLX)
 pip install "abstractmusic[minimax-music3]"      # MiniMax-Music3, CUDA / Apple MPS / CPU (PyTorch)
@@ -41,9 +42,9 @@ pip install "abstractmusic[all-gpu]"             # every CUDA runtime
   `transformers`): `minimax-music3` adds NumPy (1.26 or later), Torch (2.3 or later), Safetensors,
   Tokenizers and Hugging Face Hub; `minimax-music3-mlx` adds MLX (0.24.2 or later, macOS arm64 only),
   NumPy, Tokenizers and Hugging Face Hub.
-- The `heartmula` and `acestep15` extras install the same five packages as `minimax-music3` for
-  AbstractMusic's own HeartMuLa and ACE-Step 1.5 runtimes (PyTorch only; no `heartlib`,
-  `diffusers` or `transformers`).
+- The `heartmula`, `acestep15` and `moss-soundeffect` extras install the same five packages as
+  `minimax-music3` for AbstractMusic's own HeartMuLa, ACE-Step 1.5 and MOSS-SoundEffect runtimes
+  (PyTorch only; no `heartlib`, `diffusers` or `transformers`).
 
 ## Credentials
 
@@ -72,11 +73,12 @@ abstractmusic models --usable                        # those you can run here no
 ```
 
 The engines: `elevenlabs` (remote, ElevenLabs Music), `acemusic` (remote, a self-hosted ACE-Step API
-server), `acestep`, `acestep15`, `minimax-music3`, `heartmula`, `stable-audio-3`, `stable-audio`
-(Stable Audio Open Small), `musicgen`, and `diffusers` (any Diffusers audio checkpoint you name with
+server), `acestep`, `acestep15`, `minimax-music3`, `heartmula`, `moss-soundeffect`, `stable-audio-3`,
+`stable-audio` (Stable Audio Open Small), `musicgen`, and `diffusers` (any Diffusers audio checkpoint you name with
 `--model-id`). Aliases: `eleven` and `11labs` for `elevenlabs`; `ace` and `xl` for `acestep`; `sa3`
 for `stable-audio-3`; `minimax` and `music3` for `minimax-music3`; `heart` and `heart-mula` for
-`heartmula`; `ace15` and `acestep-1.5` for `acestep15`; `remote` and `ace-music` for `acemusic`;
+`heartmula`; `ace15` and `acestep-1.5` for `acestep15`; `moss` and `sfx` for `moss-soundeffect`;
+`remote` and `ace-music` for `acemusic`;
 `hf` for `diffusers`. Some aliases also select a checkpoint (`stable-audio-3-medium`, `stable-audio-3-small`,
 `stable-audio-open-small`, `musicgen-small`); combined with a different `--model-id` they are an
 error.
@@ -93,6 +95,7 @@ abstractmusic --backend stable-audio t2m "short ambient synth loop" --duration 1
 abstractmusic --backend stable-audio-3 t2m "rhythmic space shooter game music" --duration 30 --out game.wav
 abstractmusic t2m --model-id stabilityai/stable-audio-3-small-sfx --duration 3 --out sfx.wav "A short sci-fi laser zap, crisp transient, no reverb tail"
 abstractmusic --backend stable-audio t2m "A heavy wooden door slam, close-mic, natural room tail" --duration 11 --out slam.wav
+abstractmusic --backend moss-soundeffect t2m "A dog barking loudly in a park." --duration 10 --seed 0 --download --out dog.wav
 abstractmusic --backend minimax-music3 t2m "Instrumental cinematic piece, solo piano and soft strings, no vocals" --duration 30 --out piano.wav
 abstractmusic --backend heartmula t2m "lofi hip hop, mellow piano, vinyl crackle, instrumental" --instrumental --duration 30 --download --out lofi.wav
 abstractmusic --backend acestep15 t2m "warm jazz trio, brushed drums, upright bass, late night" --instrumental --bpm 90 --keyscale "Bb major" --duration 60 --download --out jazz.wav
@@ -105,13 +108,14 @@ What the CLI does with a command:
 
 - **Format and output path.** The format defaults to the model's own (WAV for the local models, MP3
   for ElevenLabs); `--out` defaults to `out.<format>`. A format the model does not write is an error.
-- **Duration.** `--duration` defaults to the model's own default length: 10 s for ACE-Step and MusicGen, 30 s
+- **Duration.** `--duration` defaults to the model's own default length: 10 s for ACE-Step, MusicGen
+  and MOSS-SoundEffect, 30 s
   for MiniMax-Music3, HeartMuLa, ACE-Step 1.5 and the Stable Audio 3 music checkpoints, 5 s for
   `stabilityai/stable-audio-3-small-sfx`, 11 s for Stable Audio Open Small, and 10 s where the
   registry states none (ElevenLabs, an ACE-Step API server, an unlisted Diffusers checkpoint).
   Local models return exactly the requested length. A duration outside a model's limits is an error.
-- **Task.** A model that does only sound effects (Stable Audio 3 Small SFX, Stable Audio Open Small)
-  gets `text_to_audio` when you do not pass `--task`, and the CLI says so on stderr. A task the model
+- **Task.** A model that does only sound effects (MOSS-SoundEffect, Stable Audio 3 Small SFX, Stable
+  Audio Open Small) gets `text_to_audio` when you do not pass `--task`, and the CLI says so on stderr. A task the model
   does not do is an error.
 - **Options and request fields.** An option the selected engine does not read is an error that names
   the engines that do. A request field the model cannot honour (lyrics to a model that does not
@@ -126,8 +130,8 @@ What the CLI does with a command:
   UTF-8 file, one sung line per line. `--lyrics auto` (or `--auto-lyrics`) writes simple template
   lyrics in English for a model that sings.
 - **Downloads.** Local engines download missing Hugging Face weights. `acestep` does not when you
-  pass `--no-download`; `minimax-music3`, `heartmula` and `acestep15` download only with an
-  explicit `--download`. The other engines do not read these two options and refuse them.
+  pass `--no-download`; `minimax-music3`, `heartmula`, `acestep15` and `moss-soundeffect` download
+  only with an explicit `--download`. The other engines do not read these two options and refuse them.
 
 `t2m` prints the output path on stdout and a one-line run summary on stderr (backend, model,
 runtime, device, dtype, audio length, sample rate and channels, wall time, seed, and stage timings
@@ -216,6 +220,21 @@ abstractmusic --backend acestep15 t2m \
 ```
 
 See [ACE-Step 1.5](acestep15.md).
+
+## A first sound effect
+
+`moss-soundeffect` makes sound effects under Apache-2.0: a description in English or Chinese, an
+optional negative prompt, 0.1 to 30 s at 48 kHz mono, on the package's own PyTorch runtime. Its
+11.2 GB download needs `--download` (Python: `MossSoundEffectBackendConfig(local_files_only=False)`);
+a clip takes about a minute of compute at the default 100 steps on an Apple M5 Max, whatever its
+length (the model always renders 30 s and cuts):
+
+```bash
+abstractmusic --backend moss-soundeffect t2m "Glass shattering on a concrete floor." \
+  --negative "music, speech" --duration 3 --steps 50 --seed 2 --download --out glass.wav
+```
+
+See [MOSS-SoundEffect](moss-soundeffect.md).
 
 ## Try the models in the browser
 

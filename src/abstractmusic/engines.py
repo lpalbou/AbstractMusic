@@ -321,6 +321,31 @@ ENGINES: Tuple[EngineSpec, ...] = (
         length_line=True,
         sent_text="tags",
     ),
+    EngineSpec(
+        name="moss-soundeffect",
+        title="MOSS-SoundEffect",
+        backend_id="abstractmusic:moss-soundeffect",
+        module="abstractmusic.backends.moss_soundeffect",
+        backend_class="MossSoundEffectBackend",
+        config_class="MossSoundEffectBackendConfig",
+        aliases=("moss", "moss-sfx", "moss_soundeffect", "mosssoundeffect", "moss-sound-effect", "sfx"),
+        extra="moss-soundeffect",
+        runtime_imports={"moss-soundeffect": _TORCH_SONG_RUNTIME},
+        downloads="explicit",
+        default_model="backend",
+        config_prefix="moss",
+        options={
+            "device": "device",
+            "dtype": "dtype",
+            "download": None,
+            "revision": "revision",
+            "runtime": "runtime",
+            "shift": "shift",
+        },
+        settings={"steps": "steps", "guidance_scale": "guidance_scale"},
+        request_extras=frozenset({"positive_styles", "shift"}),
+        sent_text="caption",
+    ),
 )
 
 _BY_NAME: Dict[str, EngineSpec] = {spec.name: spec for spec in ENGINES}

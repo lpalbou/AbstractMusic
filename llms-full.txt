@@ -20,6 +20,7 @@ describes AbstractMusic 0.6.2.
 - [docs/minimax-music3.md](docs/minimax-music3.md): MiniMax-Music3 deep dive.
 - [docs/heartmula.md](docs/heartmula.md): HeartMuLa deep dive (Apache-2.0 songs from style tags and lyrics).
 - [docs/acestep15.md](docs/acestep15.md): ACE-Step 1.5 deep dive (MIT songs from a caption, lyrics, tempo, key and time signature, in seconds of compute).
+- [docs/moss-soundeffect.md](docs/moss-soundeffect.md): MOSS-SoundEffect deep dive (Apache-2.0 sound effects from a description, with a negative prompt and a guidance scale).
 - [docs/faq.md](docs/faq.md): common questions and limits.
 - [docs/troubleshooting.md](docs/troubleshooting.md): refusals, errors and fixes.
 - [docs/release.md](docs/release.md): release workflow and publishing setup.
@@ -714,6 +715,57 @@ non-WAV, sample rate other than 48000, unknown extras, blank prompt, over-long t
 `music_device`, `music_torch_dtype`, `music_duration_s`, `music_num_inference_steps`,
 `music_revision`, `music_shift`, `music_dcw`, `music_vocal_language` (`music_acestep15_*` wins);
 the declared download lists exactly the nine files.
+
+---
+
+## docs/moss-soundeffect.md
+
+`moss-soundeffect` (backend id `abstractmusic:moss-soundeffect`, aliases `moss`, `sfx`, `moss-sfx`,
+`moss-sound-effect`, `moss_soundeffect`; Python `MossSoundEffectBackend`,
+`MossSoundEffectBackendConfig`) runs `OpenMOSS-Team/MOSS-SoundEffect-v2.0` (a 1.3B flow-matching
+diffusion transformer, a Qwen3-1.7B text encoder and a DAC-VAE decoder; Apache-2.0) on
+AbstractMusic's own PyTorch runtime (`abstractmusic.runtimes.moss_soundeffect`; CUDA, MPS or CPU;
+no Diffusers, Transformers or upstream code). Task: `text_to_audio` only (selected on its own).
+Output: WAV, 48 kHz mono, as rendered (no normalisation), exactly the requested duration from 0.1
+to 30 s to a tenth of a second. How it works: the description is cleaned (entities, quotes,
+full-width forms, whitespace), the tag ` duration: <s>s` appended, the text tokenized with the
+repository's Qwen2 tokenizer and encoded by Qwen3-1.7B (final hidden state, zero-padded to 512
+positions; the empty or negative prompt is the unconditional context); the 30-layer transformer
+predicts a flow-matching velocity for the 50 Hz, 128-channel latent of a whole 30 s clip over 100
+Euler steps on a shift-5 schedule with classifier-free guidance 4.0 (conditional and unconditional
+in one batch); the DAC decoder renders 960 samples per frame and the clip is cut. Every request
+renders the full 30 s: the compute does not depend on the length. Checked against the reference in
+float32 (text encoder 6e-5, one velocity 3e-4 relative 1e-6, VAE 1e-6, and a 2-step clip end to end
+6e-7 sample for sample).
+
+Install `abstractmusic[moss-soundeffect]` (NumPy, Torch 2.3+, Safetensors, Tokenizers, Hugging Face
+Hub). One model; `--model-id` anything else is refused. Weights (11.23 GB, eleven files:
+`model_index.json`, `scheduler/scheduler_config.json`, `transformer/` config and safetensors,
+`text_encoder/` config, two shards and index, `tokenizer/tokenizer.json`, `vae/` config and
+`vae_128d_48k.pth`) download only with `--download` (`local_files_only=False`); a missing file is a
+`ModelWeightsMissingError` naming the files and the commands. The description is sent as written
+(plus the tag); `--style` words are appended; `--negative` (`negative_prompt`) is the unconditional
+text; `--guidance-scale` 1 to 20 (default 4; 1 disables the unconditional pass); 512 tokens for the
+prompt and 512 for the negative prompt, counted before any load. Duration: exact, 0.1 to 30 s,
+rounded to a tenth (a note records it), default 10 s, and part of the prompt (a longer request
+with the same seed is a different sound). Seeds: 0 to 4294967295, drawn on the CPU; the same seed
+gave identical bytes on MPS. Settings: `steps` 100 (1 to 500; `--steps`, `num_inference_steps`),
+`guidance_scale` 4.0, `shift` 5 (1 to 20; extra or config). Runtime `torch` only; device `auto`
+picks CUDA, then MPS, then CPU; dtype `auto` is bfloat16 for the text encoder and transformer on a
+GPU (timestep MLPs, modulation tables and layer norms float32), float32 on the CPU, the VAE always
+float32; float16 refused. Measured on an Apple M5 Max (MPS): 100 steps 62 to 64 s plus 1 s of VAE
+for any length (10 s clip 64 to 66 s; 3 s clip at 50 steps 32 s); 6.6 GB resident (text encoder
+3.4 GB, transformer 2.9 GB, VAE 0.3 GB), 12.4 GB driver peak; load 1.4 s. CUDA was not run.
+Metadata: `description`, `description_additions`, `prompt_sent`, `negative_prompt`, `text_tokens`,
+`frames` 1500, `rendered_duration_s` 30, `shift`, `guidance_scale`, `timings` (`encode`,
+`diffusion`, `vae`, `total`), `runtime_info`, `runtime_details` (prompt as sent, token counts,
+sigmas, peak), `license` Apache-2.0. Refused: lyrics, instrumental, composition plan, vocal
+language, bpm, key, time signature, negative styles, minimum duration, non-WAV, sample rate other
+than 48000, unknown extras, blank prompt, over-long text, a duration over 30 s. AbstractCore:
+priority 12, keys `music_runtime`, `music_device`, `music_torch_dtype`, `music_duration_s`,
+`music_num_inference_steps`, `music_guidance_scale`, `music_revision`, `music_shift`
+(`music_moss_*` wins); the operation schema lists `text_to_audio` only; the declared download lists
+exactly the eleven files.
 
 ---
 

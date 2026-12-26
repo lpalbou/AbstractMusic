@@ -60,8 +60,8 @@ memory; use the download link to keep one).
 
 Nothing is fetched unasked. The download button builds the backend with `local_files_only=False`
 and loads it, so the backend fetches exactly the files its documentation declares (ACE-Step 1.5:
-6.3 GB, nine files; HeartMuLa: 22.4 GB over three repositories; MiniMax-Music3: the 8-bit package
-12.6 GB or the published weights 28.6 GB). A generation on a model whose weights are missing ends
+6.3 GB, nine files; MOSS-SoundEffect: 11.2 GB, eleven files; HeartMuLa: 22.4 GB over three
+repositories; MiniMax-Music3: the 8-bit package 12.6 GB or the published weights 28.6 GB). A generation on a model whose weights are missing ends
 with the error the backend raises and a pointer to the button. One model is resident at a time:
 selecting another model unloads the first when a job for the second starts; "unload" releases the
 memory without leaving the page. One job (download, load or generation) runs at a time; a second

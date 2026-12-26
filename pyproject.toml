@@ -21,6 +21,8 @@ keywords = [
   "ace-step",
   "ace-step-1.5",
   "heartmula",
+  "moss-soundeffect",
+  "sound effects",
   "stable-audio",
   "minimax-music3",
   "mlx",
@@ -235,6 +237,13 @@ acestep15 = [
   "tokenizers>=0.22.0",
   "huggingface_hub>=1.7.1",
 ]
+moss-soundeffect = [
+  "numpy>=1.26.0",
+  "torch>=2.3,<3.0.0",
+  "safetensors>=0.7.0",
+  "tokenizers>=0.22.0",
+  "huggingface_hub>=1.7.1",
+]
 omni2sound = []
 yue = []
 dev = [
@@ -269,6 +278,7 @@ packages = [
   "abstractmusic.runtimes.minimax_music3",
   "abstractmusic.runtimes.heartmula",
   "abstractmusic.runtimes.acestep15",
+  "abstractmusic.runtimes.moss_soundeffect",
   "abstractmusic.webui",
   "abstractmusic.vendor",
   "abstractmusic.vendor.stable_audio_open_min",

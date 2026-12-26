@@ -77,7 +77,7 @@ def _assert_complete(block: dict, where: str) -> None:
 @pytest.mark.unit
 def test_every_registry_record_carries_every_schema_key():
     data = _asset()
-    assert len(data["models"]) == 18
+    assert len(data["models"]) == 19
     for record in data["models"]:
         assert "deprecation" in record, record["id"]
         assert "capabilities" in record, f"{record['id']} has no capabilities block"
@@ -226,7 +226,7 @@ def test_query_filters():
     assert set(ids(device="apple-gpu")) == {"MiniMaxAI/MiniMax-Music3", "AbstractFramework/minimax-music3-8bit", "AbstractFramework/minimax-music3-4bit"}
     assert "facebook/musicgen-small" not in ids(commercial=True) and "MiniMaxAI/MiniMax-Music3" not in ids(commercial=True)
     assert "MiniMaxAI/MiniMax-Music3" in ids(commercial="conditional") and "facebook/musicgen-small" in ids(commercial=False)
-    assert set(ids(needs="negative_prompt")) == {"elevenlabs/music_v1"}
+    assert set(ids(needs="negative_prompt")) == {"elevenlabs/music_v1", "OpenMOSS-Team/MOSS-SoundEffect-v2.0"}
     assert set(ids(exact_duration=True, min_duration_s=120)) == {
         "ACE-Step/Ace-Step1.5",
         "MiniMaxAI/MiniMax-Music3",
@@ -252,6 +252,7 @@ def test_query_filters():
     assert set(ids(task="text_to_audio")) == {
         "stabilityai/stable-audio-open-small", "stabilityai/stable-audio-3-small-music",
         "stabilityai/stable-audio-3-small-sfx", "stabilityai/stable-audio-3-medium",
+        "OpenMOSS-Team/MOSS-SoundEffect-v2.0",
     }
 
 

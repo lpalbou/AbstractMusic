@@ -4,6 +4,30 @@ All notable changes to AbstractMusic will be documented in this file.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-26
+
+A sound-effect model under a permissive licence, on the package's own runtime.
+
+### Added
+
+- `moss-soundeffect` backend (`abstractmusic:moss-soundeffect`; aliases `moss`, `sfx`): sound
+  effects from a description in English or Chinese with an optional negative prompt and a guidance
+  scale, 0.1 to 30 s at 48 kHz mono, exactly the requested length, from
+  `OpenMOSS-Team/MOSS-SoundEffect-v2.0` (Apache-2.0) on AbstractMusic's own PyTorch runtime
+  (`abstractmusic.runtimes.moss_soundeffect`: CUDA, Apple MPS, CPU; numpy, torch, safetensors,
+  tokenizers and huggingface_hub only, no Diffusers, Transformers or upstream code). Extra
+  `abstractmusic[moss-soundeffect]`; the 11.23 GB download (eleven files) happens only with
+  `--download`. The runtime was checked against the reference pipeline network by network and end
+  to end in float32, and smoke-validated on Apple MPS in bfloat16 (3 to 30 s clips, about a minute
+  of compute per clip at the default 100 steps, 6.6 GB resident). Exposed on every surface: CLI
+  (`--backend moss-soundeffect`, `--negative`, `--guidance-scale`, `--steps`, `--shift`), REPL,
+  web UI, `MusicManager` and the AbstractCore plugin (`text_to_audio`, priority 12, host keys
+  `music_moss_*`, declared download). Registry record `OpenMOSS-Team/MOSS-SoundEffect-v2.0` with
+  measured runtime figures; guide at `docs/moss-soundeffect.md`.
+- `abstractmusic.runtimes.torch_qwen3`: the Qwen3 decoder the ACE-Step 1.5 and MOSS-SoundEffect
+  runtimes share (`acestep15.torch_modules` re-exports it; nothing changes for callers).
+  `torch_common.MappingReader` reads parameter plans from an in-memory state dict.
+
 ## [0.6.2] - 2026-12-25
 
 Fixes from an adversarial review of the AbstractCore integration; AbstractCore's own fixes from the

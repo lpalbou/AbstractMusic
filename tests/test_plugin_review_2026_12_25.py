@@ -132,3 +132,44 @@ def test_a_missing_runtime_error_carries_the_dependency_missing_contract():
 
     error = OptionalDependencyMissingError("Optional dependency missing (or failed to import): torch.")
     assert error.dependency_missing is True and getattr(error, "request_refused", False) is False
+
+
+# --------------------------------------------------------------------------- MOSS-SoundEffect (0.7.0)
+
+
+@pytest.mark.unit
+def test_moss_soundeffect_reads_its_host_settings_and_refuses_bad_ones():
+    import abstractmusic.backends.moss_soundeffect as mb
+
+    cap = _capability("abstractmusic:moss-soundeffect", {
+        "music_moss_device": "cpu", "music_moss_torch_dtype": "float32", "music_moss_num_inference_steps": 20,
+        "music_moss_guidance_scale": 2.5, "music_moss_shift": 3, "music_duration_s": 5, "music_moss_revision": "517659da",
+    })
+    backend = cap._build_backend_for_model(None)
+    assert isinstance(backend, mb.MossSoundEffectBackend)
+    cfg = backend._config
+    assert (cfg.model_id, cfg.device, cfg.dtype, cfg.steps, cfg.guidance_scale, cfg.shift, cfg.duration_s, cfg.revision) == (
+        "OpenMOSS-Team/MOSS-SoundEffect-v2.0", "cpu", "float32", 20, 2.5, 3.0, 5.0, "517659da",
+    )
+    assert cfg.local_files_only is True  # a capability call never starts an 11 GB download
+    with pytest.raises(MusicConfigError, match="shift must be between 1 and 20"):
+        _capability("abstractmusic:moss-soundeffect", {"music_moss_shift": 0.5})._build_backend_for_model(None)
+    with pytest.raises(MusicConfigError, match="float16"):
+        _capability("abstractmusic:moss-soundeffect", {"music_moss_torch_dtype": "float16"})._build_backend_for_model(None)
+    with pytest.raises(MusicConfigError, match="runs OpenMOSS-Team/MOSS-SoundEffect-v2.0 only"):
+        _capability("abstractmusic:moss-soundeffect")._build_backend_for_model("stabilityai/stable-audio-open-small")
+
+
+@pytest.mark.unit
+def test_moss_soundeffect_requests_are_decided_by_its_block_before_the_backend():
+    fake = _FakeBackend("OpenMOSS-Team/MOSS-SoundEffect-v2.0", "abstractmusic:moss-soundeffect")
+    cap = _capability("abstractmusic:moss-soundeffect", fake=fake)
+    cap.t2m("a dog barking", planning=False, negative_prompt="music", guidance_scale=6, seconds=4)
+    (request,) = fake.requests
+    assert request.negative_prompt == "music" and request.guidance_scale == 6 and request.duration_s == 4.0
+    for kwargs in ({"lyrics": "la la"}, {"bpm": 120}, {"seconds": 31}, {"task": "text_to_music"}):
+        with pytest.raises(MusicRequestError):
+            cap.t2m("a dog barking", planning=False, **kwargs)
+    assert len(fake.requests) == 1
+    with pytest.raises(MusicConfigError, match="config key music_duration_s=45"):
+        _capability("abstractmusic:moss-soundeffect", {"music_duration_s": 45}, fake=fake).t2m("a dog barking", planning=False)

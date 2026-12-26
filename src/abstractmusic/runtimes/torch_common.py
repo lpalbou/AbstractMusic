@@ -381,6 +381,31 @@ class SafetensorsReader(CheckpointReader):
         self._where = {}
 
 
+class MappingReader(CheckpointReader):
+    """Reads checkpoint tensors from an in-memory mapping (a state dict already loaded)."""
+
+    def __init__(self, tensors: Dict[str, torch.Tensor]) -> None:
+        self._tensors = dict(tensors)
+
+    def get(self, key: str) -> torch.Tensor:
+        try:
+            return self._tensors[key]
+        except KeyError:
+            raise KeyError(f"checkpoint tensor {key!r} not found") from None
+
+    def rows(self, key: str, start: int, stop: int) -> torch.Tensor:
+        return self.get(key)[start:stop]
+
+    def has(self, key: str) -> bool:
+        return key in self._tensors
+
+    def keys(self) -> List[str]:
+        return sorted(self._tensors)
+
+    def close(self) -> None:
+        self._tensors = {}
+
+
 def safetensors_files(folder: Path, *, stem: str = "model") -> List[Path]:
     """The weight files of a component folder: the shards named by `<stem>.safetensors.index.json`,
     else the single `<stem>.safetensors`. Raises FileNotFoundError when neither exists."""
@@ -468,6 +493,7 @@ __all__ = [
     "CheckpointReader",
     "DTYPE_NAMES",
     "KVCache",
+    "MappingReader",
     "ParameterPlan",
     "SafetensorsReader",
     "apply_rotary",

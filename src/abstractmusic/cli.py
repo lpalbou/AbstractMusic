@@ -513,8 +513,8 @@ def build_parser() -> argparse.ArgumentParser:
             default=None if use_defaults else default_suppress,
             help=(
                 "Generation engine/backend (acemusic|acestep|elevenlabs|diffusers|musicgen|"
-                "stable-audio|stable-audio-3|minimax-music3|heartmula|acestep15; aliases: remote, ace-music, eleven, 11labs, "
-                "ace, xl, sa3, minimax, music3, heart, ace15, hf). "
+                "stable-audio|stable-audio-3|minimax-music3|heartmula|acestep15|moss-soundeffect; aliases: remote, ace-music, eleven, 11labs, "
+                "ace, xl, sa3, minimax, music3, heart, ace15, moss, sfx, hf). "
                 "No default: name an engine, or give the --model-id of a registry model (its engine is used). "
                 "acemusic needs a self-hosted ACE-Step API server (--acemusic-base-url): the hosted API is retired."
             ),
@@ -539,7 +539,9 @@ def build_parser() -> argparse.ArgumentParser:
             "HeartMuLa: HeartMuLa/HeartMuLa-oss-3B-happy-new-year (the only model; it needs HeartMuLa/HeartCodec-oss-20260123 "
             "and HeartMuLa/HeartMuLaGen in the cache too). "
             "ACE-Step 1.5 (acestep15): ACE-Step/Ace-Step1.5 (the only model: the native-layout turbo checkpoint, "
-            "its VAE and Qwen3-Embedding-0.6B from one repository).",
+            "its VAE and Qwen3-Embedding-0.6B from one repository). "
+            "MOSS-SoundEffect (moss-soundeffect): OpenMOSS-Team/MOSS-SoundEffect-v2.0 (the only model: the transformer, "
+            "the DAC-VAE, Qwen3-1.7B and its tokenizer from one repository).",
         )
         parser.add_argument(
             "--acemusic-base-url",
@@ -603,7 +605,7 @@ def build_parser() -> argparse.ArgumentParser:
             default=None if use_defaults else default_suppress,
             help="Allow downloading Hugging Face model files when missing. "
             "MiniMax-Music3 (12.6 GB for the default 8-bit package, 28.6 GB for the published weights), HeartMuLa "
-            "(22.4 GB: language model, codec and tokenizer) and ACE-Step 1.5 (6.3 GB) download only with an explicit --download. "
+            "(22.4 GB: language model, codec and tokenizer), ACE-Step 1.5 (6.3 GB) and MOSS-SoundEffect (11.2 GB) download only with an explicit --download. "
             "Default: enabled for the other engines; --no-download requires the Hugging Face cache only.",
         )
         parser.add_argument(
@@ -1880,7 +1882,7 @@ class MusicREPL(cmd.Cmd):
         print("  /engines                 List engines and their default models")
         print(
             "  /engine <name>           Select engine (acemusic, elevenlabs, acestep, acestep15, diffusers, musicgen, "
-            "stable-audio, stable-audio-3, minimax-music3, heartmula)"
+            "stable-audio, stable-audio-3, minimax-music3, heartmula, moss-soundeffect)"
         )
         print("  /models                  List known models (grouped by engine)")
         print("  /model <id|default>      Select model id (auto-switches engine when known)")
