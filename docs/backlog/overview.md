@@ -20,7 +20,7 @@ supported provider paths; accepted reference WAVs remain comparison artifacts on
 ## Status counts
 
 - Planned: 2
-- Proposed: 9
+- Proposed: 11
 - Completed: 22
 - Deprecated: 5
 - Recurrent: 2
@@ -87,6 +87,8 @@ supported provider paths; accepted reference WAVs remain comparison artifacts on
 | `proposed/0097_remove_abstractcore_2_41_compatibility_from_the_plugin.md` | Promote when AbstractCore 2.41.0 no longer needs support (the root profile and AbstractGateway both require a later AbstractCore). |
 | `proposed/0098_process_wide_holder_for_resident_models.md` | Promote when a host builds two AbstractCore registries in one process (AbstractRuntime's standalone client, its item 1216): each capability instance holds its own copy of a resident model and an unload frees only one. |
 | `proposed/0090_tempo_stability_gate.md` | Promote before trusting automated gates on rhythm: a listening-failed double-time opening passed every gate, and the candidate metric is fitted to one labeled example. |
+| `proposed/0099_elevenlabs_sound_generation_backend.md` | Promote when a host without a GPU needs sound effects (every sound-effect backend is local PyTorch; AbstractCore's processor-only and Intel-Mac rows have no path) or when the owner asks for the remote path: ElevenLabs sound generation over the music backend's stdlib HTTP and credential, named by the caller, never a fallback. |
+| `proposed/0100_moss_soundeffect_cuda_validation.md` | Promote when an NVIDIA GPU is available: `moss-soundeffect` is validated and measured on Apple MPS only, and AbstractCore 2.44.0's NVIDIA rows carry the MPS figure (12.4 GB request peak) with a "CUDA is not measured" note; the 16 GB NVIDIA verdict rests on it. |
 
 ## Deprecated work
 
