@@ -105,6 +105,16 @@ class MusicManager:
             block = reg.get(str(self.model_id)).capabilities
         return block
 
+    def resolved_task(self, task: Any = None) -> tuple:
+        """`(task, source)` a request naming `task` runs on the backend's model (`resolve_task`
+        against the model's block): the named task, or the model's own when none is named
+        (`text_to_music` when it lists it, else its only task; "" when it does several). The
+        rule `generate_audio` applies, for a caller that must know the task before the call
+        (the AbstractCore plugin decides text planning from it)."""
+
+        caps = _backend_capabilities(self._require_backend())
+        return resolve_task(task, self._model_capabilities(caps), caps)
+
     def _require_named_model(self, caps: Any) -> None:
         """B11: the manager's `model_id` names the model the caller wants; a backend that
         runs another one is an error, never a silent substitution."""

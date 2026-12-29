@@ -4,6 +4,24 @@ All notable changes to AbstractMusic will be documented in this file.
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-29
+
+The AbstractCore plugin applies the manager's task rule to a request that names no task.
+
+### Changed
+
+- `MusicManager.resolved_task(task=None)`: `(task, source)` a request runs on the backend's model,
+  the rule `generate_audio` applies (the named task; none named: `text_to_music` when the model lists
+  it, else its only task), for callers that must know the task before the call.
+- AbstractCore plugin: a request that names no task runs the model's own task, and the plugin's own
+  decisions follow it. A sound-effect-only model (MOSS-SoundEffect) named without a task gets no music
+  text planning (the prompt reaches the model as written, as for `task="text_to_audio"`), the load
+  note and `list_loaded_models` record `text_to_audio`, and `load_resident_model` without a task
+  records the loaded model's own task instead of `text_to_music`, and an artifact the plugin stores
+  through a host's artifact store is tagged with the task that ran (it was tagged `text2music`
+  whatever ran; `MusicManager` already tagged its own stored assets with the task). Pairs with
+  AbstractCore 2.45.0, which hands the plugin no task when the request names none.
+
 ## [0.7.0] - 2026-12-26
 
 A sound-effect model under a permissive licence, on the package's own runtime.

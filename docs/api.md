@@ -323,7 +323,9 @@ model=..., seconds=...)` (or `t2m(...)` with the same keywords):
 - `task="text_to_audio"` is a sound effect: the prompt reaches the model as written (the music text
   planner is skipped) and a request without a length lasts the model's own default (5 s for Stable
   Audio 3 Small SFX, 10 s for MOSS-SoundEffect). A task the model does not list is refused; a model
-  with one task (MOSS-SoundEffect) gets it when none is named.
+  with one task (MOSS-SoundEffect) gets it when none is named (`MusicManager.resolved_task`, the same
+  rule on every surface): the planner is skipped for it as for a named sound effect, and the result's
+  `task_source` says `model_default`. A load that names no task is recorded under the model's own task.
 - `seconds` is the clip length; `duration_s` is the same value (send one; different values are
   refused, and so is a length that is not a positive number).
 - `model` selects the checkpoint for this request. With `stable-audio-3`, naming

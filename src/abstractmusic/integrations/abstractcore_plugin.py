@@ -1314,7 +1314,9 @@ class _AbstractMusicCapabilityBase:
 
     def load_resident_model(self, request: Any) -> Dict[str, Any]:
         payload = dict(request) if isinstance(request, dict) else {}
-        task = _normalize_task(payload.get("task")) or "text_to_music"
+        # The task as named; none named: the loaded model's own, resolved once the model is
+        # settled (`_preload_own`), "" where the backend is not asked (remote, in use).
+        task = _normalize_task(payload.get("task")) or ""
         kind = self._residency_kind()
         if self._residency_is_remote():
             return {
@@ -1378,6 +1380,8 @@ class _AbstractMusicCapabilityBase:
         `loaded_new` says whether THIS call loaded the weights (false: already resident)."""
 
         backend = self._get_backend()
+        if not task:
+            task = str(self._make_manager().resolved_task(None)[0])  # the model's own task
         already_resident = self._backend_loaded_state(backend) is not None
         preload = getattr(backend, "preload", None)
         try:
@@ -2406,7 +2410,8 @@ class _AbstractMusicCapabilityBase:
             finally:
                 self._settle_switch(ok)
             if can_switch:
-                self._note_load(task=task_s or "text_to_music", source="generation")
+                # The task that ran (the manager's report), not a default of this plugin's.
+                self._note_load(task=self.last_metadata.get("task") or task_s, source="generation")
             return out
 
     def _generate_on(
@@ -2424,6 +2429,11 @@ class _AbstractMusicCapabilityBase:
         self._use_requested_model(requested_model)
 
         mm = self._make_manager()
+        if task_s is None:
+            # No task named: the model's own task runs (`MusicManager.resolved_task`, the rule
+            # the manager applies and records as `task_source`), known before the call so a
+            # sound-effect model's prompt is not sent through the music text planner.
+            sound_effect = mm.resolved_task(None)[0] == "text_to_audio"
         planner_mode = self._get_text_planner_mode()
         if sound_effect and "planning" not in kwargs and "plan_text" not in kwargs:
             # The text planner writes MUSIC captions (style, structure, lyrics);
@@ -2469,7 +2479,8 @@ class _AbstractMusicCapabilityBase:
 
         # Store with AbstractCore-style tags for durability.
         store = RuntimeArtifactStoreAdapter(artifact_store)
-        merged_tags: Dict[str, str] = {"kind": "generated_media", "modality": "audio", "task": "text2music"}
+        # The task that ran, as MusicManager tags its own stored assets (never a constant).
+        merged_tags: Dict[str, str] = {"kind": "generated_media", "modality": "audio", "task": str(self.last_metadata.get("task") or "")}
         if isinstance(tags, dict):
             merged_tags.update({str(k): str(v) for k, v in tags.items()})
 
