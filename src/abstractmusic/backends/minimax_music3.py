@@ -704,8 +704,8 @@ def default_model_id(
     The 8-bit MLX package wherever it can run as asked: the MLX runtime (Apple silicon),
     its own widths, bfloat16. The published weights when the settings need them: the torch
     runtime or a torch device, `lm_bits`, a float32 dtype, or a machine without MLX. A
-    named model is never replaced by this rule; the result's `model_id_source` says which
-    case applied.
+    named model is never replaced by this rule; the resolved `model_id` says which case
+    applied (the result reports it).
     """
 
     from ..errors import OptionalDependencyMissingError
@@ -797,9 +797,10 @@ class MiniMaxMusic3BackendConfig:
     #: Hugging Face repository id (MiniMaxAI/MiniMax-Music3 or one of its MLX packages) or a
     #: local directory laid out like the repository. None (default): `default_model_id`
     #: decides from the runtime settings: the 8-bit MLX package where it can run, else the
-    #: published weights. `model_id_source` records which.
+    #: published weights; the resolved `model_id` says which.
     model_id: Optional[str] = None
-    #: "configured", or the reason the default was chosen (set by __post_init__).
+    #: "configured", or the reason the default was chosen (set by __post_init__); named in the
+    #: weights-missing message. Not a result key: a result's `model_id_source` is the manager's.
     model_id_source: str = field(default="", init=False, compare=False)
     #: auto (MLX on Apple silicon when installed, else torch) | mlx | torch
     runtime: str = "auto"
@@ -1681,7 +1682,6 @@ class MiniMaxMusic3Backend:
         metadata: Dict[str, Any] = {
             "backend": self.backend_id,
             "model_id": self._registry_id(),
-            "model_id_source": self._config.model_id_source,
             # WAV is this backend's only format; when the request named none it is the default.
             "format": "wav",
             "format_source": "request" if request.format else "backend_default",

@@ -1269,7 +1269,8 @@ def test_manager_planning_sends_the_structured_caption_and_off_sends_the_prompt(
 
     backend, made = make_backend()
     manager = MusicManager(backend=backend)
-    manager.generate_audio("a calm piano piece", lyrics="[Verse 2] soft rain", bpm=70, duration_s=4)
+    asset = manager.generate_audio("a calm piano piece", lyrics="[Verse 2] soft rain", bpm=70, duration_s=4)
+    assert (asset.metadata["model_id"], asset.metadata["model_id_source"]) == (MODEL_ID, "backend_default")
     assert made[0].calls[0]["caption"] == "a calm piano piece\nbpm is 70."
     assert _user_lines(made[0].calls[0]["lyrics"]) == "[verse]\nsoft rain"
 

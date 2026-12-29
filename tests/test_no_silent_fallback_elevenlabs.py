@@ -203,12 +203,15 @@ def test_unknown_composition_mode_unknown_extra_and_instrumental_with_lyrics_are
 
 
 @pytest.mark.unit
-def test_b1_model_source_is_recorded(monkeypatch):
+def test_b1_the_requested_model_is_the_one_reported(monkeypatch):
+    """The API confirms no model: the id reported is the requested one; who named it is
+    MusicManager's report (one vocabulary), not this backend's."""
+
     backend = _backend(monkeypatch)
     meta = backend.generate_audio(_req()).metadata
     assert meta["model_id"] == "music_v1"
     assert meta["requested_model_id"] == "music_v1"
-    assert meta["model_id_source"] == "request"
+    assert "model_id_source" not in meta
 
 
 @pytest.mark.unit

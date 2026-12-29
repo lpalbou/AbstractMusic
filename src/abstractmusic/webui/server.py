@@ -14,7 +14,7 @@ import time
 import uuid
 import webbrowser
 from collections import OrderedDict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
@@ -152,6 +152,8 @@ class WebUIState:
             manager = self._manager_for(model_id, job, allow_download=False, api_key=api_key, base_url=base_url)
             job.progress = {"stage": "generate", "done": 0, "total": 0}
             asset = manager.generate_audio(prompt, **kwargs)
+            # The page's request names the model it runs: recorded as such on this surface.
+            asset = replace(asset, metadata={**dict(asset.metadata or {}), "model_id_source": "request"})
             clip_id = uuid.uuid4().hex[:12]
             self.clips[clip_id] = {
                 "id": clip_id, "model_id": model_id, "prompt": prompt, "mime_type": asset.mime_type,

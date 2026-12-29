@@ -195,9 +195,9 @@ def _reject_known_incompatible_model(model_id: str) -> None:
     """
 
     try:
-        from ..model_capabilities import MusicModelCapabilitiesRegistry
+        from ..model_capabilities import default_registry
 
-        spec = MusicModelCapabilitiesRegistry().get(str(model_id))
+        spec = default_registry().get(str(model_id))
     except UnknownModelError:
         return  # an id the registry does not list: the pipeline loads it or fails on it
     # Any other failure (an unreadable registry) is raised: the layout check is never skipped silently.

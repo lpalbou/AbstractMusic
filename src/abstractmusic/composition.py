@@ -51,12 +51,12 @@ def _words(value: Any, what: str) -> Tuple[str, ...]:
     if isinstance(value, str):
         value = [value]
     if not isinstance(value, (list, tuple)):
-        raise MusicRequestError(f"composition_plan: {what} must be a list of words, got {value!r}.")
+        raise MusicRequestError(f"composition_plan: {what} must be a list of words, got {value!r}.", named_by_source="composition_plan")
     out: List[str] = []
     seen = set()
     for item in value:
         if not isinstance(item, str):
-            raise MusicRequestError(f"composition_plan: {what} must contain words (strings), got {item!r}.")
+            raise MusicRequestError(f"composition_plan: {what} must contain words (strings), got {item!r}.", named_by_source="composition_plan")
         word = " ".join(item.split())
         if word and word.lower() not in seen:
             seen.add(word.lower())
@@ -70,11 +70,11 @@ def _lines(value: Any, section: str) -> Tuple[str, ...]:
     if isinstance(value, str):
         value = value.splitlines()
     if not isinstance(value, (list, tuple)):
-        raise MusicRequestError(f"composition_plan: the lines of section {section!r} must be a list of strings, got {value!r}.")
+        raise MusicRequestError(f"composition_plan: the lines of section {section!r} must be a list of strings, got {value!r}.", named_by_source="composition_plan")
     out = []
     for item in value:
         if not isinstance(item, str):
-            raise MusicRequestError(f"composition_plan: the lines of section {section!r} must be strings, got {item!r}.")
+            raise MusicRequestError(f"composition_plan: the lines of section {section!r} must be strings, got {item!r}.", named_by_source="composition_plan")
         text = item.strip()
         if text:
             out.append(text)
@@ -85,7 +85,7 @@ def _duration_ms(value: Any, section: str) -> Optional[int]:
     if value is None:
         return None
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not float(value) > 0:
-        raise MusicRequestError(f"composition_plan: duration_ms of section {section!r} must be a positive number, got {value!r}.")
+        raise MusicRequestError(f"composition_plan: duration_ms of section {section!r} must be a positive number, got {value!r}.", named_by_source="composition_plan")
     return int(round(float(value)))
 
 
@@ -103,15 +103,15 @@ def coerce_composition_plan(plan: Any) -> MusicCompositionPlan:
     if hasattr(plan, "to_dict") and callable(plan.to_dict):
         plan = plan.to_dict()
     if not isinstance(plan, Mapping):
-        raise MusicRequestError(f"composition_plan must be a MusicCompositionPlan or a dict, got {type(plan).__name__}.")
+        raise MusicRequestError(f"composition_plan must be a MusicCompositionPlan or a dict, got {type(plan).__name__}.", named_by_source="composition_plan")
     known = {"positive_styles", "negative_styles", "positive_global_styles", "negative_global_styles", "sections", "metadata"}
     unknown = sorted(str(k) for k in plan.keys() if str(k) not in known)
     if unknown:
-        raise MusicRequestError(f"composition_plan has unknown key(s) {', '.join(unknown)}; it takes {', '.join(sorted(known))}.")
+        raise MusicRequestError(f"composition_plan has unknown key(s) {', '.join(unknown)}; it takes {', '.join(sorted(known))}.", named_by_source="composition_plan")
     sections: List[MusicSectionPlan] = []
     raw_sections = plan.get("sections") or ()
     if not isinstance(raw_sections, (list, tuple)):
-        raise MusicRequestError(f"composition_plan: sections must be a list, got {raw_sections!r}.")
+        raise MusicRequestError(f"composition_plan: sections must be a list, got {raw_sections!r}.", named_by_source="composition_plan")
     for index, raw in enumerate(raw_sections):
         if isinstance(raw, MusicSectionPlan):
             sections.append(raw)
@@ -119,10 +119,10 @@ def coerce_composition_plan(plan: Any) -> MusicCompositionPlan:
         if hasattr(raw, "to_dict") and callable(raw.to_dict):
             raw = raw.to_dict()
         if not isinstance(raw, Mapping):
-            raise MusicRequestError(f"composition_plan: section {index + 1} must be a dict, got {type(raw).__name__}.")
+            raise MusicRequestError(f"composition_plan: section {index + 1} must be a dict, got {type(raw).__name__}.", named_by_source="composition_plan")
         name = " ".join(str(raw.get("name") or raw.get("section_name") or "").split())
         if not name:
-            raise MusicRequestError(f"composition_plan: section {index + 1} has no name.")
+            raise MusicRequestError(f"composition_plan: section {index + 1} has no name.", named_by_source="composition_plan")
         sections.append(
             MusicSectionPlan(
                 name=name,
@@ -170,7 +170,7 @@ def render_composition_plan(
     for section in sections:
         name = " ".join(str(section.name).split())
         if not name:
-            raise MusicRequestError("composition_plan: every section needs a name.")
+            raise MusicRequestError("composition_plan: every section needs a name.", named_by_source="composition_plan")
         lines = tuple(str(line).strip() for line in (section.lines or ()) if str(line).strip())
         blocks.append("\n".join([f"[{name}]", *lines]))
         if section.positive_styles:
@@ -237,7 +237,8 @@ def refuse_plan_negative_styles(rendered: RenderedCompositionPlan, *, model: str
     if rendered.negative_styles:
         raise MusicRequestError(
             f"{model}: the composition plan names negative styles ({', '.join(rendered.negative_styles)}) and this "
-            "model has no channel for them. Remove them from the plan, or use negative_prompt where the model has one."
+            "model has no channel for them. Remove them from the plan, or use negative_prompt where the model has one.",
+            named_by_source="composition_plan",
         )
 
 

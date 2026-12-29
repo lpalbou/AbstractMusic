@@ -439,6 +439,7 @@ def test_music_manager_decides_from_the_registry_block(layout):
     manager = MusicManager(backend=backend)
     asset = manager.generate_audio("pop", lyrics="hello", duration_s=10.0, seed=1, bpm=120, keyscale="F# minor", timesignature="4/4", planning=False)
     assert asset.metadata["frames"] == 250 and runtimes[0].calls[0]["lyrics"] == "hello"
+    assert (asset.metadata["model_id"], asset.metadata["model_id_source"]) == ("ACE-Step/Ace-Step1.5", "backend_default")
     settings = runtimes[0].calls[0]["settings"]
     assert (settings.bpm, settings.keyscale, settings.timesignature) == (120, "F# minor", 4)  # native controls reach the model
     with pytest.raises(MusicRequestError):

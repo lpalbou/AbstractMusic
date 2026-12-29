@@ -464,6 +464,7 @@ def test_music_manager_decides_from_the_registry_block(layout):
     manager = MusicManager(backend=backend)
     asset = manager.generate_audio("pop", lyrics="hello", duration_s=1.0, seed=1, planning=False)
     assert asset.metadata["frames"] == 13 and runtimes[0].calls[0]["lyrics"] == "hello"
+    assert (asset.metadata["model_id"], asset.metadata["model_id_source"]) == ("HeartMuLa/HeartMuLa-oss-3B-happy-new-year", "backend_default")
     with pytest.raises(MusicRequestError):
         manager.generate_audio("pop", negative_prompt="drums", duration_s=1.0, planning=False)
     with pytest.raises(MusicRequestError):  # the block says no tempo channel: refused before the backend

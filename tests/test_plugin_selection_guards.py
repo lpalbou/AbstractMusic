@@ -186,7 +186,7 @@ def test_under_a_selecting_registry_a_shared_model_key_for_another_backend_is_no
 def test_a_config_error_says_the_host_named_it():
     from abstractmusic.errors import MusicConfigError
 
-    assert MusicConfigError("x").named_by == "host" and getattr(MusicRequestError("x"), "named_by", None) is None
+    assert MusicConfigError("x").named_by == "host" and MusicRequestError("x").named_by == "request"
 
 
 # --------------------------------------------------------------------------- (c)
@@ -601,19 +601,19 @@ def test_a_remote_capability_serves_concurrent_requests(monkeypatch):
 
 @pytest.mark.unit
 def test_a_model_the_request_names_is_reported_as_named_by_the_request(monkeypatch):
-    """Also when it is the model the backend would have chosen by default."""
+    """Also when it is the model the backend would have chosen by default (MiniMax-Music3's
+    own rule picks the 8-bit package or the published weights: `backend_default` either way)."""
 
     from abstractmusic.backends.minimax_music3 import MiniMaxMusic3Backend
 
     def generate_audio(self, request):
-        cfg = self._config
-        return GeneratedAsset(data=_wav(), mime_type="audio/wav", metadata={"model_id": cfg.model_id, "model_id_source": cfg.model_id_source})
+        return GeneratedAsset(data=_wav(), mime_type="audio/wav", metadata={"model_id": self._config.model_id})
 
     monkeypatch.setattr(MiniMaxMusic3Backend, "generate_audio", generate_audio)
     cap = _capability("abstractmusic:minimax-music3")
     own = cap._get_backend().get_capabilities().model_id
     default = cap.t2m("a song", planning=False)
-    assert default.metadata["model_id"] == own and default.metadata["model_id_source"].startswith("default")
+    assert default.metadata["model_id"] == own and default.metadata["model_id_source"] == "backend_default"
     named = cap.t2m("a song", planning=False, model=own)
     assert named.metadata["model_id"] == own and named.metadata["model_id_source"] == "request"
-    assert cap.t2m("a song", planning=False).metadata["model_id_source"].startswith("default")
+    assert cap.t2m("a song", planning=False).metadata["model_id_source"] == "backend_default"

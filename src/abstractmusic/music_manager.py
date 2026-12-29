@@ -12,8 +12,8 @@ import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 from .artifacts import MediaStore
-from .errors import BackendNotConfiguredError, CapabilityNotSupportedError
-from .model_capabilities import MusicModelCapabilitiesRegistry
+from .errors import AbstractMusicError, BackendNotConfiguredError, CapabilityNotSupportedError
+from .model_capabilities import MusicModelCapabilitiesRegistry, default_registry
 from .capabilities import decide_request, request_features
 from .composition import append_style_words, merge_style_words, refuse_plan_negative_styles, render_composition_plan
 from .prompt_planner import (
@@ -35,6 +35,15 @@ _UNSET = object()
 #: Request keys a backend reads as the length, besides duration_s.
 _DURATION_ALIASES = ("seconds", "music_length_ms")
 
+#: The `model_id_source` vocabulary of every result: who named the model that ran. `request`:
+#: the request to the surface that ran it (`MusicManager(model_id=...)`, the CLI's `--model-id`,
+#: the plugin's `model=`); `host_config`: a host configuration key named it (the AbstractCore
+#: plugin's `music_model_id` and per-backend keys); `backend_default`: nothing above the backend
+#: named one, so the backend ran the model it was built with (its configuration or its own
+#: default). The same words `duration_source` and `format_source` use. Written by the manager
+#: (and refined by the surfaces above it); a backend does not report it.
+MODEL_ID_SOURCES = ("request", "host_config", "backend_default")
+
 
 def _style_list(value: Any, name: str) -> Tuple[str, ...]:
     """Style words as a tuple: a list/tuple of words, or one string split on commas/semicolons/newlines."""
@@ -47,10 +56,10 @@ def _style_list(value: Any, name: str) -> Tuple[str, ...]:
         parts = []
         for item in value:
             if not isinstance(item, str):
-                raise MusicRequestError(f"{name} must be words (strings); got {item!r}.")
+                raise MusicRequestError(f"{name} must be words (strings); got {item!r}.", named_by_source=name)
             parts.append(item.strip())
     else:
-        raise MusicRequestError(f"{name} must be a list of words or one comma-separated string; got {value!r}.")
+        raise MusicRequestError(f"{name} must be a list of words or one comma-separated string; got {value!r}.", named_by_source=name)
     return merge_style_words((), parts)
 
 
@@ -67,7 +76,7 @@ class MusicManager:
 
     def __post_init__(self) -> None:
         if self.model_id and self.registry is None:
-            self.registry = MusicModelCapabilitiesRegistry()
+            self.registry = default_registry()
 
     def _require_backend(self) -> MusicBackend:
         if self.backend is None:
@@ -90,7 +99,7 @@ class MusicManager:
     def _require_model_support(self, task: str) -> None:
         if not self.model_id or task == "lyrics_to_music":
             return  # (lyrics_to_music is decided by resolve_task from the block)
-        reg = self.registry or MusicModelCapabilitiesRegistry()
+        reg = self.registry or default_registry()
         self.registry = reg
         reg.require_support(str(self.model_id), str(task))
 
@@ -100,7 +109,7 @@ class MusicManager:
 
         block = getattr(caps, "model_capabilities", None) if caps is not None else None
         if block is None and self.model_id:
-            reg = self.registry or MusicModelCapabilitiesRegistry()
+            reg = self.registry or default_registry()
             self.registry = reg
             block = reg.get(str(self.model_id)).capabilities
         return block
@@ -126,7 +135,7 @@ class MusicManager:
             return
         # A registry id and the backend's own short name for the same model (ElevenLabs:
         # "elevenlabs/music_v1" and "music_v1") agree when they resolve to the same record.
-        reg = self.registry or MusicModelCapabilitiesRegistry()
+        reg = self.registry or default_registry()
         self.registry = reg
         try:
             named_block = reg.get(str(self.model_id)).capabilities
@@ -134,14 +143,13 @@ class MusicManager:
             named_block = None
         backend_block = getattr(caps, "model_capabilities", None)
         if named_block is not None and backend_block is not None and named_block == backend_block:
-            from .model_capabilities import default_registry
-
             if default_registry().get(str(self.model_id)).capabilities is backend_block:
                 return
         raise MusicRequestError(
             f"MusicManager(model_id={self.model_id!r}) names a model this backend does not run: "
             f"{getattr(self.backend, 'backend_id', type(self.backend).__name__)} runs {running!r}. "
-            "Build the backend for that model, or drop model_id."
+            "Build the backend for that model, or drop model_id.",
+            named_by_source="model_id",
         )
 
     def _require_backend_support(
@@ -163,23 +171,25 @@ class MusicManager:
             and caps.supported_tasks is not None
             and str(task) not in {str(t) for t in caps.supported_tasks}
         ):
-            raise CapabilityNotSupportedError(f"Backend does not support task {task!r}.")
+            raise CapabilityNotSupportedError(f"Backend does not support task {task!r}.", named_by_source="task")
         if request.lyrics and caps.supports_lyrics is False:
-            raise CapabilityNotSupportedError("Backend does not support lyrics.")
+            raise CapabilityNotSupportedError("Backend does not support lyrics.", named_by_source="lyrics")
         if request.negative_prompt and caps.supports_negative_prompt is False:
-            raise CapabilityNotSupportedError("Backend does not support negative_prompt.")
+            raise CapabilityNotSupportedError("Backend does not support negative_prompt.", named_by_source="negative_prompt")
         if request.guidance_scale is not None and caps.supports_guidance_scale is False:
-            raise CapabilityNotSupportedError("Backend does not support guidance_scale.")
+            raise CapabilityNotSupportedError("Backend does not support guidance_scale.", named_by_source="guidance_scale")
         if request.format and caps.output_formats is not None:
             allowed = {str(fmt).lower() for fmt in caps.output_formats}
             if str(request.format).lower() not in allowed:
                 raise CapabilityNotSupportedError(
-                    f"Backend does not support format={request.format!r}; supported formats: {sorted(allowed)}"
+                    f"Backend does not support format={request.format!r}; supported formats: {sorted(allowed)}",
+                    named_by_source="format",
                 )
         if request.duration_s is not None and caps.max_duration_s is not None:
             if float(request.duration_s) > float(caps.max_duration_s):
                 raise CapabilityNotSupportedError(
-                    f"Backend max duration is {float(caps.max_duration_s):g}s; requested {float(request.duration_s):g}s."
+                    f"Backend max duration is {float(caps.max_duration_s):g}s; requested {float(request.duration_s):g}s.",
+                    named_by_source="duration_s",
                 )
 
     def plan_text(
@@ -302,7 +312,7 @@ class MusicManager:
                 model_id=model_name,
             )
             if decision.refused:
-                raise MusicRequestError(decision.refusals[0])
+                raise decision.refusal_error()
             for code, message in decision.notes:
                 emit_request_warning(MusicRequestWarning(message, code))
         if not planning_enabled and (auto_lyrics or is_auto_lyrics_value(lyrics)):
@@ -418,6 +428,23 @@ class MusicManager:
             if merged.get(key) == not_sent[key] and key not in backend_meta:
                 merged.pop(key, None)  # B1: a planned value that was not sent is not reported as sent
         merged["capability_check"] = _capability_check_label(caps, block)
+        # One report of the model that ran, on every backend. `model_id`: the backend's
+        # capabilities' id (the one `_require_named_model` checked); a backend whose own report
+        # names another model ran one it does not declare, the substitution this package
+        # forbids, said even after generation. No capabilities: the caller's model, else what
+        # the backend wrote. Its `model` key stays as written (a local directory for a model
+        # loaded from one). `model_id_source`, who named the model, is known here and above
+        # (the plugin, the CLI, the web UI refine it from their own knowledge), never to a
+        # backend: the manager writes it and reads no backend's value for the key.
+        running = str(getattr(caps, "model_id", None) or "") if caps is not None else ""
+        reported = backend_meta.get("model_id")
+        if running and isinstance(reported, str) and reported.strip() and reported.strip() != running:
+            raise AbstractMusicError(
+                f"{getattr(backend, 'backend_id', type(backend).__name__)} declares model {running!r} in its "
+                f"capabilities and reports model_id={reported!r} for this generation: it ran a model it does not declare."
+            )
+        merged["model_id"] = model_name or reported or backend_meta.get("model")
+        merged["model_id_source"] = "request" if self.model_id else "backend_default"
         if output_format:
             merged.setdefault("format", output_format)
         if format_source:
@@ -541,4 +568,4 @@ def parse_request_flag(name: str, value: Any, *, default: bool) -> bool:
             return True
         if text in {"0", "false", "no", "off", "none", ""}:
             return False
-    raise MusicRequestError(f"{name} must be true or false (yes/no, on/off, 1/0); got {value!r}.")
+    raise MusicRequestError(f"{name} must be true or false (yes/no, on/off, 1/0); got {value!r}.", named_by_source=name)

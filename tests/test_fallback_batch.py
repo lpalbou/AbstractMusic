@@ -361,9 +361,9 @@ def captured_run(monkeypatch):
         seen["backend"] = mm.backend
         return mm
 
-    def generate(mm, prompt, **kwargs):
+    def generate(args, mm, prompt, **kwargs):
         seen["kwargs"] = kwargs
-        return real_generate(mm, prompt, **kwargs)
+        return real_generate(args, mm, prompt, **kwargs)
 
     monkeypatch.setattr(cli, "_make_manager_from_args", make)
     monkeypatch.setattr(cli, "_generate_asset", generate)

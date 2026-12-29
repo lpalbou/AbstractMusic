@@ -6,6 +6,8 @@ This module is intentionally dependency-light.
 
 from __future__ import annotations
 
+from typing import Optional
+
 
 class AbstractMusicError(RuntimeError):
     """Base class for AbstractMusic errors."""
@@ -14,6 +16,12 @@ class AbstractMusicError(RuntimeError):
     #: refuses the request as asked, so the caller must change the request or the settings.
     #: A host answers it as a client error and never retries it. False: generation failed.
     request_refused: bool = False
+    #: On a refusal, who named the refused value: "request" (a field of the request) or
+    #: "host" (a setting of the host); None on a failed generation (nothing was refused).
+    named_by: Optional[str] = None
+    #: The field or key that named it (`task`, `model`, `duration_s`, `music_duration_s`,
+    #: `weights`, ...); None when no single field can be named.
+    named_by_source: Optional[str] = None
 
 
 class OptionalDependencyMissingError(AbstractMusicError):
@@ -30,9 +38,20 @@ class BackendNotConfiguredError(AbstractMusicError):
 
 
 class CapabilityNotSupportedError(AbstractMusicError):
-    """Raised when a backend does not support a requested operation/parameter."""
+    """Raised when a backend does not support a requested operation/parameter.
+
+    A refusal of something the REQUEST asked for (`named_by = "request"`); `named_by_source`
+    names the request field when the raiser knows it (`task`, `format`, `lyrics`, ...). A
+    refusal of a host setting passes `named_by="host"` and the key.
+    """
 
     request_refused = True
+    named_by = "request"
+
+    def __init__(self, message: str = "", *, named_by: str = "request", named_by_source: Optional[str] = None) -> None:
+        super().__init__(message)
+        self.named_by = named_by
+        self.named_by_source = named_by_source
 
 
 class UnknownModelError(AbstractMusicError):
@@ -43,18 +62,25 @@ class UnknownModelError(AbstractMusicError):
 
 class MusicConfigError(AbstractMusicError, ValueError):
     """A host configuration value or environment variable that cannot be used as given
-    (unparseable, out of range); the message names the key or variable."""
+    (unparseable, out of range); the message names the key or variable, and
+    `named_by_source` carries the key when the raiser knows it."""
 
     request_refused = True
     #: Who named the refused value, for hosts: a setting of the host, not the request.
     named_by = "host"
+
+    def __init__(self, message: str = "", *, named_by_source: Optional[str] = None) -> None:
+        super().__init__(message)
+        self.named_by_source = named_by_source
 
 
 class MusicRequestError(CapabilityNotSupportedError, ValueError):
     """A request value this package refuses (out of range, unrecognised, contradictory).
 
     A package error (`AbstractMusicError`) that is also a `ValueError`; the CLI reports
-    it as a one-line usage error (exit status 2).
+    it as a one-line usage error (exit status 2). Carries the refusal contract of its base:
+    `request_refused`, `named_by` ("request" unless the raiser says "host") and
+    `named_by_source` (the request field or host key, when known).
     """
 
 

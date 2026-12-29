@@ -143,9 +143,9 @@ def _require_pipeline_compatible_model(model_id: str) -> None:
     """
 
     try:
-        from ..model_capabilities import MusicModelCapabilitiesRegistry
+        from ..model_capabilities import default_registry
 
-        spec = MusicModelCapabilitiesRegistry().get(str(model_id))
+        spec = default_registry().get(str(model_id))
     except UnknownModelError:
         return  # an id the registry does not list: the pipeline loads it or fails on it
     # Any other failure (an unreadable registry) is raised: the layout check is never skipped silently.
@@ -159,7 +159,7 @@ def _require_pipeline_compatible_model(model_id: str) -> None:
     if str(spec.status).startswith("incompatible"):
         alternatives = [
             m.id
-            for m in MusicModelCapabilitiesRegistry().list_models()
+            for m in default_registry().list_models()
             if "acestep" in {str(k) for k in m.backend_kinds}
             and not str(m.status).startswith("incompatible")
         ]

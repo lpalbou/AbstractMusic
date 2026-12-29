@@ -605,11 +605,12 @@ def _check_field_lengths(prompt: object, lyrics: object) -> None:
 
     from .runtimes.minimax_music3.contract import MAX_FIELD_CHARS
 
-    for name, text in (("music description", prompt), ("lyrics", lyrics)):
+    for name, field, text in (("music description", "prompt", prompt), ("lyrics", "lyrics", lyrics)):
         if isinstance(text, str) and len(text) > MAX_FIELD_CHARS:
             raise MusicRequestError(
                 f"The {name} has {len(text)} characters; MiniMax-Music3 refuses a single field over "
-                f"{MAX_FIELD_CHARS} characters."
+                f"{MAX_FIELD_CHARS} characters.",
+                named_by_source=field,
             )
 
 
@@ -1007,7 +1008,8 @@ def minimax_music3_language_name(language: object) -> str:
         return _LANGUAGE_NAMES[base]
     raise MusicRequestError(
         f"Unrecognised vocal language {language!r}; use an ISO 639-1 code (en, fr, pt, ja, optionally with a "
-        "region such as fr-FR or pt_BR; yue for Cantonese) or an English language name (French, Portuguese, Japanese)."
+        "region such as fr-FR or pt_BR; yue for Cantonese) or an English language name (French, Portuguese, Japanese).",
+        named_by_source="vocal_language",
     )
 
 
@@ -1092,9 +1094,9 @@ def _targets_minimax_music3(backend: object, model_id: object) -> bool:
     if text.lower() == "minimaxai/minimax-music3":
         return True
     try:
-        from .model_capabilities import MusicModelCapabilitiesRegistry
+        from .model_capabilities import default_registry
 
-        return "minimax-music3" in {str(k) for k in MusicModelCapabilitiesRegistry().get(text).backend_kinds}
+        return "minimax-music3" in {str(k) for k in default_registry().get(text).backend_kinds}
     except Exception:
         return False
 
@@ -1205,7 +1207,7 @@ def parse_keyscale(keyscale: object) -> Tuple[str, str]:
     else:
         match = None
     if match is None:
-        raise MusicRequestError(f"Unrecognised key {keyscale!r}; use a form such as {KEYSCALE_FORMS}.")
+        raise MusicRequestError(f"Unrecognised key {keyscale!r}; use a form such as {KEYSCALE_FORMS}.", named_by_source="keyscale")
     acc = (match.group("acc") or "").replace(" ", "").replace("-", "").lower()
     accidental = {"#": " sharp", "♯": " sharp", "sharp": " sharp", "b": " flat", "♭": " flat", "flat": " flat"}.get(acc, "")
     return match.group("tonic").upper() + accidental, scale
@@ -1222,7 +1224,10 @@ def minimax_time_signature(value: object) -> str:
         return ""
     match = _TS_RE.match(text)
     if match is None or int(match.group(1)) < 1 or (match.group(2) and int(match.group(2)) not in {1, 2, 4, 8, 16, 32}):
-        raise MusicRequestError(f"Unrecognised time signature {value!r}; use beats per bar or N/M, such as 3, 4, 6/8 or 7/8.")
+        raise MusicRequestError(
+            f"Unrecognised time signature {value!r}; use beats per bar or N/M, such as 3, 4, 6/8 or 7/8.",
+            named_by_source="timesignature",
+        )
     ts = f"{int(match.group(1))}/{int(match.group(2) or 4)}"
     return "" if ts == "4/4" else ts
 
@@ -1327,7 +1332,7 @@ def _checked_timesignature(timesignature: object) -> str:
 
     ts = str(timesignature).strip()
     if not re.fullmatch(r"\d+(?:/\d+)?", ts):
-        raise MusicRequestError(f"timesignature must look like 4, 3 or 6/8, got {timesignature!r}.")
+        raise MusicRequestError(f"timesignature must look like 4, 3 or 6/8, got {timesignature!r}.", named_by_source="timesignature")
     return ts
 
 
@@ -1337,13 +1342,13 @@ def _checked_bpm(bpm: object) -> int:
 
     problem = f"bpm must be a whole number between {BPM_RANGE[0]} and {BPM_RANGE[1]}, got {bpm!r}."
     if isinstance(bpm, bool):
-        raise MusicRequestError(problem)
+        raise MusicRequestError(problem, named_by_source="bpm")
     try:
         value = float(bpm)  # type: ignore[arg-type]
     except (TypeError, ValueError):
-        raise MusicRequestError(problem) from None
+        raise MusicRequestError(problem, named_by_source="bpm") from None
     if not value == value or not value.is_integer() or not BPM_RANGE[0] <= value <= BPM_RANGE[1]:
-        raise MusicRequestError(problem)
+        raise MusicRequestError(problem, named_by_source="bpm")
     return int(value)
 
 
@@ -1801,9 +1806,9 @@ def _model_is_caption_sensitive(model_id: Optional[str]) -> bool:
     if not text:
         return False
     try:
-        from .model_capabilities import MusicModelCapabilitiesRegistry
+        from .model_capabilities import default_registry
 
-        return bool(MusicModelCapabilitiesRegistry().get(text).caption_sensitive)
+        return bool(default_registry().get(text).caption_sensitive)
     except Exception:
         return False  # unknown ids keep the default caption policy
 

@@ -452,6 +452,7 @@ def test_music_manager_decides_from_the_registry_block(layout):
     manager = MusicManager(backend=backend)
     asset = manager.generate_audio("a creaking wooden door", seed=1, negative_prompt="music", guidance_scale=6, planning=False)
     assert asset.metadata["task"] == "text_to_audio" and asset.metadata["task_source"] == "model_default"  # its only task
+    assert (asset.metadata["model_id"], asset.metadata["model_id_source"]) == ("OpenMOSS-Team/MOSS-SoundEffect-v2.0", "backend_default")
     assert asset.metadata["duration_s"] == 10.0 and asset.metadata["duration_source"] == "model_default"
     settings = runtimes[0].calls[0]["settings"]
     assert (settings.negative_prompt, settings.guidance_scale, settings.seed) == ("music", 6.0, 1)

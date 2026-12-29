@@ -70,19 +70,23 @@ def test_b1_a_different_served_model_is_an_error(monkeypatch):
 
 @pytest.mark.unit
 def test_b1_the_served_model_is_recorded_when_none_was_asked(monkeypatch):
+    """`model_id` is the id this backend runs by (its capabilities': the API's registry record
+    when no model is configured); what the server says it ran is `served_model_id`."""
+
     backend = _backend(monkeypatch, audio=_wav(1.0), model=None, served_model="acemusic/acestep-v15-turbo")
     meta = backend.generate_audio(_req()).metadata
-    assert meta["model_id"] == "acemusic/acestep-v15-turbo"
-    assert meta["model_id_source"] == "response"
+    assert meta["model_id"] == backend.get_capabilities().model_id == "acemusic/ace-step-api"
+    assert meta["served_model_id"] == "acemusic/acestep-v15-turbo"
     assert meta["requested_model_id"] is None
+    assert "model_id_source" not in meta  # who named the model is MusicManager's report, one vocabulary
 
 
 @pytest.mark.unit
-def test_b1_a_response_without_a_model_records_the_request_as_source(monkeypatch):
+def test_b1_a_response_without_a_model_records_no_served_model(monkeypatch):
     backend = _backend(monkeypatch, audio=_wav(1.0), model="caller-model", served_model=None)
     meta = backend.generate_audio(_req()).metadata
-    assert meta["model_id"] == "caller-model"
-    assert meta["model_id_source"] == "request"
+    assert meta["model_id"] == "caller-model" and meta["requested_model_id"] == "caller-model"
+    assert meta["served_model_id"] is None
 
 
 @pytest.mark.unit
@@ -164,7 +168,7 @@ def test_b1_comparison_is_exact_and_auto_names_no_model(monkeypatch):
     # The documented default value "auto" lets the server choose: no comparison, served model recorded.
     backend = _backend(monkeypatch, audio=_wav(1.0), model="auto", served_model="acemusic/acestep-v15-turbo")
     meta = backend.generate_audio(_req()).metadata
-    assert meta["model_id"] == "acemusic/acestep-v15-turbo" and meta["model_id_source"] == "response"
+    assert meta["model_id"] == "acemusic/ace-step-api" and meta["served_model_id"] == "acemusic/acestep-v15-turbo"
     assert meta["requested_model_id"] == "auto"
     # The documented id is compared exactly: another spelling is not assumed to be the same model.
     backend = _backend(monkeypatch, audio=_wav(1.0), model="acemusic/acestep-v1.5-turbo", served_model="acemusic/acestep-v15-turbo")

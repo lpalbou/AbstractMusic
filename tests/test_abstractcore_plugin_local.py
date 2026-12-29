@@ -873,6 +873,7 @@ def test_a_residency_load_without_the_weights_reads_as_failed_with_the_typed_ref
     assert (out["state"], out["loaded"], out["resident"]) == ("failed", False, False)
     assert out["error"]["code"] == "weights_missing" and out["error"]["type"] == "ModelWeightsMissingError"
     assert out["error"]["request_refused"] is True and out["error"]["named_by"] == "host"
+    assert out["error"]["named_by_source"] == "weights"
     assert "not complete on this machine" in out["error"]["message"]
     assert cap.list_loaded_models() == []
 

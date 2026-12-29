@@ -38,8 +38,8 @@ from ..availability import RemoteEndpoint, SnapshotCheck, cached_model_ids, is_m
 from ..capabilities import request_parameter_schema
 from ..errors import AbstractMusicError, CapabilityNotSupportedError, ModelWeightsMissingError, MusicConfigError, MusicRequestError
 from ..huggingface import require_hf_repo_id
-from ..model_capabilities import MusicModelCapabilitiesRegistry, MusicModelSpec
-from ..music_manager import MusicManager
+from ..model_capabilities import MusicModelSpec, default_registry
+from ..music_manager import MusicManager, resolve_task
 
 _TASK_ALIASES = {
     "t2m": "text_to_music",
@@ -296,7 +296,7 @@ def _require_model_id(owner: Any, kind: Optional[str] = None) -> str:
     try:
         return require_hf_repo_id(str(model_id), field_name=str(source))
     except ValueError as e:
-        raise MusicConfigError(str(e)) from e
+        raise MusicConfigError(str(e), named_by_source=_config_key(str(source))) from e
 
 
 # --------------------------------------------------------------------------- #
@@ -326,7 +326,7 @@ def _setting(owner: Any, kind: str, name: str, *, generic: bool = True) -> Tuple
 
 
 def _config_error(source: str, value: Any, expected: str) -> MusicConfigError:
-    return MusicConfigError(f"{source} must be {expected}; got {value!r}.")
+    return MusicConfigError(f"{source} must be {expected}; got {value!r}.", named_by_source=_config_key(source))
 
 
 def _int_setting(owner: Any, kind: str, name: str, default: Optional[int], *, minimum: int = 1, **kw: Any) -> Optional[int]:
@@ -397,15 +397,31 @@ _SHARED_SETTINGS = (
 )
 
 
-def _settings_hint(owner: Any, kind: str) -> str:
-    """N2: name the configuration keys a refused value may come from."""
+def _settings_used(owner: Any, kind: str) -> List[Tuple[str, Any]]:
+    """The host keys set for `kind` among the shared settings, as (key, value) pairs."""
 
     found = []
     for name in _SHARED_SETTINGS:
         value, source = _setting(owner, kind, name)
         if source is not None:
-            found.append(f"{source}={value!r}")
+            found.append((_config_key(str(source)), value))
+    return found
+
+
+def _settings_hint(owner: Any, kind: str) -> str:
+    """N2: name the configuration keys a refused value may come from."""
+
+    found = [f"config key {key}={value!r}" for key, value in _settings_used(owner, kind)]
     return f" [settings used: {', '.join(found)}]" if found else ""
+
+
+def _config_refusal(owner: Any, kind: str, error: ValueError) -> MusicConfigError:
+    """A backend configuration the backend itself refused (`ValueError` from its config), as
+    the host's refusal: the message names the keys in play; `named_by_source` is the one host
+    key set when it is the only one (then it is the value refused), None otherwise."""
+
+    used = _settings_used(owner, kind)
+    return MusicConfigError(f"{error}{_settings_hint(owner, kind)}", named_by_source=used[0][0] if len(used) == 1 else None)
 
 
 _LOCAL_COMMON = ("model_id", "device", "torch_dtype", "num_inference_steps", "guidance_scale", "duration_s")
@@ -427,8 +443,31 @@ _BACKEND_SETTINGS: Dict[str, Tuple[Tuple[str, bool], ...]] = {
     "acestep15": tuple((n, True) for n in (*_LOCAL_COMMON, "revision", "runtime", "shift", "dcw", "vocal_language") if n != "guidance_scale"),
     "moss-soundeffect": tuple((n, True) for n in (*_LOCAL_COMMON, "revision", "runtime", "shift")),
 }
+#: Request keywords that name the model for one generation (`music_model_id` is read as the
+#: request's model too, for a caller that writes the host key's name).
+_MODEL_REQUEST_KEYS = ("model", "model_id", "music_model_id")
 #: Request keywords that set one of those settings for one generation.
-_REQUEST_SETTING = {"model": "model_id", "model_id": "model_id", "seconds": "duration_s"}
+_REQUEST_SETTING = {**{k: "model_id" for k in _MODEL_REQUEST_KEYS}, "seconds": "duration_s"}
+#: The setting that names the model a backend runs: `model_id`, or `model` for the remote
+#: services (`music_acemusic_model`, `music_elevenlabs_model`).
+_MODEL_SETTING = {"acemusic": "model", "elevenlabs": "model"}
+
+
+def _request_key_sent(field: Optional[str], request_keys: Any) -> Optional[str]:
+    """The key the request actually sent for the field a refusal names, when `_REQUEST_SETTING`
+    maps both to one setting: `seconds` for a refusal about `duration_s`, `model_id` for one
+    about `model`. The field itself when the request sent it, or sent no alias of it."""
+
+    if field is None:
+        return None
+    sent = [str(k) for k in request_keys]
+    if field in sent:
+        return field
+    setting = _REQUEST_SETTING.get(field, field)
+    for key in sent:
+        if _REQUEST_SETTING.get(key, key) == setting:
+            return key
+    return field
 
 
 def _ignored_environment_field() -> Dict[str, Any]:
@@ -438,33 +477,54 @@ def _ignored_environment_field() -> Dict[str, Any]:
     return {"ignored_environment": ignored} if ignored else {}
 
 
-def _settings_sources(owner: Any, kind: str, request_keys: Any) -> Dict[str, str]:
-    """F7: where each generation setting came from: "request", "per-backend key <key>",
-    "shared key <key>" (a key that applies to every backend), or "backend default"."""
+def _setting_origin(owner: Any, kind: str, name: str, *, generic: bool, requested: FrozenSet[str]) -> Tuple[str, str]:
+    """(who, detail) for one generation setting of one backend. `who` is a word of
+    `MODEL_ID_SOURCES` ("request", "host_config", "backend_default"); `detail` is the
+    `settings_sources` text: "request", "per-backend config key <key>", "shared config key
+    <key>" (a key that applies to every backend) or "backend default"."""
+
+    if name in requested or (name == "model" and "model_id" in requested):
+        return "request", "request"
+    _value, source = _setting(owner, kind, name, generic=generic)
+    if source is None:
+        return "backend_default", "backend default"
+    scoped = f"music_{_BACKEND_PREFIX[kind]}_" in source
+    return "host_config", f"{'per-backend' if scoped else 'shared'} {source}"
+
+
+def _settings_origins(owner: Any, kind: str, request_keys: Any) -> Dict[str, Tuple[str, str]]:
+    """F7: where each generation setting came from, as `_setting_origin` pairs. An injected
+    backend (`music_backend_instance` / `music_backend_factory`) has one entry, `backend`: its
+    settings are the host's."""
 
     cfg = getattr(owner, "config", None)
     if isinstance(cfg, dict) and (cfg.get("music_backend_instance") is not None or callable(cfg.get("music_backend_factory"))):
-        return {"backend": "injected by the host: its settings are the host's"}
-    prefix = _BACKEND_PREFIX.get(kind)
-    requested = {_REQUEST_SETTING.get(str(k), str(k)) for k in request_keys}
-    out: Dict[str, str] = {}
-    for name, generic in _BACKEND_SETTINGS.get(kind, ()):
-        if name in requested:
-            out[name] = "request"
-            continue
-        _value, source = _setting(owner, kind, name, generic=generic)
-        if source is None:
-            out[name] = "backend default"
-        else:
-            where = source.split(" ", 2)[-1]
-            scoped = f"music_{prefix}_" in where
-            out[name] = f"{'per-backend' if scoped else 'shared'} {source}"
-    return out
+        return {"backend": ("host_config", "injected by the host: its settings are the host's")}
+    requested = frozenset(_REQUEST_SETTING.get(str(k), str(k)) for k in request_keys)
+    return {
+        name: _setting_origin(owner, kind, name, generic=generic, requested=requested)
+        for name, generic in _BACKEND_SETTINGS.get(kind, ())
+    }
+
+
+def _settings_sources(owner: Any, kind: str, request_keys: Any) -> Dict[str, str]:
+    """F7: the `settings_sources` text of each setting (the detail of `_settings_origins`)."""
+
+    return {name: detail for name, (_who, detail) in _settings_origins(owner, kind, request_keys).items()}
+
+
+def _config_key(source: str) -> str:
+    """The host key behind a `_setting` source text ("config key music_x" -> "music_x"), for
+    the refusal contract's `named_by_source`."""
+
+    prefix = "config key "
+    if not str(source).startswith(prefix):
+        raise ValueError(f"not a config-key source: {source!r}")
+    return str(source)[len(prefix):]
 
 
 def _registry_spec_or_none(model_id: str) -> Optional[MusicModelSpec]:
     from ..errors import UnknownModelError
-    from ..model_capabilities import default_registry
 
     try:
         return default_registry().get(str(model_id))
@@ -483,7 +543,9 @@ def _model_elsewhere_error(backend_id: str, model_id: str, spec: Optional[MusicM
         if owner_backend:
             where = f" {spec.id} runs on {owner_backend} (provider {owner_backend.split(':', 1)[-1]!r})."
     runs = f" (it runs {running})" if running else ""
-    return MusicRequestError(f"This request names model {model_id!r}, which {backend_id} does not run{runs}.{where}")
+    return MusicRequestError(
+        f"This request names model {model_id!r}, which {backend_id} does not run{runs}.{where}", named_by_source="model"
+    )
 
 
 def _lookup_key_or_attr(value: Any, *names: str) -> Any:
@@ -783,7 +845,7 @@ def _configured_diffusers_model_record(
         return None
     task_s = _normalize_task(task) or "text_to_audio"
     # The generic Diffusers backend's own block: what its code does with any checkpoint.
-    capabilities = MusicModelCapabilitiesRegistry().generic_capabilities("diffusers").to_dict()
+    capabilities = default_registry().generic_capabilities("diffusers").to_dict()
     return {
         "model_id": str(model_id),
         "provider_id": "diffusers",
@@ -1038,13 +1100,13 @@ def _requested_seconds(duration_s: Any, seconds: Any) -> Optional[float]:
         if raw is None or (isinstance(raw, str) and not raw.strip()):
             continue
         if isinstance(raw, bool):
-            raise MusicRequestError(f"{name} must be a number of seconds, got {raw!r}.")
+            raise MusicRequestError(f"{name} must be a number of seconds, got {raw!r}.", named_by_source=name)
         try:
             value = float(raw)
         except (TypeError, ValueError):
-            raise MusicRequestError(f"{name} must be a number of seconds, got {raw!r}.") from None
+            raise MusicRequestError(f"{name} must be a number of seconds, got {raw!r}.", named_by_source=name) from None
         if not math.isfinite(value) or value <= 0:
-            raise MusicRequestError(f"{name} must be a positive number of seconds, got {raw!r}.")
+            raise MusicRequestError(f"{name} must be a positive number of seconds, got {raw!r}.", named_by_source=name)
         values.append(value)
     if len(values) == 2 and values[0] != values[1]:
         raise MusicRequestError(f"seconds ({values[1]:g}) and duration_s ({values[0]:g}) disagree; send one.")
@@ -1072,8 +1134,6 @@ def _backend_named_by(name: str) -> Optional[str]:
     if not text:
         return None
     spec = None
-    from ..model_capabilities import default_registry
-
     for candidate in default_registry().list_models():
         if candidate.id.lower() == text.lower():
             spec = candidate
@@ -1191,7 +1251,8 @@ class _AbstractMusicCapabilityBase:
         _value, source = _setting(self._owner, self._residency_kind(), "duration_s")
         raise MusicConfigError(
             f"{source}={value:g}: {getattr(caps, 'model_id', 'the selected model')} {problem}. "
-            "Change the key, or give the request its own length (seconds)."
+            "Change the key, or give the request its own length (seconds).",
+            named_by_source=_config_key(str(source)),
         )
 
     def _residency_is_remote(self) -> bool:
@@ -1231,6 +1292,24 @@ class _AbstractMusicCapabilityBase:
         state = report()
         return dict(state) if isinstance(state, dict) else None
 
+    def _own_task(self, model: Optional[str] = None) -> Optional[str]:
+        """The task `model` runs when a request names none, by the one rule
+        (`MusicManager.resolved_task`): for this capability's own model (None, or the one it
+        runs) through its manager; for another registry model from its block. None when the
+        model is unknown here or does several tasks and none is `text_to_music`: a residency
+        record then carries no task, never a constant."""
+
+        model_s = str(model or "").strip()
+        kind = self._residency_kind()
+        if not model_s or (self._backend is not None and _same_model(model_s, self._residency_model_id(), kind)):
+            task = self._make_manager().resolved_task(None)[0]
+        else:
+            spec = _registry_spec_or_none(_split_qualified_model(model_s)[1] if _split_qualified_model(model_s) else model_s)
+            if spec is None or spec.capabilities is None:
+                return None
+            task = resolve_task(None, spec.capabilities, None)[0]
+        return str(task) or None
+
     def _loaded_record(self, state: Dict[str, Any]) -> Dict[str, Any]:
         kind = self._residency_kind()
         model_id = str(state.get("model") or "").strip() or None
@@ -1238,7 +1317,7 @@ class _AbstractMusicCapabilityBase:
         with self._state_lock:
             note = dict(self._load_notes.get(load_id, {}))
         record: Dict[str, Any] = {
-            "task": str(note.get("task") or ""),
+            "task": note.get("task") or None,
             "provider": kind or None,
             "model": model_id,
             "load_id": load_id,
@@ -1287,16 +1366,16 @@ class _AbstractMusicCapabilityBase:
         load_id = self._load_id(provider=self._residency_kind(), model=self._residency_model_id())
         now = time.time()
         with self._state_lock:
-            note = self._load_notes.setdefault(load_id, {"loaded_at": now, "source": source, "task": str(task or "")})
+            note = self._load_notes.setdefault(load_id, {"loaded_at": now, "source": source, "task": str(task or "") or None})
             if source == "explicit_preload":
                 note["source"] = source
             note["last_used_at"] = now
 
-    def _failed_load_record(self, task: str, error: Dict[str, Any]) -> Dict[str, Any]:
+    def _failed_load_record(self, task: Optional[str], error: Dict[str, Any]) -> Dict[str, Any]:
         kind = self._residency_kind()
         model_id = self._residency_model_id()
         return {
-            "task": str(task or ""),
+            "task": str(task or "") or None,
             "provider": kind or None,
             "model": model_id,
             "load_id": self._load_id(provider=kind, model=model_id),
@@ -1314,13 +1393,13 @@ class _AbstractMusicCapabilityBase:
 
     def load_resident_model(self, request: Any) -> Dict[str, Any]:
         payload = dict(request) if isinstance(request, dict) else {}
-        # The task as named; none named: the loaded model's own, resolved once the model is
-        # settled (`_preload_own`), "" where the backend is not asked (remote, in use).
-        task = _normalize_task(payload.get("task")) or ""
+        # The task as named; none named: the model's own (`_own_task`), resolved once the model
+        # is settled (`_preload_own`); None where it has no single one.
+        task = _normalize_task(payload.get("task")) or None
         kind = self._residency_kind()
         if self._residency_is_remote():
             return {
-                "task": task,
+                "task": task or self._own_task(),
                 "provider": kind or None,
                 "model": self._residency_model_id(),
                 "load_id": self._load_id(provider=kind, model=self._residency_model_id()),
@@ -1345,7 +1424,7 @@ class _AbstractMusicCapabilityBase:
         if not self._model_use_lock.acquire(blocking=False):
             model = model or self._residency_model_id() or ""
             return {
-                "task": task,
+                "task": task or self._own_task(model),
                 "provider": kind or None,
                 "model": model,
                 "load_id": self._load_id(provider=kind, model=model),
@@ -1375,13 +1454,13 @@ class _AbstractMusicCapabilityBase:
             finally:
                 self._model_use_lock.release()
 
-    def _preload_own(self, task: str) -> Dict[str, Any]:
+    def _preload_own(self, task: Optional[str]) -> Dict[str, Any]:
         """Load this capability's current model (the caller holds `_model_use_lock`). The answer's
         `loaded_new` says whether THIS call loaded the weights (false: already resident)."""
 
         backend = self._get_backend()
         if not task:
-            task = str(self._make_manager().resolved_task(None)[0])  # the model's own task
+            task = self._own_task()  # the model's own task
         already_resident = self._backend_loaded_state(backend) is not None
         preload = getattr(backend, "preload", None)
         try:
@@ -1400,6 +1479,7 @@ class _AbstractMusicCapabilityBase:
             }
             if refused and getattr(exc, "named_by", None):
                 error["named_by"] = exc.named_by
+                error["named_by_source"] = getattr(exc, "named_by_source", None)
             return {**self._failed_load_record(task, error), "loaded_new": False}
         state = self._backend_loaded_state(backend)
         if state is None:
@@ -1469,7 +1549,7 @@ class _AbstractMusicCapabilityBase:
             if found is None:
                 # The named model is not resident (another may be): nothing is released.
                 return {
-                    "task": _normalize_task(payload.get("task")) or "text_to_music",
+                    "task": _normalize_task(payload.get("task")) or self._own_task(model or None),
                     "provider": provider or self._residency_kind() or None,
                     "model": model or self._residency_model_id(),
                     "load_id": load_id or None,
@@ -1841,7 +1921,7 @@ class _AbstractMusicCapabilityBase:
         )
 
     def _registry_models(self, *, task: Optional[str] = None) -> List[MusicModelSpec]:
-        return list(MusicModelCapabilitiesRegistry().list_models(task=_normalize_task(task)))
+        return list(default_registry().list_models(task=_normalize_task(task)))
 
     def _registry_spec(self, model_id: str) -> Optional[MusicModelSpec]:
         # Only "not in the registry" means None; an unreadable registry is an error.
@@ -1925,7 +2005,7 @@ class _AbstractMusicCapabilityBase:
         capabilities: Dict[str, Any] = {spec.id: _capabilities_dict(spec) for spec in specs}
         if state.configured_model_id and state.configured_model_id not in capabilities:
             capabilities[state.configured_model_id] = (
-                MusicModelCapabilitiesRegistry().generic_capabilities("diffusers").to_dict()
+                default_registry().generic_capabilities("diffusers").to_dict()
             )
 
         extras = _dedupe_strings([spec.dependency_extra for spec in specs])
@@ -2030,7 +2110,7 @@ class _AbstractMusicCapabilityBase:
                 blocks_by_task.setdefault(current_task, []).append(spec.capabilities)
         if _selected_backend_kind(str(getattr(self, "backend_id", ""))) == "diffusers":
             # Any configured checkpoint: the generic backend's own block.
-            generic = MusicModelCapabilitiesRegistry().generic_capabilities("diffusers")
+            generic = default_registry().generic_capabilities("diffusers")
             blocks_by_task = {current_task: [generic] for current_task in generic.tasks}
         tasks = sorted(blocks_by_task)
         if task_s is not None:
@@ -2082,7 +2162,7 @@ class _AbstractMusicCapabilityBase:
                     formats.append(fmt)
         if not formats and _selected_backend_kind(str(getattr(self, "backend_id", ""))) == "diffusers":
             # The generic Diffusers backend: its own block's formats.
-            formats = list(MusicModelCapabilitiesRegistry().generic_capabilities("diffusers").output.formats)
+            formats = list(default_registry().generic_capabilities("diffusers").output.formats)
         return formats
 
     def capability_catalog(self, *, task: Optional[str] = None) -> Dict[str, Any]:
@@ -2176,7 +2256,7 @@ class _AbstractMusicCapabilityBase:
         qualified = _split_qualified_model(str(value))
         spec = _registry_spec_or_none(qualified[1] if qualified else str(value))
         error = _model_elsewhere_error(self.backend_id, str(value), spec)
-        raise type(error)(f"{source} = {value!r}: {error}")
+        raise type(error)(f"{source} = {value!r}: {error}", named_by="host", named_by_source=_config_key(str(source)))
 
     def _residency_model_id_quiet(self) -> Optional[str]:
         """The model this capability runs by default, without building a backend."""
@@ -2188,24 +2268,25 @@ class _AbstractMusicCapabilityBase:
             return _owner_cfg(self._owner, "music_elevenlabs_model") or "music_v1"
         return None
 
-    def _stated_music_preference(self) -> Tuple[Optional[str], str]:
-        """(preference, where): the host's stated music backend, where this capability can see
-        it: owner.config `music_backend`, owner.config `capabilities_preferred_backends["music"]`,
+    def _stated_music_preference(self) -> Tuple[Optional[str], str, str]:
+        """(preference, where, key): the host's stated music backend, where this capability can
+        see it: owner.config `music_backend`, owner.config `capabilities_preferred_backends["music"]`,
         or the AbstractCore registry that built this capability (its constructor's
-        `preferred_backends`; a private attribute, read defensively)."""
+        `preferred_backends`; a private attribute, read defensively). `key` is the host setting
+        for the refusal contract's `named_by_source`."""
 
         cfg = getattr(self._owner, "config", None)
         if isinstance(cfg, dict):
             value = cfg.get("music_backend")
             if isinstance(value, str) and value.strip():
-                return value, "config key music_backend"
+                return value, "config key music_backend", "music_backend"
             prefs = cfg.get("capabilities_preferred_backends")
             if isinstance(prefs, dict) and isinstance(prefs.get("music"), str) and prefs["music"].strip():
-                return prefs["music"], "config key capabilities_preferred_backends['music']"
+                return prefs["music"], "config key capabilities_preferred_backends['music']", "capabilities_preferred_backends"
         prefs = getattr(self._core_registry, "_preferred_backends", None)
         if isinstance(prefs, dict) and isinstance(prefs.get("music"), str) and prefs["music"].strip():
-            return prefs["music"], "the registry's preferred_backends['music']"
-        return None, ""
+            return prefs["music"], "the registry's preferred_backends['music']", "preferred_backends"
+        return None, "", ""
 
     def _refuse_unresolved_preference(self) -> None:
         """(c) Defence against an AbstractCore that falls back to the highest priority when a
@@ -2228,7 +2309,7 @@ class _AbstractMusicCapabilityBase:
             # This AbstractCore resolves a named backend against the registered ones and
             # refuses a name that selects nothing: selection is its job, not this guard's.
             return
-        preference, where = self._stated_music_preference()
+        preference, where, key = self._stated_music_preference()
         if not preference:
             return
         try:
@@ -2250,7 +2331,9 @@ class _AbstractMusicCapabilityBase:
         raise MusicRequestError(
             f"The host asked for music backend {preference!r} ({where}); this capability is {self.backend_id}. "
             f"This AbstractCore version did not resolve that name and fell back to another backend: use the "
-            f"full id {wanted!r}."
+            f"full id {wanted!r}.",
+            named_by="host",
+            named_by_source=key,
         )
 
     def _use_requested_model(self, model: Any) -> None:
@@ -2378,7 +2461,8 @@ class _AbstractMusicCapabilityBase:
         fmt = str(format or "").strip().lower() or None
         if fmt is not None and fmt not in set(self._supported_output_formats()):
             raise CapabilityNotSupportedError(
-                f"format={fmt!r} is not supported by this backend; supported formats: {self._supported_output_formats()}"
+                f"format={fmt!r} is not supported by this backend; supported formats: {self._supported_output_formats()}",
+                named_by_source="format",
             )
         task_s = _normalize_task(task)
         sound_effect = task_s == "text_to_audio"
@@ -2395,6 +2479,7 @@ class _AbstractMusicCapabilityBase:
         kwargs.pop("model_id", None)
         kwargs.pop("music_model_id", None)
         if not requested_model:
+            request_keys = [k for k in request_keys if k not in _MODEL_REQUEST_KEYS]  # a blank model names none
             self._refuse_configured_model_elsewhere()
         # Only a capability that can replace its checkpoint needs the two to be one step; a
         # remote service runs one model and serves concurrent requests.
@@ -2407,6 +2492,11 @@ class _AbstractMusicCapabilityBase:
                     artifact_store=artifact_store, run_id=run_id, tags=tags, metadata=metadata,
                 )  # fmt: skip
                 ok = True
+            except CapabilityNotSupportedError as exc:
+                # A refusal names the field as the manager knows it; the request may have sent
+                # its alias (`seconds`, `model_id`): the answer names the key the request used.
+                exc.named_by_source = _request_key_sent(exc.named_by_source, request_keys)
+                raise
             finally:
                 self._settle_switch(ok)
             if can_switch:
@@ -2424,7 +2514,8 @@ class _AbstractMusicCapabilityBase:
             if isinstance(key, str) and key.startswith("music_"):
                 raise MusicRequestError(
                     f"`{key}` is a host configuration key, not a request field: set it on the host "
-                    f"(create_llm(..., {key}=...)) or send the request field `{key[len('music_'):]}`."
+                    f"(create_llm(..., {key}=...)) or send the request field `{key[len('music_'):]}`.",
+                    named_by_source=key,
                 )
         self._use_requested_model(requested_model)
 
@@ -2454,12 +2545,23 @@ class _AbstractMusicCapabilityBase:
             raise TypeError("Unexpected artifact-ref output; AbstractMusic capability expects bytes output before storage.")
 
         self.last_metadata = dict(out.metadata or {})
-        if requested_model and "model_id_source" in self.last_metadata:
-            # The request named the model, also when it is the one the backend would default to.
-            self.last_metadata["model_id_source"] = "request"
-        sources = _settings_sources(self._owner, self._residency_kind(), request_keys)
-        if "model_id" not in request_keys and self._shared_model_for_another_backend() is not None:
-            sources["model_id"] = "backend default (the shared key music_model_id names another backend's model)"
+        kind = self._residency_kind()
+        origins = _settings_origins(self._owner, kind, request_keys)
+        model_setting = _MODEL_SETTING.get(kind, "model_id")
+        if model_setting in origins:
+            if origins[model_setting][0] != "request" and self._shared_model_for_another_backend() is not None:
+                origins[model_setting] = (
+                    "backend_default", "backend default (the shared key music_model_id names another backend's model)"
+                )
+            model_origin = origins[model_setting]
+        else:
+            # An injected backend: the host's model, unless this request named it (and the
+            # backend runs it: `_use_requested_model` refused any other).
+            model_origin = ("request", "request") if requested_model else origins["backend"]
+        # Who named the model that ran (`MODEL_ID_SOURCES`), the same origin `settings_sources`
+        # details: the request field, the host key, or the backend's own default.
+        self.last_metadata["model_id_source"] = model_origin[0]
+        sources = {name: detail for name, (_who, detail) in origins.items()}
         if "duration_s" not in request_keys and self.last_metadata.get("duration_source") == "model_default":
             sources["duration_s"] = "model default (registry)"
         if duration_from_host_config:
@@ -2613,9 +2715,7 @@ class _AbstractMusicDiffusersCapability(_AbstractMusicCapabilityBase):
         try:
             return require_hf_repo_id(str(model_id), field_name="model")
         except ValueError as e:
-            from ..errors import MusicRequestError
-
-            raise MusicRequestError(str(e)) from e
+            raise MusicRequestError(str(e), named_by_source="model") from e
 
     def _build_backend_for_model(self, model_id: str):
         """A Diffusers backend for one checkpoint (cheap: the pipeline loads on first use)."""
@@ -2798,7 +2898,7 @@ class _AbstractMusicMiniMaxMusic3Capability(_AbstractMusicCapabilityBase):
         try:
             cfg = MiniMaxMusic3BackendConfig(**settings)
         except ValueError as e:
-            raise MusicConfigError(f"{e}{_settings_hint(owner, kind)}") from e
+            raise _config_refusal(owner, kind, e) from e
         return MiniMaxMusic3Backend(config=cfg)
 
 
@@ -2849,7 +2949,7 @@ class _AbstractMusicHeartMuLaCapability(_AbstractMusicCapabilityBase):
         try:
             cfg = HeartMuLaBackendConfig(**settings)
         except ValueError as e:
-            raise MusicConfigError(f"{e}{_settings_hint(owner, kind)}") from e
+            raise _config_refusal(owner, kind, e) from e
         return HeartMuLaBackend(config=cfg)
 
 
@@ -2900,7 +3000,7 @@ class _AbstractMusicAceStep15Capability(_AbstractMusicCapabilityBase):
         try:
             cfg = AceStep15BackendConfig(**settings)
         except ValueError as e:
-            raise MusicConfigError(f"{e}{_settings_hint(owner, kind)}") from e
+            raise _config_refusal(owner, kind, e) from e
         return AceStep15Backend(config=cfg)
 
 
@@ -2950,7 +3050,7 @@ class _AbstractMusicMossSoundEffectCapability(_AbstractMusicCapabilityBase):
         try:
             cfg = MossSoundEffectBackendConfig(**settings)
         except ValueError as e:
-            raise MusicConfigError(f"{e}{_settings_hint(owner, kind)}") from e
+            raise _config_refusal(owner, kind, e) from e
         return MossSoundEffectBackend(config=cfg)
 
 

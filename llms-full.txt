@@ -120,7 +120,8 @@ AbstractCore 2.41.0, name a backend by its full id (`abstractmusic:minimax-music
 music preference; later AbstractCore versions also resolve a short name, a per-request `provider`,
 and a model named alone (the plugin declares at registration which backend runs which model). A
 name that selects nothing is refused, never replaced. Errors that mean "the request must change"
-carry `request_refused = True`. Discovery methods
+carry `request_refused = True`, `named_by` (`request` or `host`) and `named_by_source` (the request
+field or host key refused). Discovery methods
 (`available_providers`, `provider_details`, `list_models`, `list_provider_models`,
 `list_operations`, `capability_catalog`) attach each model's capability block and never load a
 model; `available_providers` reports what can run now, and `list_models` lists every declared model
@@ -380,7 +381,10 @@ bfloat16 on a GPU and float32 on the CPU, its VAE decoder always in float32, and
 
 `MusicManager.generate_audio(prompt, **kwargs)` returns a `GeneratedAsset` (or an artifact
 reference with a store); `t2m(...)` returns bytes. `MusicManager(model_id=...)` must name the model
-the backend runs. Steps: the model; the task (the model's own when none is named, recorded as
+the backend runs. Steps: the model (the result names the one that ran, `model_id`, the id its
+capabilities declare, and who named it, `model_id_source`: `request`, `host_config` or
+`backend_default`, written by the manager, never reported by a backend; a backend reporting a
+`model_id` other than the one it declares is an `AbstractMusicError`); the task (the model's own when none is named, recorded as
 `task` and `task_source`; `lyrics_to_music` accepted where lyrics are native); the capability
 decision (`MusicRequestError` on a refusal, `MusicRequestWarning` notes for loosely followed
 controls); planning (values a planner chose are sent only to a model that takes them, otherwise
@@ -394,8 +398,9 @@ output. `instrumental`, `positive_styles`, `negative_styles`, `bpm`, `keyscale` 
 are typed request fields (one written under `extra` is moved to the field; a model without the
 channel refuses it by name). Other keywords travel in `request.extra`; a key the backend does not
 read is refused. Every
-result records the steps and guidance used and their source, the seed (`seed_source: random` when
-none was given), the device and precision, `format_source`, `task_source` and `capability_check`.
+result records the model (`model_id`, `model_id_source`), the steps and guidance used and their
+source, the seed (`seed_source: random` when none was given), the device and precision,
+`format_source`, `task_source` and `capability_check`.
 
 Request fields: `prompt`, `lyrics`, `vocal_language`, `negative_prompt`, `duration_s`,
 `num_inference_steps`, `guidance_scale`, `seed`, `format`, `sample_rate`, `composition_plan`,
@@ -422,7 +427,8 @@ AbstractCore plugin: backends `abstractmusic:acestep` (priority 30), `abstractmu
 `MusicConfigError` naming the key; a configured or requested model id the capability does not run
 is refused. A request without a length takes the host's `music_duration_s`, else the model's own
 default (`duration_source`: `request`, `host_config`, `model_default`, `composition_plan`).
-Results record `settings_sources` and `ignored_environment`; without an artifact store
+Results record `settings_sources`, `model_id_source` (from the same origin as
+`settings_sources["model_id"]`) and `ignored_environment`; without an artifact store
 `t2m` returns `GeneratedAudioBytes`. `music.generate(prompt, task=..., model=..., seconds=...)`:
 `text_to_audio` is a sound effect (prompt as written, 5 s without a length); `seconds` equals
 `duration_s`. Discovery (`available_providers`, `provider_details`, `list_models`,
@@ -444,7 +450,9 @@ request (missing weights, a refused field) leaves it loaded; a refusal only the 
 decide (Diffusers or ACE-Step pipeline arguments or sample rate, Stable Audio Open's sample rate, prompt
 length or window, a MiniMax-Music3 runtime refusal)
 still costs it. An unload answers for the model it released (`not_loaded` if the named one is no
-longer resident). Missing weights:
+longer resident). A residency record's `task` is the request's or the model's own (the manager's
+rule: `text_to_audio` for MOSS-SoundEffect), `None` when it has no single one; never a constant
+or `""`. Missing weights:
 `ModelWeightsMissingError`.
 
 `abstractmusic.audio_analysis`: `evaluate_music_quality_gates(candidate, reference)` (validity,

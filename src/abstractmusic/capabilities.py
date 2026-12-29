@@ -25,6 +25,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, Tuple, Union
 
+from .errors import MusicRequestError
+
 SCHEMA_VERSION = 1
 
 # --------------------------------------------------------------------------- vocabularies
@@ -1291,6 +1293,8 @@ INPUT_REQUEST_KEYS: Tuple[Tuple[str, str], ...] = (
     ("vocal_language", "vocal_language"),
 )
 #: The request keys `decide_request` reads (AudioGenerationRequest fields and `extra` keys).
+#: Feature name -> the request key that uses it (for a refusal about a feature relation).
+_REQUEST_KEY_OF_FEATURE: Dict[str, str] = {name: key for key, name in (*INPUT_REQUEST_KEYS, *CONTROL_REQUEST_KEYS)}
 REQUEST_KEYS: Tuple[str, ...] = (
     "task",
     "prompt",
@@ -1353,24 +1357,47 @@ def _flag(value: Any) -> Optional[bool]:
     return None
 
 
+class Refusal(str):
+    """One refusal message (a `str`) that also names the request field it is about
+    (`field`: `task`, `lyrics`, `duration_s`, ...; None when no single field is)."""
+
+    field: Optional[str]
+
+    def __new__(cls, message: str, field: Optional[str] = None) -> "Refusal":
+        out = super().__new__(cls, message)
+        out.field = field
+        return out
+
+
 @dataclass(frozen=True)
 class RequestDecision:
     """What MusicManager does with one request on one model.
 
-    verdict: "refuse" (raised before generation: `refusals[0]` is the manager's message),
+    verdict: "refuse" (raised before generation: `refusals[0]` is the manager's message, a
+    `Refusal` naming the request field; `refusal_error()` is the error to raise),
     "unknown" (passed to the backend, but its effect is not established: `unknowns`),
     or "accept" (every feature the request uses is established to be honoured).
     notes: (code, message) pairs the manager emits as warnings (a loosely followed control).
     """
 
     verdict: str
-    refusals: Tuple[str, ...]
+    refusals: Tuple[Refusal, ...]
     unknowns: Tuple[str, ...]
     notes: Tuple[Tuple[str, str], ...]
 
     @property
     def refused(self) -> bool:
         return self.verdict == "refuse"
+
+    def refusal_error(self) -> MusicRequestError:
+        """The refusal as the error MusicManager raises: the first message, with the refusal
+        contract hosts read (`request_refused`, `named_by = "request"`, `named_by_source` =
+        the request field the refusal is about)."""
+
+        if not self.refused:
+            raise ValueError("refusal_error() on a decision that refuses nothing.")
+        first = self.refusals[0]
+        return MusicRequestError(str(first), named_by_source=getattr(first, "field", None))
 
 
 def request_features(request: Any) -> Dict[str, Any]:
@@ -1515,13 +1542,15 @@ def decide_request(
     """
 
     model = str(model_id) if model_id else "This model"
-    refusals: List[str] = []
+    refusals: List[Refusal] = []
     unknowns: List[str] = []
     notes: List[Tuple[str, str]] = []
     req = dict(request)
 
-    def refuse(message: str) -> None:
-        refusals.append(message)
+    def refuse(message: str, field: Optional[str]) -> None:
+        """`field`: the request field the refusal is about (None: no single field)."""
+
+        refusals.append(Refusal(message, field))
 
     def unknown(what: str) -> None:
         if what not in unknowns:
@@ -1534,9 +1563,9 @@ def decide_request(
     task = str(req.get("task") or "").strip()
     if task and task not in caps.tasks:
         if not (task == "lyrics_to_music" and "text_to_music" in caps.tasks and caps.inputs.lyrics.support == "native"):
-            refuse(f"{model} does not do the task {task!r}; its tasks: {', '.join(caps.tasks)}.")
+            refuse(f"{model} does not do the task {task!r}; its tasks: {', '.join(caps.tasks)}.", "task")
     elif not task and "text_to_music" not in caps.tasks and len(caps.tasks) > 1:
-        refuse(f"This model does several tasks ({', '.join(caps.tasks)}); name one with task=.")
+        refuse(f"This model does several tasks ({', '.join(caps.tasks)}); name one with task=.", "task")
 
     lyrics = req.get("lyrics")
     auto_lyrics = _flag(req.get("auto_lyrics")) or is_auto_lyrics_value(lyrics)
@@ -1546,29 +1575,29 @@ def decide_request(
     if (auto_lyrics or real_lyrics) and caps.inputs.lyrics.support == "unsupported":
         what = "generated lyrics (auto_lyrics)" if auto_lyrics else "lyrics"
         refuse(f"{model} has no lyrics input: {what} would not be sung. Remove them, or choose a model that "
-               "sings lyrics (abstractmusic models --needs lyrics).")
+               "sings lyrics (abstractmusic models --needs lyrics).", "auto_lyrics" if auto_lyrics else "lyrics")
 
     # Instrumental.
     instrumental = _flag(req.get("instrumental"))
     if instrumental is None:
-        refuse(f"instrumental must be true or false (yes/no, on/off, 1/0); got {req.get('instrumental')!r}.")
+        refuse(f"instrumental must be true or false (yes/no, on/off, 1/0); got {req.get('instrumental')!r}.", "instrumental")
         instrumental = False
     used: Dict[str, bool] = {}
     if instrumental:
         used["instrumental_switch"] = True
         if caps.content.instrumental.support == "unsupported":
-            refuse(f"{model} cannot make an instrumental piece.")
+            refuse(f"{model} cannot make an instrumental piece.", "instrumental")
         elif caps.content.instrumental.support is None:
             unknown("instrumental")
         switch = caps.controls.instrumental_switch
         if switch.support == "unsupported":
             refuse(f"{model} has no instrumental switch: instrumental=True would not reach the model. Remove it"
                    + (" (this model has no lyrics input, so it sings none)."
-                      if caps.inputs.lyrics.support == "unsupported" else "."))
+                      if caps.inputs.lyrics.support == "unsupported" else "."), "instrumental")
         elif switch.support is None:
             unknown("instrumental_switch")
         elif isinstance(switch.values, tuple) and "true" not in switch.values:
-            refuse(f"{model} cannot honour instrumental=True.")
+            refuse(f"{model} cannot honour instrumental=True.", "instrumental")
 
     # Inputs.
     for key, name in INPUT_REQUEST_KEYS:
@@ -1595,21 +1624,21 @@ def decide_request(
                 "video": f"{model} takes no video input: video would be ignored. Remove it.",
                 "vocal_language": f"{model} has no vocal-language input: vocal_language={value!r} would be ignored. "
                                   "Remove it, or choose a model that takes one (abstractmusic models --needs vocal_language).",
-            }[name])
+            }[name], key)
         elif feature.support is None:
             unknown(name)
         elif name == "vocal_language":
             code = language_code(value)
             if isinstance(feature.values, tuple) and code not in feature.values:
-                refuse(f"{model} takes vocal_language in {', '.join(feature.values)}; got {value!r}.")
+                refuse(f"{model} takes vocal_language in {', '.join(feature.values)}; got {value!r}.", key)
             elif code is None and feature.values == "any":
-                refuse(f"{model}: vocal_language={value!r} is not a language code or language name.")
+                refuse(f"{model}: vocal_language={value!r} is not a language code or language name.", key)
             elif caps.sings_language(str(value)) is not True:
                 unknown(f"vocal_language {value!r}")
     if given(req.get("prompt")):
         used["prompt"] = True
         if caps.inputs.prompt.support == "unsupported":
-            refuse(f"{model} takes no prompt: the prompt would be ignored. Remove it.")
+            refuse(f"{model} takes no prompt: the prompt would be ignored. Remove it.", "prompt")
     if str(req.get("composition_mode") or "").strip().lower() in {"plan", "composition", "composition_plan"}:
         used.setdefault("composition_plan", True)
 
@@ -1617,28 +1646,28 @@ def decide_request(
     output = caps.output
     fmt = str(req.get("format") or output.formats[0]).strip().lower()
     if fmt not in {f.lower() for f in output.formats}:
-        refuse(f"{model} writes {', '.join(output.formats)}; format={req.get('format')!r} is not one of them.")
+        refuse(f"{model} writes {', '.join(output.formats)}; format={req.get('format')!r} is not one of them.", "format")
     rate = req.get("sample_rate")
     if rate is not None:
         if output.sample_rates_hz is None:
             unknown("sample_rate")
         elif not _is_number(rate) or int(float(rate)) not in output.sample_rates_hz:
             refuse(f"{model} produces {', '.join(str(r) for r in output.sample_rates_hz)} Hz; "
-                   f"sample_rate={rate!r} is not one of them (resample downstream).")
+                   f"sample_rate={rate!r} is not one of them (resample downstream).", "sample_rate")
     duration = req.get("duration_s")
     if duration is not None:
         if not _is_number(duration):
-            refuse(f"duration_s must be a number of seconds; got {duration!r}.")
+            refuse(f"duration_s must be a number of seconds; got {duration!r}.", "duration_s")
         else:
             seconds = float(duration)
             if not seconds > 0 or seconds == float("inf"):
-                refuse(f"duration_s must be a positive number of seconds; got {duration!r}.")
+                refuse(f"duration_s must be a positive number of seconds; got {duration!r}.", "duration_s")
             elif output.max_duration_s is not None and seconds > output.max_duration_s:
-                refuse(f"{model} makes at most {output.max_duration_s:g} s; requested {seconds:g} s.")
+                refuse(f"{model} makes at most {output.max_duration_s:g} s; requested {seconds:g} s.", "duration_s")
             elif output.min_duration_s is not None and seconds < output.min_duration_s:
-                refuse(f"{model} makes at least {output.min_duration_s:g} s; requested {seconds:g} s.")
+                refuse(f"{model} makes at least {output.min_duration_s:g} s; requested {seconds:g} s.", "duration_s")
             elif output.duration_set_s is not None and seconds not in output.duration_set_s:
-                refuse(f"{model} makes {', '.join(f'{v:g}' for v in output.duration_set_s)} s; requested {seconds:g} s.")
+                refuse(f"{model} makes {', '.join(f'{v:g}' for v in output.duration_set_s)} s; requested {seconds:g} s.", "duration_s")
             elif output.max_duration_s is None or output.min_duration_s is None:
                 unknown("duration_s")
 
@@ -1655,7 +1684,7 @@ def decide_request(
             if name == "style_tags" and planned:
                 continue  # the planning step wrote the styles into the prompt
             refuse(f"{model} has no {name.replace('_', ' ')} control: {key}={value!r} would be ignored. Remove it, "
-                   f"or choose a model that has one (abstractmusic models --needs {name}).")
+                   f"or choose a model that has one (abstractmusic models --needs {name}).", key)
             continue
         used[name] = True
         if feature.support is None:
@@ -1664,7 +1693,7 @@ def decide_request(
         if feature.range is not None and _is_number(value):
             low, high = feature.range
             if not low <= float(value) <= high:
-                refuse(f"{model}: {key} must be between {_num_text(low)} and {_num_text(high)}; got {value!r}.")
+                refuse(f"{model}: {key} must be between {_num_text(low)} and {_num_text(high)}; got {value!r}.", key)
         adherence = feature.primary_adherence
         code = f"{name}_request_is_a_hint"
         if (
@@ -1683,10 +1712,10 @@ def decide_request(
         feature = caps.controls.negative_styles
         if not planned:
             refuse(f"{model}: negative_styles are an input of the planning step (planning=True); no model takes them "
-                   "directly. Use planning, or negative_prompt where the model has one.")
+                   "directly. Use planning, or negative_prompt where the model has one.", "negative_styles")
         elif feature.support == "unsupported":
             refuse(f"{model} cannot honour negative_styles: the planner writes them only into a composition plan, and "
-                   "this model takes none. Remove them, or use negative_prompt where the model has one.")
+                   "this model takes none. Remove them, or use negative_prompt where the model has one.", "negative_styles")
         elif feature.support is None:
             unknown("negative_styles")
         else:
@@ -1699,11 +1728,11 @@ def decide_request(
                 continue
             if feature.requires and not any(used.get(other) for other in feature.requires):
                 refuse(f"{model}: {name} is honoured only together with {' or '.join(feature.requires)}"
-                       + (f" ({feature.note})" if feature.note else "") + ".")
+                       + (f" ({feature.note})" if feature.note else "") + ".", _REQUEST_KEY_OF_FEATURE.get(name))
             clash = [other for other in (feature.excludes or ()) if used.get(other)]
             if clash:
                 refuse(f"{model}: {name} cannot be combined with {', '.join(clash)}"
-                       + (f" ({feature.note})" if feature.note else "") + ".")
+                       + (f" ({feature.note})" if feature.note else "") + ".", _REQUEST_KEY_OF_FEATURE.get(name))
 
     verdict = "refuse" if refusals else ("unknown" if unknowns else "accept")
     return RequestDecision(verdict=verdict, refusals=tuple(refusals), unknowns=tuple(unknowns), notes=tuple(notes))

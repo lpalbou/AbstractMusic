@@ -26,6 +26,8 @@ from ..types import AudioGenerationRequest, GeneratedAsset, MusicBackendCapabili
 _DEFAULT_BASE_URL = "https://api.acemusic.ai"
 _BACKEND_NAME = "ACE Music (abstractmusic:acemusic)"
 _FORMATS = ("wav", "mp3", "flac")
+#: The registry's id for this API (one record: the server chooses the checkpoint unless `model` names one).
+_REGISTRY_MODEL_ID = "acemusic/ace-step-api"
 #: Request `extra` keys this backend sends (anything else set by the caller is refused).
 _ACCEPTED_EXTRA = frozenset({
     "sample_mode", "thinking", "use_format",
@@ -281,8 +283,16 @@ class AceMusicBackend:
             )
         return str(key)
 
+    def _model_id(self) -> str:
+        """The model this backend runs by, as its capabilities and results name it: the
+        configured `model`, or the registry's id of the API when none (or "auto", the API's
+        own "the server chooses") is configured."""
+
+        model = str(self._config.model or "").strip()
+        return model if model and model != "auto" else _REGISTRY_MODEL_ID
+
     def get_capabilities(self) -> MusicBackendCapabilities:
-        model_id = self._config.model or "acemusic/ace-step-api"
+        model_id = self._model_id()
         return _checks.flat_capabilities(
             _registry_block(model_id),
             model_id=model_id,
@@ -510,7 +520,7 @@ class AceMusicBackend:
                     "reason": f"{fmt} output is not decoded here; the length is the service's",
                 }
 
-        model_id = served_model or (requested_model if names_a_model else None)
+        model_id = self._model_id()
         metadata = {
             "backend": self.backend_id,
             "provider": self.backend_id,
@@ -518,7 +528,9 @@ class AceMusicBackend:
             "model_id": model_id,
             "model": model_id,
             "requested_model_id": requested_model,
-            "model_id_source": "response" if served_model else ("request" if names_a_model else "unstated"),
+            # The model the response says made the audio (None: the response named none). Equal
+            # to the requested one when one was named (checked above); the server's choice otherwise.
+            "served_model_id": served_model,
             "base_url": self._config.base_url,
             "format": fmt,
             "format_source": format_source,

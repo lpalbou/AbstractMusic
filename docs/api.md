@@ -27,7 +27,19 @@ text_planner_mode="auto")`.
 What the manager does with a request, in order:
 
 1. **The model.** `model_id`, when given, must name the model the backend runs; another model is
-   refused (`MusicRequestError`), never substituted.
+   refused (`MusicRequestError`), never substituted. The result names the model that ran
+   (`model_id`: the backend's capabilities' id, on every backend) and who named it
+   (`model_id_source`): `request` when the call did (`MusicManager(model_id=...)`, the CLI's
+   `--model-id`, the plugin's `model=`), `host_config` when a host configuration key did (the
+   plugin's `music_model_id` or a per-backend key), `backend_default` when nothing above the
+   backend did and it ran the model it was built with (its configuration or its own default).
+   The same words `duration_source` and `format_source` use. The manager writes
+   `model_id_source` (the CLI, the web UI and the plugin refine it from what they know); a
+   backend does not report it, and a value a backend writes under that key is not what the
+   result says. A backend whose metadata reports a `model_id` other than the one its capabilities
+   declare ran a model it does not declare: `AbstractMusicError`, even after the generation. A
+   backend without capabilities gets the caller's `model_id`, else its own `model_id`, else its
+   `model` key.
 2. **The task.** No task named: the model's own (`text_to_music` when it lists it, otherwise its
    only task), recorded as `task` and `task_source`. A named task the model does not list is
    refused; `lyrics_to_music` is accepted where the model has native lyrics.
@@ -55,10 +67,12 @@ mentions "instrumental"; only `instrumental=True`, missing lyrics or the exact m
 travel to the backend in `request.extra` (for example `bpm`, `keyscale`, `allow_early_end`); a key
 the backend does not read is refused.
 
-Every result records the settings that ran and where each came from: the steps and guidance used
-and their source, the seed (`seed_source: random` when none was given), the device and precision,
-`format_source`, `task_source`, and `capability_check` (`model capabilities` when the registry lists
-the model, otherwise the backend's own capabilities).
+Every result records the settings that ran and where each came from: the model (`model_id`,
+`model_id_source`), the steps and guidance used and their source, the seed (`seed_source: random`
+when none was given), the device and precision, `format_source`, `task_source`, and
+`capability_check` (`model capabilities` when the registry lists the model, otherwise the backend's
+own capabilities). A remote service that says which checkpoint made the audio (the ACE-Step API's
+response) reports it as `served_model_id` beside `model_id`.
 
 ## Request Fields
 
@@ -285,7 +299,14 @@ backend runs any Diffusers audio checkpoint: name it in the request (`model=`) o
 
 Errors a host should treat as "the request must change" carry `request_refused = True`
 (`MusicRequestError` and `CapabilityNotSupportedError`, `MusicConfigError`, `UnknownModelError`,
-`AceMusicEndpointRetiredError`): answer them as a client error and do not retry.
+`AceMusicEndpointRetiredError`): answer them as a client error and do not retry. A refusal also
+says who named the refused value: `named_by` is `request` (a field of the request:
+`MusicRequestError`, `CapabilityNotSupportedError`) or `host` (a host setting: `MusicConfigError`,
+a `MusicRequestError` about a configured model or backend preference, `ModelWeightsMissingError`),
+and `named_by_source` is that field or key (`task`, `model`, `duration_s`, `seconds`, `format`,
+`lyrics`, `bpm`, ...; `music_duration_s`, `music_model_id`, `music_<backend>_model_id`,
+`music_backend`, `weights`), or None when no single one can be named (two lengths that disagree;
+a backend configuration refused with several host keys in play).
 `OptionalDependencyMissingError` carries `dependency_missing = True`: the runtime a backend needs
 is not part of this install (AbstractCore answers 501). Other `AbstractMusicError` subclasses (a
 failed generation) carry `request_refused = False`.
@@ -313,8 +334,11 @@ A value that cannot be used as given (unparseable, out of range) raises `MusicCo
 key. The length of a request that names none is the host's configured `music_duration_s` (or the
 per-backend key), else the model's own default; the result records which one as `duration_source`
 (`request`, `host_config`, `model_default` or `composition_plan`). Plugin results record
-`settings_sources` (where each setting came from: the request, a per-backend key or a shared key)
-and `ignored_environment` when a configuration variable from an earlier version is set. Without an artifact store, `t2m` returns `GeneratedAudioBytes`: a `bytes`
+`settings_sources` (where each setting came from: the request, a per-backend key or a shared key),
+`model_id_source` from the same origin as `settings_sources["model_id"]` (`request`: the request's
+`model`; `host_config`: `music_model_id`, the per-backend key, or an injected backend;
+`backend_default`: the backend's own default) and `ignored_environment` when a configuration
+variable from an earlier version is set. Without an artifact store, `t2m` returns `GeneratedAudioBytes`: a `bytes`
 subclass with `.metadata` and `.mime_type`.
 
 Sound effects and music through AbstractCore. A host calls `music.generate(prompt, task=...,
@@ -413,6 +437,11 @@ nothing was loaded (decided under the lock the load holds); during a generation 
 `in_use`. An
 unload looks at what is resident only once it holds the model-use lock and answers for the model it
 released; one naming a model that is no longer resident answers `not_loaded` and releases nothing.
+A residency record (a load's, a list's, an unload's) carries the request's `task` or, when the
+request names none, the model's own task by the manager's rule (`text_to_audio` for
+MOSS-SoundEffect, `text_to_music` for a song model), also for a model that is not loaded and for a
+remote (stateless) service; `None` when the model has no single own task or is unknown here,
+never a constant or an empty string.
 `size_bytes` is the sum of the runtime's `parameter_bytes` (MiniMax-Music3) or of the loaded
 modules' parameters and buffers (the other backends), read from the arrays held.
 
@@ -474,7 +503,7 @@ asset = music.generate_audio(
 | `structure_fill` | `True` | Wrap short lyrics (fewer sung words than seconds, with room for an intro and an outro) unchanged in instrumental sections sized to the duration |
 | `silence_after_song_end` | `True` | Fade to silence over 4 s (or the time left) from a persistent end-of-song signal more than 2 s before the end of the clip |
 | `fade_out_s` | `None` | Fade-out at the end of a clip cut at the requested length: `None` = 1 s but never more than a quarter of the clip; an explicit value is used as given (0 = none) |
-| `model_id` | `None` | `None`: the 8-bit MLX package `AbstractFramework/minimax-music3-8bit` where it can run (MLX runtime, `dtype` auto or bfloat16, no `lm_bits`), else the published weights `MiniMaxAI/MiniMax-Music3`; the result's `model_id_source` says which. A named model is used as named |
+| `model_id` | `None` | `None`: the 8-bit MLX package `AbstractFramework/minimax-music3-8bit` where it can run (MLX runtime, `dtype` auto or bfloat16, no `lm_bits`), else the published weights `MiniMaxAI/MiniMax-Music3`; the result's `model_id` says which. A named model is used as named |
 | `local_files_only` | `True` | Set `False` to allow the one-time download (12.6 GB for the 8-bit package, 28.6 GB for the published weights) |
 | `cache_dir`, `revision` | `None` | Hugging Face cache directory and revision |
 | `memory_mode` | `auto` | `auto`, `resident`, or `staged`; `auto` is resident with at least 48 GiB of memory (MLX; torch on MPS or CPU, 96 GiB with a float32 language model) or a CUDA device reporting at least 30 GiB, staged otherwise or when the size is unknown |
@@ -887,4 +916,10 @@ are all read from the table.
 
 All backend classes import from `abstractmusic.backends` with their `...Config` classes. Local
 backends write WAV only; an `extra` key a backend does not read is refused; an explicit device or
-precision it cannot run is an error.
+precision it cannot run is an error. A backend's result metadata names the model it ran under
+`model_id`, the same id its `get_capabilities()` declares (a different one is an
+`AbstractMusicError` from the manager), or names none and lets the manager write it; it does not
+report `model_id_source`, which the manager writes. The ACE-Step API backend's `model` and
+`model_id` are the id it runs by; the checkpoint the server reported is `served_model_id`. The
+ACE-Step 1.5, HeartMuLa and MOSS-SoundEffect backends write `model` as configured (a local
+directory when loaded from one) and no `model_id`.

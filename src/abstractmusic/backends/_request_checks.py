@@ -56,8 +56,11 @@ _MAX_SEED = 2**64 - 1
 
 
 
-def _refuse(message: str) -> None:
-    raise MusicRequestError(message)
+def _refuse(message: str, field: Optional[str] = None) -> None:
+    """Refuse a request value; `field` is the request field it is about (the refusal contract's
+    `named_by_source`), None when no single field can be named."""
+
+    raise MusicRequestError(message, named_by_source=field)
 
 
 def parse_bool(value: Any, *, field: str, backend: str) -> Optional[bool]:
@@ -77,7 +80,7 @@ def parse_bool(value: Any, *, field: str, backend: str) -> Optional[bool]:
         if word in FALSE_WORDS:
             return False
     _refuse(
-        f"{backend}: {field} must be true or false (true/false, 1/0, yes/no, on/off); got {value!r}."
+        f"{backend}: {field} must be true or false (true/false, 1/0, yes/no, on/off); got {value!r}.", field
     )
     return None  # pragma: no cover
 
@@ -99,12 +102,12 @@ def parse_int(value: Any, *, field: str, backend: str, minimum: Optional[int] = 
         except ValueError:
             out = None
     if out is None:
-        _refuse(f"{backend}: {field} must be an integer (or a string of one); got {value!r}.")
+        _refuse(f"{backend}: {field} must be an integer (or a string of one); got {value!r}.", field)
     assert out is not None
     if minimum is not None and out < minimum:
-        _refuse(f"{backend}: {field} must be >= {minimum}; got {out}.")
+        _refuse(f"{backend}: {field} must be >= {minimum}; got {out}.", field)
     if maximum is not None and out > maximum:
-        _refuse(f"{backend}: {field} must be <= {maximum}; got {out}.")
+        _refuse(f"{backend}: {field} must be <= {maximum}; got {out}.", field)
     return out
 
 
@@ -114,14 +117,14 @@ def parse_float(value: Any, *, field: str, backend: str) -> Optional[float]:
     if value is None:
         return None
     if isinstance(value, bool):
-        _refuse(f"{backend}: {field} must be a number; got {value!r}.")
+        _refuse(f"{backend}: {field} must be a number; got {value!r}.", field)
     try:
         out = float(value)
     except (TypeError, ValueError):
-        _refuse(f"{backend}: {field} must be a number; got {value!r}.")
+        _refuse(f"{backend}: {field} must be a number; got {value!r}.", field)
         raise  # pragma: no cover
     if out != out or out in (float("inf"), float("-inf")):
-        _refuse(f"{backend}: {field} must be a finite number; got {value!r}.")
+        _refuse(f"{backend}: {field} must be a finite number; got {value!r}.", field)
     return out
 
 
@@ -136,7 +139,8 @@ def parse_seed(value: Any, *, backend: str, maximum: int = _MAX_SEED) -> Optiona
     if isinstance(value, bool) or not isinstance(value, (int, str)):
         _refuse(
             f"{backend}: seed must be an integer (or a string of one) between 0 and {maximum}; got {value!r}. "
-            "Omit it for a random seed."
+            "Omit it for a random seed.",
+            "seed",
         )
     return parse_int(value, field="seed", backend=backend, minimum=0, maximum=maximum)
 
@@ -170,7 +174,7 @@ def resolve_format(
     if not text:
         return default, "backend_default"
     if text not in allowed:
-        _refuse(f"{backend} writes {', '.join(allowed)}; format={value!r} is not one of them.")
+        _refuse(f"{backend} writes {', '.join(allowed)}; format={value!r} is not one of them.", "format")
     return text, "request"
 
 
@@ -185,12 +189,14 @@ def check_sample_rate(requested: Any, produced: Optional[int], *, backend: str, 
     if produced is None:
         _refuse(
             f"{backend}: sample_rate={requested!r} cannot be guaranteed: this backend does not resample and cannot "
-            "establish the rate of its output for this request. Omit sample_rate."
+            "establish the rate of its output for this request. Omit sample_rate.",
+            "sample_rate",
         )
     if int(rate) != int(produced):
         _refuse(
             f"{backend} produces {int(produced)} Hz audio and does not resample; sample_rate={requested!r} was "
-            f"requested. Omit sample_rate or request {int(produced)}."
+            f"requested. Omit sample_rate or request {int(produced)}.",
+            "sample_rate",
         )
 
 
@@ -242,7 +248,8 @@ def refuse_unsupported_fields(request: Any, supported: Iterable[str], *, backend
     if unused:
         _refuse(
             f"{backend} does not use the request field(s) {', '.join(unused)}: they would be ignored. "
-            "Remove them, or choose a model that takes them (abstractmusic models --needs ...)."
+            "Remove them, or choose a model that takes them (abstractmusic models --needs ...).",
+            unused[0] if len(unused) == 1 else None,
         )
 
 
@@ -257,12 +264,12 @@ def style_words(value: Any, *, field: str, backend: str) -> Tuple[str, ...]:
     elif isinstance(value, (list, tuple)):
         parts = list(value)
     else:
-        _refuse(f"{backend}: {field} must be a list of style words (or one comma-separated string), got {value!r}.")
+        _refuse(f"{backend}: {field} must be a list of style words (or one comma-separated string), got {value!r}.", field)
     out: List[str] = []
     seen = set()
     for part in parts:
         if not isinstance(part, str):
-            _refuse(f"{backend}: {field} must contain words (strings), got {part!r}.")
+            _refuse(f"{backend}: {field} must contain words (strings), got {part!r}.", field)
         word = " ".join(part.split())
         if word and word.lower() not in seen:
             seen.add(word.lower())
@@ -296,7 +303,8 @@ def refuse_unknown_extra(
     if unknown:
         _refuse(
             f"{backend} does not use the request field(s) {', '.join(sorted(unknown))}: they would be ignored. "
-            f"Fields it accepts in extra: {', '.join(sorted(allowed)) or '(none)'}."
+            f"Fields it accepts in extra: {', '.join(sorted(allowed)) or '(none)'}.",
+            unknown[0] if len(unknown) == 1 else None,
         )
     return {k: v for k, v in given.items() if k in allowed}
 

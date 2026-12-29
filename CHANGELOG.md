@@ -4,6 +4,73 @@ All notable changes to AbstractMusic will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- Every result names the model that ran and who named it. `MusicManager.generate_audio` sets
+  `model_id` (the backend's capabilities' id, the one a named model is checked against; a backend
+  reporting no capabilities gets the caller's model or its own `model_id` / `model` key) and
+  `model_id_source`, in the vocabulary `duration_source` and `format_source` already use:
+  `request` (this call named the model: `MusicManager(model_id=...)`, the CLI's `--model-id` or a
+  checkpoint alias, the web UI's model, the plugin's `model=`), `host_config` (a host
+  configuration key did: the plugin's `music_model_id`, a per-backend key,
+  `music_acemusic_model` / `music_elevenlabs_model`, or an injected backend) or `backend_default`
+  (nothing above the backend did; it ran the model it was built with). The key is the manager's:
+  a backend does not report it, and a value a backend writes under it is not what the result
+  says. A backend whose reported `model_id` differs from the model its capabilities declare ran
+  a model it does not declare: an `AbstractMusicError`, never a relabelled result. The plugin
+  derives `model_id_source` and `settings_sources["model_id"]` from one origin, and a blank
+  `model=""` names no model.
+- ACE-Step API backend: `model_id` is the id the backend runs by (its capabilities': the
+  configured `model`, or `acemusic/ace-step-api` when none or `"auto"` is configured); the
+  checkpoint the server says made the audio is `served_model_id` (None when the response named
+  none).
+- Refusals carry the whole contract. `MusicRequestError` and `CapabilityNotSupportedError` carry
+  `named_by` (`request`, or `host` when the raiser says so) and `named_by_source` (the request
+  field or host key refused) beside `request_refused`; `MusicConfigError` carries
+  `named_by_source` (the key). `decide_request` refusals name their field
+  (`RequestDecision.refusals` are `Refusal` strings with `.field`; `refusal_error()` is the error
+  the manager raises). The plugin names `task`, `model`, `duration_s` / `seconds`, `format`, a
+  `music_*` key sent as a request field, `music_model_id` / `music_<backend>_model_id` (a
+  configured model this backend does not run), `music_duration_s` / the per-backend key (a
+  configured length the model cannot make, also when the backend's own configuration refuses it
+  and that is the one host key set), and `music_backend` / `capabilities_preferred_backends` /
+  `preferred_backends` (an unresolved preference); a refusal about a field the request sent under
+  an alias names the key the request used (`seconds` for `duration_s`, `model_id` for `model`).
+  A residency load's failure record carries `named_by_source` too.
+- AbstractCore plugin residency records (`load_resident_model`, `unload_resident_model`,
+  `list_loaded_models`) carry the model's own task when the request names none, resolved by the
+  manager's rule (`text_to_audio` for MOSS-SoundEffect, also for a model that is not loaded),
+  and `None` when the model has no single own task or is unknown here; `unload` of a model that
+  is not loaded answered `text_to_music` whatever the model, and a remote (stateless) load record
+  answered `""`.
+- The packaged capabilities registry is parsed once per process. The AbstractCore plugin's
+  discovery (`list_operations`, `list_models`, the Diffusers formats), `MusicManager`, the text
+  planner, the CLI and the ACE-Step / Diffusers backends read it through `default_registry()`
+  (cached) instead of constructing `MusicModelCapabilitiesRegistry()` per call: ten
+  `list_operations()` calls across the registered capabilities went from 0.50 s and 22 parses of
+  the 462-model asset to 0.023 s and one (0.002 s warm) on an M5 Max.
+
+### Migrating from 0.7.x
+
+- `CapabilityNotSupportedError`, `MusicRequestError` and `MusicConfigError` take keyword-only
+  arguments beyond the message: a subclass calling `super().__init__(message, x)` must pass
+  `named_by=` / `named_by_source=` by keyword.
+- A backend's metadata read directly (`backend.generate_audio(...)`) no longer carries
+  `model_id_source`: `MusicManager` writes it. Through the manager nothing changes but the
+  vocabulary, now `request` / `host_config` / `backend_default` on every backend (MiniMax-Music3
+  wrote `configured` or the reason its default was chosen, the ACE-Step API backend `response` /
+  `request` / `unstated`, ElevenLabs `request`; the other backends wrote nothing, and through
+  AbstractCore a MOSS-SoundEffect result reported `model_id: None, model_id_source: None`).
+- `RequestDecision.refusals` items are `Refusal` objects: still `str` (every string operation
+  and comparison holds), with a `.field` naming the request field.
+- ACE-Step API backend: read the checkpoint the server reported from `served_model_id`;
+  `model_id` is the id the backend runs by (`acemusic/ace-step-api` unless `model` is configured).
+- A backend whose reported `model_id` differs from its declared capabilities' `model_id` now
+  raises `AbstractMusicError` from `MusicManager.generate_audio` (a third-party backend must
+  report the model it declares, or report none and let the manager name it).
+- Through AbstractCore, refusals that answered `"named_by": null, "named_by_source": null` now
+  name `request` / `host` and the field or key.
+
 ## [0.7.1] - 2026-12-29
 
 The AbstractCore plugin applies the manager's task rule to a request that names no task.

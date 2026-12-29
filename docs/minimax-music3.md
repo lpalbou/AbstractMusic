@@ -62,7 +62,7 @@ torch runtime needs, with the same floors; `apple` and `all-apple` include MLX a
 ## Which model runs
 
 When you name no model, the backend picks one from the runtime settings and records it
-(`model=` on the run line, `model_id` and `model_id_source` in the metadata):
+(`model=` on the run line, `model_id` in the metadata, with `model_id_source: backend_default`):
 
 | Settings | Model | Download |
 | --- | --- | --- |

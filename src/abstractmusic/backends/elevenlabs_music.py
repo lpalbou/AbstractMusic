@@ -805,11 +805,11 @@ class ElevenLabsMusicBackend:
             "provider": self.backend_id,
             "remote": True,
             "music_only": True,
-            # The API reference documents no response field or header naming the model that ran.
+            # The API reference documents no response field or header naming the model that ran:
+            # the id reported is the one requested.
             "model_id": requested_model,
             "model": requested_model,
             "requested_model_id": requested_model,
-            "model_id_source": "request",
             "base_url": self._config.base_url,
             "format": fmt,
             "format_source": format_source,

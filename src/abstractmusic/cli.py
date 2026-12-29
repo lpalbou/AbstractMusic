@@ -60,9 +60,9 @@ def _default_model_id_for_backend(backend_kind: str, args: Any = None) -> str | 
     global _DEFAULT_MODEL_ID_CACHE
     if _DEFAULT_MODEL_ID_CACHE is None:
         mapping: dict[str, str | None] = {kind: None for kind in SUPPORTED_BACKENDS}
-        from .model_capabilities import MusicModelCapabilitiesRegistry
+        from .model_capabilities import default_registry
 
-        models = list(MusicModelCapabilitiesRegistry().list_models())
+        models = list(default_registry().list_models())
         for kind in SUPPORTED_BACKENDS:
             if _engine_spec(kind).generic:
                 continue  # runs whatever checkpoint is named; it has no default
@@ -1304,15 +1304,22 @@ def _duration_line(args: argparse.Namespace) -> Optional[str]:
     return f"Generating {length:g} s with {engine} ({source}){early}."
 
 
-def _generate_asset(mm: Any, prompt: str, **kwargs: Any) -> tuple[bytes, dict[str, Any], float]:
-    """Generate through the manager and keep the backend metadata for the run summary."""
+def _generate_asset(args: argparse.Namespace, mm: Any, prompt: str, **kwargs: Any) -> tuple[bytes, dict[str, Any], float]:
+    """Generate through the manager and keep the backend metadata for the run summary.
+
+    The command line is this surface's request: a model it named (`--model-id`, or a checkpoint
+    alias as the engine) is recorded as `model_id_source: request`; otherwise the manager's
+    report stands (the engine ran its own default)."""
 
     started = time.monotonic()
     out = mm.generate_audio(prompt, **kwargs)
     wall_s = time.monotonic() - started
     if isinstance(out, dict):
         raise TypeError("MusicManager returned an artifact reference; the CLI expects audio bytes.")
-    return bytes(out.data), dict(out.metadata or {}), wall_s
+    metadata = dict(out.metadata or {})
+    if str(getattr(args, "model_id", "") or "").strip():
+        metadata["model_id_source"] = "request"
+    return bytes(out.data), metadata, wall_s
 
 
 def _backend_extra_kwargs(args: argparse.Namespace) -> dict[str, Any]:
@@ -1570,6 +1577,7 @@ def _cmd_t2m_with_notes(args: argparse.Namespace, mm: Any) -> int:
     if line:
         print(line, file=sys.stderr, flush=True)
     wav, run_metadata, wall_s = _generate_asset(
+        args,
         mm,
         prompt,
         **_drop_unset(
@@ -1638,9 +1646,9 @@ class MusicREPL(cmd.Cmd):
 
     def _get_registry(self):
         if self._registry is None:
-            from .model_capabilities import MusicModelCapabilitiesRegistry
+            from .model_capabilities import default_registry
 
-            self._registry = MusicModelCapabilitiesRegistry()
+            self._registry = default_registry()
         return self._registry
 
     def _spec_for_model_id(self, model_id: str):
@@ -1833,6 +1841,7 @@ class MusicREPL(cmd.Cmd):
         source = "" if _duration_given(self.args) else ", engine default; /duration to change"
         print(f"Generating with {backend_kind} (model={effective_model or 'unset'}{model_suffix}, {duration:g}s{source})...")
         wav, run_metadata, wall_s = _generate_asset(
+            self.args,
             mm,
             request_prompt,
             **_drop_unset(
@@ -2552,9 +2561,9 @@ def _cmd_models(args: argparse.Namespace) -> int:
     """`abstractmusic models`: the registry's models and their typed capabilities."""
 
     from .capabilities import CapabilityQuery
-    from .model_capabilities import MusicModelCapabilitiesRegistry
+    from .model_capabilities import default_registry
 
-    registry = MusicModelCapabilitiesRegistry()
+    registry = default_registry()
     query = CapabilityQuery(
         needs=tuple(args.needs or ()),
         language=args.language,
