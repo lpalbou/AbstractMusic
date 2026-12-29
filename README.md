@@ -11,6 +11,8 @@ local Hugging Face models (ACE-Step 1.5, ACE-Step XL, MiniMax-Music3, HeartMuLa,
 Stable Audio 3, Stable Audio Open Small, MusicGen, generic Diffusers checkpoints). The base install is lightweight; local model runtimes live
 behind explicit extras.
 
+**What's new in 0.8.0:** every result names the model that ran (`model_id`) and who named it (`model_id_source`: `request`, `host_config` or `backend_default`), every refusal names who named the refused value and which field or key (`named_by`, `named_by_source`), the ACE-Step API backend reports the served checkpoint under `served_model_id`, and the capabilities registry is parsed once per process; see the [changelog](CHANGELOG.md#080---2026-12-29).
+
 **What's new in 0.7.1:** a request that names no task runs the model's own task on every surface, the AbstractCore plugin included (`MusicManager.resolved_task`); see the [changelog](CHANGELOG.md#071---2026-12-29).
 
 **What's new in 0.7.0:** the `moss-soundeffect` backend makes sound effects under Apache-2.0:
@@ -45,7 +47,7 @@ The base package is import-light: contracts, manager, CLI, plugin wiring, model 
 standard-library clients for ElevenLabs Music and for self-hosted ACE-Step API servers. It does not
 install Torch, Diffusers, Transformers or NumPy.
 
-The behaviour described here is that of AbstractMusic 0.7.1. If PyPI has an older version, install
+The behaviour described here is that of AbstractMusic 0.8.0. If PyPI has an older version, install
 from the repository:
 
 ```bash

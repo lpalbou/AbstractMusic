@@ -4,7 +4,7 @@
 
 This file is an AI-readable companion to the repository docs. It summarizes each indexed document
 in turn, in the order of the index below. The linked docs and package metadata are canonical. It
-describes AbstractMusic 0.7.1.
+describes AbstractMusic 0.8.0.
 
 ## Document Index
 
@@ -43,7 +43,7 @@ contains contracts, the manager, CLI/plugin wiring, model metadata, and standard
 for ElevenLabs Music (`elevenlabs`, needs `ELEVENLABS_API_KEY`; music only, voice belongs in
 AbstractVoice) and for self-hosted ACE-Step API servers (`acemusic`, needs `--acemusic-base-url`
 and `ACEMUSIC_API_KEY`). It installs no Torch, Diffusers, Transformers or NumPy. The behaviour
-described is that of 0.7.1; if PyPI has an older version, install from the repository
+described is that of 0.8.0; if PyPI has an older version, install from the repository
 (`pip install "abstractmusic @ git+https://github.com/lpalbou/AbstractMusic"`).
 
 How it behaves:
@@ -881,7 +881,7 @@ environment) and GitHub Pages (`github-pages` environment).
 
 ## CHANGELOG.md
 
-User-visible changes only. 0.7.1: `MusicManager.resolved_task` states the task a request runs (the named one, else the model's own), and the AbstractCore plugin follows it for a request that names no task: a sound-effect-only model named alone makes a sound effect without music text planning, and loads are recorded under the model's own task. 0.7.0: the `moss-soundeffect` backend (`OpenMOSS-Team/MOSS-SoundEffect-v2.0`, Apache-2.0) makes sound effects on a package-owned PyTorch runtime (CUDA, MPS, CPU), with a negative prompt and a guidance scale, 0.1 to 30 s at 48 kHz, on every surface (CLI, REPL, web UI, `MusicManager`, AbstractCore plugin). 0.6.2: Cantonese (`yue`) is a listed language code; through AbstractCore a
+User-visible changes only. 0.8.0: every result names the model that ran (`model_id`, the backend's declared id; a backend reporting another ran a model it does not declare and raises) and who named it (`model_id_source`: `request`, `host_config`, `backend_default`, written by the manager); every refusal carries `named_by` (`request` / `host`) and `named_by_source` (the field or key); the ACE-Step API backend's `model_id` is the id it runs by and the served checkpoint is `served_model_id`; residency records carry the model's own task; the capabilities registry is parsed once per process (`default_registry()`). 0.7.1: `MusicManager.resolved_task` states the task a request runs (the named one, else the model's own), and the AbstractCore plugin follows it for a request that names no task: a sound-effect-only model named alone makes a sound effect without music text planning, and loads are recorded under the model's own task. 0.7.0: the `moss-soundeffect` backend (`OpenMOSS-Team/MOSS-SoundEffect-v2.0`, Apache-2.0) makes sound effects on a package-owned PyTorch runtime (CUDA, MPS, CPU), with a negative prompt and a guidance scale, 0.1 to 30 s at 48 kHz, on every surface (CLI, REPL, web UI, `MusicManager`, AbstractCore plugin). 0.6.2: Cantonese (`yue`) is a listed language code; through AbstractCore a
 host-configured length the model cannot make is refused naming the key, `lyrics_to_music` is listed for
 every model with a lyrics input, `acestep` reads `music_guidance_scale`, a host key sent as a request
 field is refused by name, the schemas carry the seed bounds, and a missing runtime carries

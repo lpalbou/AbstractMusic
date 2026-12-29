@@ -2,7 +2,10 @@
 
 All notable changes to AbstractMusic will be documented in this file.
 
-## [Unreleased]
+## [0.8.0] - 2026-12-29
+
+Every result names the model that ran and who named it, every refusal names who named the
+refused value and which field or key, and the capabilities registry is parsed once per process.
 
 ### Changed
 
